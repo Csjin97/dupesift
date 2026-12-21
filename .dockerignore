@@ -1,0 +1,38 @@
+target/
+app/node_modules/
+.git/
+# Only precise-scan manifests, tracked PCA/notices and optional locally staged assets are build input.
+# Large FFmpeg and other downloaded vendor trees stay out of the context.
+vendor/*
+!vendor/ffmpeg/
+vendor/ffmpeg/*
+!vendor/ffmpeg/MANIFEST.toml
+!vendor/ffmpeg/THIRD-PARTY-FFMPEG-linux.txt
+!vendor/models/
+vendor/models/*
+!vendor/models/MANIFEST.toml
+!vendor/models/model.json
+!vendor/models/student_medium256_ep30_v1.onnx
+!vendor/models/sscd_pca128_v2.bin
+!vendor/models/THIRD-PARTY-PRECISE-SCAN.txt
+!vendor/onnxruntime/
+vendor/onnxruntime/*
+!vendor/onnxruntime/MANIFEST.toml
+!vendor/onnxruntime/linux-x86_64/
+vendor/onnxruntime/linux-x86_64/*
+!vendor/onnxruntime/linux-x86_64/*.nupkg
+*.tar.gz
+*.zip
+*.png
+*.jpg
+.svelte-kit/
+dist/
+# 로컬 작업 데이터·측정 결과는 빌드 입력이 아니다(빌드 문맥 업로드를 줄인다).
+data/
+test-results/
+app/test-results/
+app/playwright-report/
+docs/test-runs/
+*.db
+*.db-wal
+*.db-shm

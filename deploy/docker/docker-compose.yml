@@ -1,0 +1,55 @@
+services:
+  dupesift:
+    # GitHub Actions에서 빌드된 이미지를 사용합니다 (로컬 직접 빌드 필요 없음)
+    image: ${DUPESIFT_IMAGE:-ghcr.io/csjin97/dupesift:latest}
+    # 로컬에서 직접 빌드하려면 아래 build 주석을 해제하세요.
+    # build:
+    #   context: ../..
+    #   dockerfile: deploy/docker/Dockerfile
+    container_name: dupesift-nas
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - DUPESIFT_PORT=8080                    # Web UI 포트
+      - DUPESIFT_HOST=0.0.0.0                 # 수신 호스트 (외부 접속 허용)
+      - DUPESIFT_API_TOKEN=${DUPESIFT_API_TOKEN:?DUPESIFT_API_TOKEN must be set for non-loopback server} # 비루프백(0.0.0.0) 바인딩 시 필수 API 토큰 (.env 등에 설정 필수)
+      - DUPESIFT_MEDIA_DIR=/media             # 미디어 라이브러리 기본 탐색 경로
+      - PUID=${PUID:-99}                      # Unraid nobody 기본 UID; 마운트 소유권에 맞춰 변경
+      - PGID=${PGID:-100}                     # Unraid users 기본 GID; 마운트 소유권에 맞춰 변경
+      - DUPESIFT_TRUSTED_PROXIES=${DUPESIFT_TRUSTED_PROXIES:-} # 신뢰하는 리버스 프록시 CIDR; 비어 있으면 loopback만
+      # 기본 로그 레벨은 info(또는 옵션 화면에서 저장한 값)입니다. 필요 시 RUST_LOG로 대상별 필터를 지정하세요.
+    shm_size: "1gb"                          # 고해상도(4K/8K) HW 가속 프레임 버퍼용 공유 메모리
+    devices:
+      # Intel QuickSync/OpenVINO GPU 및 AMD VA-API용 DRM 장치 패스스루.
+      # 디코드 GPU는 옵션 화면의 "하드웨어 가속", 심층 분석 GPU는 별도의 "GPU 추론" 토글을 켤 때만 시도한다.
+      # 호스트에 /dev/dri가 없으면 devices 블록 전체를 지워 CPU로 실행한다.
+      - /dev/dri:/dev/dri
+    volumes:
+      # NAS의 실제 비디오 디렉터리 경로를 :ro (읽기 전용) 또는 쓰기 가능으로 마운트
+      # 휴지통 이동·삭제를 쓰려면 쓰기 권한이 필요하다. 보기만 할 때는 :ro를 붙인다.
+      - /volume1/video:/media
+      # SQLite DB, 인덱스 캐시, 설정 저장 경로
+      - ./dupesift-data:/data
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true" # Watchtower 자동 업데이트 대상 등록
+
+  # 선택 기능: 새 이미지가 배포되면 주기적으로 확인하여 dupesift 컨테이너를 자동 업데이트합니다.
+  # docker.sock(호스트 Docker 전체 권한)을 마운트하므로 기본으로는 켜지지 않습니다. 켜려면:
+  #   docker compose --profile autoupdate up -d
+  # 끄면 업데이트는 직접 합니다: docker compose pull && docker compose up -d
+  watchtower:
+    profiles: ["autoupdate"]
+    # 고정 digest: 이 컨테이너는 docker.sock을 쥐므로 태그가 다른 이미지로 바뀌어도 따라가지 않는다.
+    image: containrrr/watchtower:1.7.1@sha256:6dd50763bbd632a83cb154d5451700530d1e44200b268a4e9488fefdfcf2b038
+    container_name: dupesift-watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # 비공개(Private) GHCR 이미지 갱신을 위한 호스트 Docker 인증 정보 공유
+      - ~/.docker/config.json:/config.json:ro
+    environment:
+      - WATCHTOWER_CLEANUP=true              # 구버전 도커 이미지 자동 삭제 (디스크 절약)
+      - WATCHTOWER_POLL_INTERVAL=3600        # 1시간(3600초)마다 새 이미지 확인
+      - WATCHTOWER_LABEL_ENABLE=true         # enable 라벨이 붙은 dupesift만 안전하게 업데이트
+      - WATCHTOWER_INCLUDE_STOPPED=false

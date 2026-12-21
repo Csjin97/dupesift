@@ -1,0 +1,1 @@
+import{B as e,nt as t,q as n,rt as r}from"./B8IXTuDB.js";function i(i,a=200,o=300){let s=r(!1),c=0;return n(()=>{let n=i(),r;return n&&!e(s)?r=setTimeout(()=>{t(s,!0),c=Date.now()},a):!n&&e(s)&&(r=setTimeout(()=>{t(s,!1)},Math.max(0,o-(Date.now()-c)))),()=>clearTimeout(r)}),{get current(){return e(s)}}}export{i as t};

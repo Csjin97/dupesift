@@ -1,0 +1,42 @@
+{
+  "name": "dupesift-ui",
+  "version": "0.6.7",
+  "engines": {
+    "node": ">=24.14.0"
+  },
+  "description": "Web frontend for the dupesift video deduplication engine.",
+  "type": "module",
+  "private": true,
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
+  "scripts": {
+    "dev": "vite dev",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "e2e:headed": "playwright test --headed",
+    "verify:visual": "node scripts/verify-playground.mjs",
+    "verify:notices": "node scripts/verify-third-party-notices.mjs",
+    "verify:error-handler": "node scripts/verify-error-handler.mjs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "^1.64.1",
+    "@sveltejs/adapter-static": "^4.0.1",
+    "@sveltejs/kit": "^3.2.0",
+    "@sveltejs/vite-plugin-svelte": "^7.3.1",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/svelte": "^5.4.2",
+    "@types/node": "^24.19.4",
+    "jsdom": "^29.1.1",
+    "playwright": "^1.64.1",
+    "svelte": "^5.57.3",
+    "svelte-check": "^4.7.7",
+    "typescript": "^6.0.3",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5"
+  }
+}

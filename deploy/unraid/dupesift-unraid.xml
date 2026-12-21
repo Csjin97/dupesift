@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>dupesift</Name>
+  <Repository>ghcr.io/csjin97/dupesift:latest</Repository>
+  <Registry>https://ghcr.io/csjin97/dupesift</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/Csjin97/dupesift/issues</Support>
+  <Project>https://github.com/Csjin97/dupesift</Project>
+  <Overview>dupesift is an ultra-fast, NAS-friendly video duplicate finder with optional GPU-accelerated decoding and precise-scan inference (off by default), CPU fallback, and an intuitive Web UI.</Overview>
+  <Category>MediaApp:Video Productivity: Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL/>
+  <Icon>https://raw.githubusercontent.com/Csjin97/dupesift/main/app/static/favicon.svg</Icon>
+  <ExtraParams>--shm-size=1g</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires>Hardware acceleration requires an Intel CPU/GPU (QuickSync or OpenVINO) or AMD GPU with /dev/dri exposed. GPU is off by default; unavailable devices fall back to CPU.</Requires>
+  <Config Name="WebUI Port" Target="8080" Default="8080" Mode="tcp" Description="Port for accessing the dupesift Web interface" Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Data / Database Path" Target="/data" Default="/mnt/user/appdata/dupesift" Mode="rw" Description="Location for dupesift SQLite database, settings, and cache" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/dupesift</Config>
+  <Config Name="Media Library Path" Target="/media" Default="/mnt/user/video" Mode="rw" Description="Path to your video files on the NAS (set to Read/Write for duplicate deletion / .Recycle.Bin, or Read-Only for indexing only)" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/video</Config>
+  <Config Name="Security API Token" Target="DUPESIFT_API_TOKEN" Default="" Description="Security authentication token required for non-loopback access (set a secure passphrase)" Type="Variable" Display="always" Required="true" Mask="true"></Config>
+  <Config Name="Container User PUID" Target="PUID" Default="99" Description="UID used for the dupesift process; 99 is the Unraid nobody user" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="Container Group PGID" Target="PGID" Default="100" Description="GID used for the dupesift process; 100 is the Unraid users group" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="Trusted Proxy CIDRs" Target="DUPESIFT_TRUSTED_PROXIES" Default="" Description="Comma-separated proxy IPs/CIDRs allowed to supply X-Forwarded-For; leave blank for loopback only" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Default Media Directory" Target="DUPESIFT_MEDIA_DIR" Default="/media" Description="Initial folder path for scanning inside container" Type="Variable" Display="advanced" Required="false" Mask="false">/media</Config>
+  <Config Name="User Share Disk Type" Target="DUPESIFT_UNION_FS_CLASS" Default="hdd" Description="How folders under /mnt/user (shfs) are read: hdd = one or two streams per backing disk (falls back to per folder if disk location is unavailable) to limit head seeks and heat (array disks), ssd = for shares that live only on an SSD cache pool, unknown = no per-disk cap" Type="Variable" Display="advanced" Required="false" Mask="false">hdd</Config>
+  <Config Name="Hardware Acceleration Device" Target="/dev/dri" Default="/dev/dri" Description="DRM device mapping for Intel QuickSync/OpenVINO GPU or AMD VA-API; keep /dev/dri exposed for GPU use" Type="Device" Display="advanced" Required="false" Mask="false">/dev/dri</Config>
+</Container>

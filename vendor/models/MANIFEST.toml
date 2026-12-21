@@ -1,0 +1,22 @@
+[models.student_medium256_ep30]
+
+model_id = "student_medium256_ep30_v1"
+file = "student_medium256_ep30_v1.onnx"
+sha256 = "BA2F4CC45D90D4DBBB12A8F0BB164899C76413F15B1214123FDAA899EC4BF4A5"
+size = 30687724
+license = "Apache-2.0"
+backbone = "timm/mobilenetv4_conv_medium.e500_r256_in1k"
+backbone_source = "https://huggingface.co/timm/mobilenetv4_conv_medium.e500_r256_in1k"
+timm_source = "https://github.com/huggingface/pytorch-image-models"
+teacher_model = "sscd_disc_mixup"
+teacher_license = "MIT"
+teacher_copyright = "Copyright (c) Meta Platforms, Inc. and affiliates."
+teacher_source = "https://github.com/facebookresearch/sscd-copy-detection"
+training_data = "50,000 Open Images + 75,000 Wikimedia Commons video frames (19 CC0-1.0, 233 PDM-1.0); DISC21 validation-only"
+
+[models.sscd_pca128]
+
+pca_id = "sscd_pca128_v2"
+pca_file = "sscd_pca128_v2.bin"
+pca_sha256 = "7934C4280D965097E6F7D4B77B31655B7FAD7705B11949F6FDBB35F9D1324E84"
+pca_size = 264192

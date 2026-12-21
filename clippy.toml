@@ -1,0 +1,6 @@
+msrv = "1.92.0"
+avoid-breaking-exported-api = true
+doc-valid-idents = ["..", "FFmpeg", "SubRip", "WebM", "SplitMix64", "MP4", "MKV"]
+disallowed-methods = [
+    { path = "tracing::subscriber::with_default", reason = "use dupesift_core::tracing_init::with_test_subscriber; a bare thread-local subscriber can miss events when parallel tests reset callsite interest" },
+]

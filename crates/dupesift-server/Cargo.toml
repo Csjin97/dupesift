@@ -1,0 +1,52 @@
+[package]
+name = "dupesift-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Web UI server and headless NAS service for dupesift."
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "allow"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+
+[dependencies]
+dupesift-core = { path = "../dupesift-core" }
+dupesift-db = { path = "../dupesift-db" }
+dupesift-daemon = { path = "../dupesift-daemon" }
+dupesift-ipc = { path = "../dupesift-ipc" }
+dupesift-parser = { path = "../dupesift-parser" }
+dupesift-scanner = { path = "../dupesift-scanner" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "net", "fs"] }
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry", "chrono"] }
+rust-embed = "8"
+getrandom = "0.3"
+blake3 = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+] }
+
+[dev-dependencies]
+dupesift-daemon = { path = "../dupesift-daemon", features = ["test-support"] }
+dupesift-db = { path = "../dupesift-db", features = ["test-support"] }
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

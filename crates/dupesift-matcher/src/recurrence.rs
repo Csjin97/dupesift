@@ -1,0 +1,598 @@
+#![allow(clippy::many_single_char_names)]
+use crate::audio::{AudioFingerprint, HOP_SAMPLES, SAMPLE_RATE};
+use crate::audio_gate::visit_local_hits;
+use crate::learned_verify::{LearnedMatch, LearnedSequence};
+use crate::partial::ClipAlignment;
+use dupesift_core::types::FileId;
+
+type Track<'a> = (FileId, &'a LearnedSequence);
+
+fn ordered(a: Track<'_>, b: Track<'_>) -> bool {
+    crate::learned_verify::clip_first(a.1, b.1)
+}
+
+fn ms(t: usize) -> u64 {
+    u64::try_from(t).unwrap_or_default() * 1000
+}
+
+fn relation(clip: Track<'_>, source: Track<'_>, pairs: &[(usize, usize)]) -> Option<LearnedMatch> {
+    let (mut x, mut y): (Vec<_>, Vec<_>) = pairs.iter().copied().unzip();
+    x.sort_unstable();
+    y.sort_unstable();
+    let start = ms(*y.first()?);
+    let first = ms(*x.first()?);
+    let end = ms(*x.last()?);
+    let gap = x.windows(2).map(|p| ms(p[1] - p[0])).max()?;
+    let coverage = u32::try_from(x.len() * 1000 / clip.1.len()).ok()?;
+    Some(LearnedMatch {
+        clip: clip.0,
+        explained_x1000: coverage,
+        alignment: ClipAlignment {
+            source: source.0,
+            source_offset: i64::try_from(start).ok()? - i64::try_from(first).ok()?,
+            matched_scenes: x.len(),
+            clip_scenes: clip.1.len(),
+            coverage_x1000: coverage,
+            start_ms: start,
+            end_ms: ms(*y.last()?),
+            clip_start_ms: first,
+            clip_end_ms: end,
+            clip_max_gap_ms: gap,
+            clip_dense_ms: x.windows(2).map(|p| ms((p[1] - p[0]).min(2))).sum(),
+        },
+        clip_positions: x,
+        source_positions: y,
+    })
+}
+
+fn concordant(a: &LearnedSequence, b: &LearnedSequence, pairs: &[(usize, usize)]) -> bool {
+    let (mut sx, mut sy, mut xx, mut yy, mut xy, mut n) = (0., 0., 0., 0., 0., 0.);
+    for (k, &(i, j)) in pairs.iter().enumerate() {
+        for &(p, q) in &pairs[..k] {
+            let x = f64::from(a.cosine(i, a, p));
+            let y = f64::from(b.cosine(j, b, q));
+            sx += x;
+            sy += y;
+            xx += x * x;
+            yy += y * y;
+            xy += x * y;
+            n += 1.;
+        }
+    }
+    let (vx, vy) = (n * xx - sx * sx, n * yy - sy * sy);
+    vx.min(vy) > 0.0025 * n * n && n * xy - sx * sy > 0.90 * (vx * vy).sqrt()
+}
+
+fn excerpt(
+    a: Track<'_>,
+    b: Track<'_>,
+    fa: &AudioFingerprint,
+    fb: &AudioFingerprint,
+) -> Option<LearnedMatch> {
+    let span = |seq: &LearnedSequence| seq.informative_bounds().map(|(lo, hi)| hi - lo + 1);
+    let (left, right) = (span(a.1)?, span(b.1)?);
+    let (clip, source, u, v) = if left < right {
+        (a, b, fa, fb)
+    } else {
+        (b, a, fb, fa)
+    };
+    let shorter = left.min(right);
+    if !(12..=60).contains(&shorter)
+        || left.abs_diff(right) < 10
+        || a.1.dims() != b.1.dims()
+        || ![u, v]
+            .iter()
+            .all(|f| (80..=1024).contains(&f.words.len()) && f.words.len() == f.valid.len())
+    {
+        return None;
+    }
+
+    let mut anchors = Vec::new();
+    visit_local_hits(u, v, |i, j| {
+        let sample = |word| usize::try_from(crate::audio::word_ms(word) / 1000).unwrap_or_default();
+        let (p, q) = (sample(i), sample(j));
+        if p < clip.1.len()
+            && q < source.1.len()
+            && clip.1.is_informative_at(p)
+            && source.1.is_informative_at(q)
+            && clip.1.cosine(p, source.1, q) >= 0.93
+        {
+            anchors.push((p, q));
+        }
+    });
+    let &(first, start) = anchors.first()?;
+
+    if anchors.len() < 7
+        || anchors.last()?.0 - first < 9
+        || anchors.len() * 3 < shorter
+        || !anchors
+            .iter()
+            .all(|&(p, q)| (p + start).abs_diff(q + first) <= 1)
+    {
+        return None;
+    }
+    let last = anchors.last()?.0;
+    let pairs: Vec<_> = (first..=last)
+        .filter_map(|p| {
+            let q = start + (p - first);
+            (q < source.1.len()
+                && clip.1.is_informative_at(p)
+                && source.1.is_informative_at(q)
+                && clip.1.cosine(p, source.1, q) >= 0.93)
+                .then_some((p, q))
+        })
+        .collect();
+    if pairs.len() * 2 < shorter {
+        return None;
+    }
+    relation(clip, source, &pairs)
+}
+
+#[must_use]
+pub fn layout(
+    a: Track<'_>,
+    b: Track<'_>,
+    fa: &AudioFingerprint,
+    fb: &AudioFingerprint,
+) -> Option<LearnedMatch> {
+    if let Some(hit) = excerpt(a, b, fa, fb) {
+        return Some(hit);
+    }
+    let ((i, x), (j, y), u, v) = if ordered(a, b) {
+        (a, b, fa, fb)
+    } else {
+        (b, a, fb, fa)
+    };
+    if !(36..=120).contains(&x.len())
+        || y.len().abs_diff(x.len()) > 1
+        || x.dims() != y.dims()
+        || ![u, v]
+            .iter()
+            .all(|f| (320..=960).contains(&f.words.len()) && f.words.len() == f.valid.len())
+    {
+        return None;
+    }
+    let tick = |k: usize| {
+        usize::try_from(u64::try_from(k).unwrap_or_default() * HOP_SAMPLES / SAMPLE_RATE)
+            .unwrap_or_default()
+            + 3
+    };
+    let mut pairs = Vec::new();
+    let mut used = vec![false; y.len()];
+    let (_, windows) = visit_local_hits(u, v, |p, q| {
+        let (s, t) = (tick(p), tick(q));
+        if s < x.len()
+            && t < y.len()
+            && !used[t]
+            && x.is_informative_at(s)
+            && y.is_informative_at(t)
+        {
+            pairs.push((s, t));
+            used[t] = true;
+        }
+    });
+    if pairs.len() < 12
+        || pairs.len() * 3 < windows
+        || pairs.last()?.0 - pairs.first()?.0 < x.len() / 2
+        || !concordant(x, y, &pairs)
+    {
+        return None;
+    }
+    relation((i, x), (j, y), &pairs)
+}
+
+#[must_use]
+pub fn speed(a: Track<'_>, b: Track<'_>) -> Option<LearnedMatch> {
+    let (clip, source) = if ordered(a, b) { (a, b) } else { (b, a) };
+    let (x, y) = (clip.1, source.1);
+    let (n, m) = (x.len(), y.len());
+    if !(20..=180).contains(&n) || m > 2 * n || m * 100 < n * 107 || x.dims() != y.dims() {
+        return None;
+    }
+    let mut pairs = Vec::new();
+    let mut unique = [0usize; 4];
+    for i in 0..n {
+        if !x.is_informative_at(i) {
+            continue;
+        }
+        let t = (2 * i + 1) * m / (2 * n);
+        let mut best = (0., t);
+        for j in t.saturating_sub(1)..=(t + 1).min(m - 1) {
+            if !y.is_informative_at(j) || pairs.last().is_some_and(|&(_, p)| p >= j) {
+                continue;
+            }
+            let score = x.cosine(i, y, j);
+            if score > best.0 {
+                best = (score, j);
+            }
+        }
+        if best.0 < 0.85 {
+            continue;
+        }
+        pairs.push((i, best.1));
+
+        if (0..m)
+            .step_by(m.div_ceil(32))
+            .filter(|j| j.abs_diff(t) >= 6)
+            .all(|j| x.cosine(i, y, j) + 0.06 <= best.0)
+        {
+            unique[4 * i / n] += 1;
+        }
+    }
+    if pairs.len() * 4 < n * 3 || unique.contains(&0) || unique.iter().sum::<usize>() * 2 < n {
+        return None;
+    }
+    relation(clip, source, &pairs)
+}
+
+fn motion_vote(x: &[u8], y: &[u8]) -> bool {
+    let (mut xx, mut xy, mut yy) = (0i64, 0i64, 0i64);
+    for (&a, &b) in x.iter().zip(y) {
+        let (u, v) = (i64::from(a) - 128, i64::from(b) - 128);
+        xx += u * u;
+        yy += v * v;
+        xy += u * v;
+    }
+    xx.min(yy) >= 400 && xy > 0 && xy * xy * 400 >= xx * yy * 121
+}
+
+struct Flow {
+    edges: [i32; 24],
+    power: i64,
+}
+
+impl Flow {
+    fn new(frame: &[u8], view: usize) -> Self {
+
+        let frame = if view >= 7 {
+            &frame[(view - 6) * dupesift_fingerprint::inset::CELLS..]
+        } else {
+            frame
+        };
+        let (x, y, w, h) = match view {
+            0 | 7.. => (0, 0, 2, 2),
+            1 | 2 => ((view - 1) * 4, 0, 1, 2),
+            _ => ((view - 3) % 2 * 4, (view - 3) / 2 * 4, 1, 1),
+        };
+        let cells: [i32; 16] = std::array::from_fn(|i| {
+            let p = (y + i / 4 * h) * 8 + x + i % 4 * w;
+            let mut sum = 0;
+            for dy in 0..h {
+                for dx in 0..w {
+                    sum += i32::from(frame[p + dy * 8 + dx]);
+                }
+            }
+            sum
+        });
+        let edges = std::array::from_fn(|k| {
+            if k < 12 {
+                let p = k + k / 3;
+                cells[p + 1] - cells[p]
+            } else {
+                cells[k - 8] - cells[k - 12]
+            }
+        });
+        let power = edges.iter().map(|v| i64::from(v * v)).sum::<i64>();
+        let area = i64::try_from(w * h).expect("at most four cells");
+        Self {
+            edges,
+            power: if power >= 9 * area * area { power } else { 0 },
+        }
+    }
+
+    fn agrees(&self, other: &Self) -> bool {
+        if self.power == 0 || other.power == 0 {
+            return false;
+        }
+        let dot = i64::from(
+            self.edges
+                .iter()
+                .zip(other.edges)
+                .map(|(a, b)| a * b)
+                .sum::<i32>(),
+        );
+
+        dot > 0 && dot * dot * 25 >= 9 * self.power * other.power
+    }
+}
+
+#[must_use]
+pub fn panel_candidate(a: usize, b: usize) -> bool {
+    a.min(b) >= 32 && a.max(b) <= dupesift_fingerprint::inset::MAX_STEPS + 1 && a.abs_diff(b) <= 2
+}
+
+#[must_use]
+pub fn panels(a: Track<'_>, b: Track<'_>, left: &[u8], right: &[u8]) -> Option<LearnedMatch> {
+    aligned_panels::<7>(a, b, left, right)
+}
+
+#[must_use]
+pub fn neighbor_panels(
+    a: Track<'_>,
+    b: Track<'_>,
+    left: &[u8],
+    right: &[u8],
+) -> Option<LearnedMatch> {
+    aligned_panels::<11>(a, b, left, right)
+}
+
+fn aligned_panels<const VIEWS: usize>(
+    a: Track<'_>,
+    b: Track<'_>,
+    left: &[u8],
+    right: &[u8],
+) -> Option<LearnedMatch> {
+    use dupesift_fingerprint::inset::{MAX_STEPS, STRIDE};
+    if !panel_candidate(a.1.len(), b.1.len()) {
+        return None;
+    }
+    let n = a.1.len().min(b.1.len()) - 1;
+    if [left, right]
+        .iter()
+        .any(|v| !v.len().is_multiple_of(STRIDE) || !(n..=MAX_STEPS).contains(&(v.len() / STRIDE)))
+    {
+        return None;
+    }
+    let extract = |data: &[u8]| -> [Vec<Flow>; VIEWS] {
+        std::array::from_fn(|view| {
+            data.chunks_exact(STRIDE)
+                .take(n)
+                .map(|frame| Flow::new(frame, view))
+                .collect()
+        })
+    };
+    let (x, y) = (extract(left), extract(right));
+    let mut best = Vec::new();
+    for (i, u) in x.iter().enumerate() {
+        for (j, v) in y.iter().enumerate() {
+            if i == j || (i.max(j) >= 7 && !(3..7).contains(&i.min(j))) {
+                continue;
+            }
+            let mut votes = Vec::new();
+            let mut thirds = [0; 3];
+            for t in 0..n {
+                if u[t].agrees(&v[t]) {
+                    votes.push((t, t));
+                    thirds[t * 3 / n] += 1;
+                }
+            }
+            if votes.len() <= best.len()
+                || votes.len() * 2 < n
+                || thirds.iter().any(|&k| k * 10 < n)
+            {
+                continue;
+            }
+
+            if (1..=5).any(|lag| {
+                [(u, v), (v, u)].iter().any(|(p, q)| {
+                    p.iter().zip(&q[lag..]).filter(|(l, r)| l.agrees(r)).count() * 4
+                        >= votes.len() * 3
+                })
+            }) {
+                continue;
+            }
+            best = votes;
+        }
+    }
+    let (clip, source) = if ordered(a, b) { (a, b) } else { (b, a) };
+    relation(clip, source, &best)
+}
+
+#[must_use]
+pub fn inset(a: Track<'_>, b: Track<'_>, left: &[u8], right: &[u8]) -> Option<LearnedMatch> {
+    use dupesift_fingerprint::inset::{CELLS, MAX_STEPS, STRIDE};
+    let valid = |data: &[u8]| {
+        data.len().is_multiple_of(STRIDE) && (20..=MAX_STEPS).contains(&(data.len() / STRIDE))
+    };
+    if !valid(left) || !valid(right) || a.1.len().min(b.1.len()) < 21 {
+        return None;
+    }
+    let (clip, source, x, y) = if ordered(a, b) {
+        (a, b, left, right)
+    } else {
+        (b, a, right, left)
+    };
+    let nx = (x.len() / STRIDE).min(clip.1.len() - 1);
+    let ny = (y.len() / STRIDE).min(source.1.len() - 1);
+    let mut best = Vec::new();
+    let mut runner_up = 0;
+    for lag in 0usize..=10 {
+        let (i, j) = (5usize.saturating_sub(lag), lag.saturating_sub(5));
+        let n = (nx - i).min(ny - j);
+        if n < 20 {
+            continue;
+        }
+        let mut at_lag = Vec::new();
+        for view in 1..STRIDE / CELLS {
+            for (u, v) in [(0, view), (view, 0)] {
+                let mut pairs = Vec::new();
+                for k in 0..n {
+                    let p = (i + k) * STRIDE + u * CELLS;
+                    let q = (j + k) * STRIDE + v * CELLS;
+                    if motion_vote(&x[p..p + CELLS], &y[q..q + CELLS]) {
+                        pairs.push((i + k, j + k));
+                    }
+                }
+                if pairs.len() > at_lag.len() {
+                    at_lag = pairs;
+                }
+            }
+        }
+        if at_lag.len() > best.len() {
+            runner_up = best.len();
+            best = at_lag;
+        } else {
+            runner_up = runner_up.max(at_lag.len());
+        }
+    }
+
+    if best.len() * 2 < clip.1.len() || best.len() < 12 || runner_up * 4 >= best.len() * 3 {
+        return None;
+    }
+    relation(clip, source, &best)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn still_excerpt_needs_unique_audio_and_the_same_picture_at_that_offset() {
+        let still = |n, pixels: &[u8]| {
+            LearnedSequence::from_int8(
+                &pixels.repeat(n),
+                2,
+                0.01,
+                Some(vec![0x9696_9696_9696_9696; n]),
+            )
+        };
+        let short = still(15, &[100, 0]);
+        let long = still(72, &[100, 0]);
+        let other = still(72, &[0, 100]);
+        let sound = |start: u32, n: u32| AudioFingerprint {
+            words: (start..start + n)
+                .map(|i| i.wrapping_mul(0x9e37_79b9))
+                .collect(),
+            valid: vec![true; n as usize],
+            duration_ms: u64::from(n) * 124,
+        };
+        let check = |screen: &LearnedSequence, track: &AudioFingerprint| {
+            let a = (FileId(1), &short);
+            let b = (FileId(2), screen);
+            super::layout(a, b, &sound(412, 100), track)
+        };
+        let track = sound(0, 560);
+        assert!(check(&other, &track).is_none());
+        assert!(check(&long, &sound(900, 560)).is_none());
+        let mut opening = track.clone();
+        opening.valid[496..].fill(false);
+        assert!(check(&long, &opening).is_none());
+        assert_eq!(
+            check(&long, &track).unwrap().alignment.source_offset,
+            51_000
+        );
+    }
+
+    #[test]
+    fn synchronized_panels_follow_one_geometry_and_reject_repeated_animation() {
+        use dupesift_fingerprint::inset::STRIDE;
+        let seq = LearnedSequence::from_f32_rows(&vec![vec![1.0, 0.0]; 40], 2);
+        let check = |x: &[u8], y: &[u8]| panels((FileId(1), &seq), (FileId(2), &seq), x, y);
+        let mut full = vec![128; 39 * STRIDE];
+        let mut split = full.clone();
+        let mut grid = full.clone();
+        for step in 0..39 {
+            let base = step * STRIDE;
+            for i in 0..16 {
+                let value = if (step * 7 + step / 3) % 16 == i {
+                    155
+                } else {
+                    128
+                };
+                grid[base + 32 + i / 4 * 8 + i % 4] = value;
+                for dy in 0..2 {
+                    let row = base + (i / 4 * 2 + dy) * 8;
+                    split[row + 4 + i % 4] = value;
+                    full[row + i % 4 * 2..row + i % 4 * 2 + 2].fill(value);
+                }
+            }
+        }
+        for (a, b) in [(&full, &grid), (&grid, &split), (&split, &full)] {
+            assert_eq!(check(a, b).unwrap().alignment.matched_scenes, 39);
+        }
+        let mut inset = vec![128; full.len()];
+        for (dst, src) in inset
+            .chunks_exact_mut(STRIDE)
+            .zip(full.chunks_exact(STRIDE))
+        {
+            dst[256..320].copy_from_slice(&src[..64]);
+        }
+        let a = (FileId(1), &seq);
+        let b = (FileId(2), &seq);
+        assert!(check(&grid, &inset).is_none());
+        assert_eq!(
+            neighbor_panels(a, b, &grid, &inset)
+                .unwrap()
+                .alignment
+                .matched_scenes,
+            39
+        );
+        assert!(neighbor_panels(b, a, &inset, &grid).is_some());
+        assert!(neighbor_panels(a, b, &inset, &inset).is_none());
+        assert!(check(&full, &grid[1..]).is_none());
+        assert!(check(&full, &grid[..20 * STRIDE]).is_none());
+        assert!(check(&full, &vec![128; grid.len()]).is_none());
+        let repeated = |data: &[u8]| data[..2 * STRIDE].repeat(20);
+        assert!(check(&repeated(&full), &repeated(&grid)).is_none());
+    }
+
+    #[test]
+    fn inset_rejects_flat_periodic_and_truncated_motion() {
+        use dupesift_fingerprint::inset::STRIDE;
+        let seq = LearnedSequence::from_f32_rows(&vec![vec![1.0, 0.0]; 40], 2);
+        let test = |bytes: &[u8]| inset((FileId(1), &seq), (FileId(2), &seq), bytes, bytes);
+        let mut bytes = vec![128; 39 * STRIDE];
+        assert!(test(&bytes).is_none());
+        for (t, frame) in bytes.chunks_exact_mut(STRIDE).enumerate() {
+            frame.fill(if t % 2 == 0 { 100 } else { 156 });
+        }
+        assert!(test(&bytes).is_none());
+        bytes.pop();
+        assert!(test(&bytes).is_none());
+    }
+
+    #[test]
+    fn speed_uses_both_durations_and_rejects_unrelated_or_constant_shots() {
+        let rows: Vec<_> = (0..40)
+            .map(|i| {
+                let mut v = vec![0.; 40];
+                v[i] = 1.;
+                v
+            })
+            .collect();
+        let short = LearnedSequence::from_f32_rows(&rows, 40);
+        for n in [44, 75] {
+            let mut long: Vec<_> = (0..n).map(|j| rows[j * 40 / n].clone()).collect();
+            let check = |v: &[Vec<f32>]| {
+                speed(
+                    (FileId(1), &LearnedSequence::from_f32_rows(v, 40)),
+                    (FileId(2), &short),
+                )
+                .is_some()
+            };
+            assert!(check(&long));
+            long.reverse();
+            assert!(!check(&long));
+        }
+        let a = LearnedSequence::from_f32_rows(&vec![rows[0].clone(); 40], 40);
+        let b = LearnedSequence::from_f32_rows(&vec![rows[0].clone(); 75], 40);
+        assert!(speed((FileId(1), &a), (FileId(2), &b)).is_none());
+    }
+    #[test]
+    fn recurrence_survives_a_change_of_feature_basis_but_not_a_static_dub() {
+        let track = |flip: bool| {
+            LearnedSequence::from_f32_rows(
+                &(0..60)
+                    .map(|i| {
+                        if (i % 5 < 2) ^ flip {
+                            vec![1., 0.]
+                        } else {
+                            vec![0., 1.]
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+                2,
+            )
+        };
+        let (x, y) = (track(false), track(true));
+        let fixed = LearnedSequence::from_f32_rows(&vec![vec![1., 0.]; 60], 2);
+        let audio = AudioFingerprint {
+            words: (0..460u32).map(|n| n.wrapping_mul(0x9e37_79b9)).collect(),
+            valid: vec![true; 460],
+            duration_ms: 60000,
+        };
+        let check =
+            |z: &LearnedSequence| layout((FileId(1), &x), (FileId(2), z), &audio, &audio).is_some();
+        assert!(check(&y));
+        assert!(!check(&fixed));
+    }
+}

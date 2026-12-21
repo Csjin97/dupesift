@@ -1,0 +1,251 @@
+name: Release dupesift-server
+
+on:
+  workflow_dispatch:
+    inputs:
+      use_ffmpeg_mirror:
+        description: "FFmpeg를 업스트림 대신 비공개 미러(Release)에서 받는다(미러 점검용)"
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v*"
+      - "server-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # 웹 UI는 플랫폼과 무관해 한 번만 빌드하고 두 Rust job이 Actions 캐시로 받는다(ci.yml의 web-build와 같은 방식).
+  # artifact는 비공개 저장소의 저장 한도(무료 500MB)에 들어가 CI까지 막았다. 캐시는 별도 10GB 한도다.
+  web-ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.14"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/dist
+          key: release-web-ui-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+
+  build-and-release:
+    needs: web-ui
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x86_64
+            os: windows-2022
+            bin_name: dupesift-server.exe
+            archive_ext: zip
+          - platform: linux-x86_64
+            os: ubuntu-22.04
+            bin_name: dupesift-server
+            archive_ext: tar.gz
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.92.0"
+
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Verify release tag version
+        shell: pwsh
+        run: |
+          if ('${{ github.event_name }}' -eq 'push') {
+            ./scripts/release/verify-release-artifact.ps1 -VerifyTag -Tag "${{ github.ref }}"
+          } else {
+            ./scripts/release/verify-release-artifact.ps1 -VerifyTag
+          }
+
+      - name: Restore Web UI
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/dist
+          key: release-web-ui-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Fetch FFmpeg binaries
+        shell: pwsh
+        env:
+          # 업스트림 빌드가 지워졌을 때 비공개 미러(Release 자산)를 gh로 받기 위한 토큰.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ("${{ inputs.use_ffmpeg_mirror }}" -eq "true") {
+            ./scripts/fetch-ffmpeg.ps1 -Platform ${{ matrix.platform }} -UseMirror
+          } else {
+            ./scripts/fetch-ffmpeg.ps1 -Platform ${{ matrix.platform }}
+          }
+
+      - name: Verify precise-scan model and fetch ONNX Runtime NuGet packages
+        shell: pwsh
+        # fetch-precise-assets.ps1 verifies the in-repo precise-scan model against vendor/models/model.json
+        # and fetches/verifies Windows ML and the Linux ONNX Runtime/OpenVINO packages against MANIFEST.toml.
+        run: ./scripts/fetch-precise-assets.ps1 -Platform ${{ matrix.platform }}
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        # runner에 우연히 있는 라이브러리에 기대지 않는다(ci.yml과 같은 목록).
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config
+
+      - name: Build dupesift server and CLI binaries
+        # --locked: build exactly Cargo.lock (the versions tested and listed in the notices).
+        run: cargo build --locked -p dupesift-server -p dupesift-cli --release
+
+      - name: Package release artifact (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "dupesift-${{ matrix.platform }}"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item "target/release/dupesift-server.exe" -Destination "$stage/"
+          Copy-Item "target/release/dupesift.exe" -Destination "$stage/"
+          if (Test-Path "vendor/ffmpeg/windows-x86_64/ffmpeg.exe") {
+            # 확인 표시(.archive-sha256)는 배포물에 넣지 않는다. 목록 밖 파일은 fetch가 새로 받을 때 지운다
+            # (CI는 매번 새 checkout이라 폴더가 MANIFEST 목록과 같다. 로컬 패키징은 -Force로 다시 받은 뒤 한다).
+            Copy-Item "vendor/ffmpeg/windows-x86_64/*" -Destination "$stage/" -Exclude ".archive-sha256"
+          }
+          Copy-Item "LICENSE" -Destination "$stage/"
+          Copy-Item "README.md" -Destination "$stage/" -ErrorAction SilentlyContinue
+          Copy-Item "app/static/third-party-notices.txt" -Destination "$stage/"
+          Copy-Item "vendor/ffmpeg/THIRD-PARTY-FFMPEG-windows.txt" -Destination "$stage/THIRD-PARTY-FFMPEG.txt"
+          # Precise scan: ONNX Runtime next to the server, the model under models/, and their notices.
+          Copy-Item "vendor/onnxruntime/windows-x86_64/*.dll" -Destination "$stage/"
+          Copy-Item "vendor/onnxruntime/windows-x86_64/license.txt" -Destination "$stage/"
+          Copy-Item "vendor/onnxruntime/windows-x86_64/ThirdPartyNotices.txt" -Destination "$stage/THIRD-PARTY-ONNXRUNTIME.txt"
+          New-Item -ItemType Directory -Path "$stage/models" -Force | Out-Null
+          $modelJson = Get-Content -LiteralPath "vendor/models/model.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+          Copy-Item "vendor/models/model.json" -Destination "$stage/models/"
+          $onnxSource = "vendor/models/$($modelJson.onnx_file)"
+          if (-not (Test-Path -LiteralPath $onnxSource -PathType Leaf)) {
+            $onnxSource = "vendor/models/files/$($modelJson.onnx_file)"
+          }
+          Copy-Item $onnxSource -Destination "$stage/models/"
+          if ($modelJson.pca -and $modelJson.pca.file) {
+            Copy-Item "vendor/models/$($modelJson.pca.file)" -Destination "$stage/models/"
+          }
+          Copy-Item "vendor/models/THIRD-PARTY-PRECISE-SCAN.txt" -Destination "$stage/"
+          Copy-Item "scripts/windows/start-web.bat" -Destination "$stage/" -ErrorAction SilentlyContinue
+          Copy-Item "scripts/windows/stop-web.bat" -Destination "$stage/" -ErrorAction SilentlyContinue
+          Compress-Archive -Path "$stage/*" -DestinationPath "dupesift-${{ matrix.platform }}.zip" -Force
+
+      - name: Package release artifact (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          STAGE="dupesift-${{ matrix.platform }}"
+          mkdir -p "$STAGE"
+          cp target/release/dupesift-server "$STAGE/"
+          cp target/release/dupesift "$STAGE/"
+          chmod +x "$STAGE/dupesift-server"
+          chmod +x "$STAGE/dupesift"
+          if [ -d "vendor/ffmpeg/linux-x86_64" ]; then
+            cp -r vendor/ffmpeg/linux-x86_64/* "$STAGE/"
+          fi
+          cp LICENSE "$STAGE/"
+          cp README.md "$STAGE/" 2>/dev/null || true
+          cp app/static/third-party-notices.txt "$STAGE/"
+          cp vendor/ffmpeg/THIRD-PARTY-FFMPEG-linux.txt "$STAGE/THIRD-PARTY-FFMPEG.txt"
+          cp vendor/onnxruntime/linux-x86_64/*.so* "$STAGE/"
+          cp vendor/onnxruntime/linux-x86_64/cache.json "$STAGE/"
+          cp vendor/onnxruntime/linux-x86_64/ThirdPartyNotices.txt "$STAGE/THIRD-PARTY-ONNXRUNTIME.txt"
+          cp vendor/onnxruntime/linux-x86_64/third-party-programs.txt "$STAGE/THIRD-PARTY-OPENVINO.txt"
+          mkdir -p "$STAGE/models"
+          ONNX_FILE=$(python3 -c 'import json; print(json.load(open("vendor/models/model.json"))["onnx_file"])')
+          PCA_FILE=$(python3 -c 'import json; p=json.load(open("vendor/models/model.json")).get("pca"); print(p["file"] if p else "")')
+          cp vendor/models/model.json "$STAGE/models/"
+          if [ -f "vendor/models/$ONNX_FILE" ]; then
+            cp "vendor/models/$ONNX_FILE" "$STAGE/models/"
+          else
+            cp "vendor/models/files/$ONNX_FILE" "$STAGE/models/"
+          fi
+          if [ -n "$PCA_FILE" ]; then
+            cp "vendor/models/$PCA_FILE" "$STAGE/models/"
+          fi
+          cp vendor/models/THIRD-PARTY-PRECISE-SCAN.txt "$STAGE/"
+          tar -czvf "dupesift-${{ matrix.platform }}.tar.gz" -C "$STAGE" .
+
+      - name: Smoke-test packaged artifact
+        shell: pwsh
+        run: ./scripts/release/verify-release-artifact.ps1 -ArchivePath "dupesift-${{ matrix.platform }}.${{ matrix.archive_ext }}" -Platform "${{ matrix.platform }}"
+
+      # Tag runs hand the archive to the publish job through the Actions cache: ~300 MB per
+      # platform as an artifact counted against the account storage quota and failed CI's
+      # upload-artifact for days. Release assets themselves do not count.
+      - name: Save archive for the publish job
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dupesift-${{ matrix.platform }}.${{ matrix.archive_ext }}
+          key: release-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+
+      # Manual runs have no release, so the archive is downloadable as an artifact for 7 days.
+      - name: Upload build artifact (workflow_dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dupesift-${{ matrix.platform }}
+          path: dupesift-${{ matrix.platform }}.${{ matrix.archive_ext }}
+          retention-days: 7
+
+  # One job publishes after every platform built: releases here are immutable once published, so
+  # per-matrix uploads failed for whichever platform finished second (v0.3.2).
+  publish:
+    needs: build-and-release
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Restore Windows archive
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dupesift-windows-x86_64.zip
+          key: release-windows-x86_64-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Restore Linux archive
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dupesift-linux-x86_64.tar.gz
+          key: release-linux-x86_64-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+
+      - name: Write SHA256SUMS
+        # Lets users check a download with `sha256sum -c SHA256SUMS` / Get-FileHash.
+        run: sha256sum dupesift-*.zip dupesift-*.tar.gz > SHA256SUMS && cat SHA256SUMS
+
+      - name: Publish release with all assets
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          files: |
+            dupesift-*.zip
+            dupesift-*.tar.gz
+            SHA256SUMS
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false
+          generate_release_notes: true

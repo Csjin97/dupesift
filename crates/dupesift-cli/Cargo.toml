@@ -1,0 +1,32 @@
+[package]
+name = "dupesift-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Command-line client for the dupesift HTTP RPC server."
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "allow"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+
+[[bin]]
+name = "dupesift"
+path = "src/main.rs"
+
+[dependencies]
+dupesift-ipc = { path = "../dupesift-ipc" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }
+
+[dev-dependencies]
+axum = "0.8"

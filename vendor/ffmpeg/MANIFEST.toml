@@ -1,0 +1,20 @@
+[ffmpeg]
+version = "n9.0"
+build = "n9.0.1-11-ge47273f4d9-20260831"
+source = "BtbN/FFmpeg-Builds"
+license = "LGPL"
+
+[ffmpeg.platforms.windows-x86_64]
+url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/ffmpeg-n9.0.1-11-ge47273f4d9-win64-lgpl-shared-9.0.zip"
+zip_sha256 = "83A824F0729A69D143C9865125BB86988A11DD388325F0033711045522068AA0"
+mirror_url = "https://github.com/Csjin97/dupesift/releases/download/ffmpeg-n9.0.1-11-20260831/ffmpeg-n9.0.1-11-ge47273f4d9-win64-lgpl-shared-9.0.zip"
+extract = ["ffmpeg.exe", "ffprobe.exe", "avcodec-63.dll", "avformat-63.dll", "avutil-61.dll", "swscale-10.dll", "swresample-7.dll", "avfilter-12.dll", "avdevice-63.dll"]
+
+[ffmpeg.platforms.linux-x86_64]
+version = "n9.0"
+build = "n9.0.1-11-ge47273f4d9-20260831"
+license = "LGPL"
+url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/ffmpeg-n9.0.1-11-ge47273f4d9-linux64-lgpl-9.0.tar.xz"
+tarxz_sha256 = "204FC02692B11249C3E688AD18538CE2939129A1FC6ABC32A6B2638A024496CF"
+mirror_url = "https://github.com/Csjin97/dupesift/releases/download/ffmpeg-n9.0.1-11-20260831/ffmpeg-n9.0.1-11-ge47273f4d9-linux64-lgpl-9.0.tar.xz"
+extract = ["ffmpeg", "ffprobe"]

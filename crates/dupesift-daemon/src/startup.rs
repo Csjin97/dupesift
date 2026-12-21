@@ -1,0 +1,94 @@
+use crate::unix_now;
+use dupesift_core::Result;
+use dupesift_db::{Database, repo::FingerprintSignalsRepo};
+use dupesift_ipc::DaemonSettings;
+
+pub fn prepare_database(db: &mut Database) -> Result<DaemonSettings> {
+    if crate::fingerprint_profile::requires_rebuild(db.conn())?
+        || crate::path_profile::requires_rebuild(db.conn())?
+    {
+        return Err(dupesift_core::Error::Unsupported(
+            "Library path or fingerprint profile requires an approved rebuild via dupesift-server"
+                .into(),
+        ));
+    }
+    dupesift_db::repo::SystemMetadataRepo::new(db.conn()).set(
+        crate::fingerprint_profile::PROFILE_KEY,
+        &crate::update_sidecar::TargetContract::current_fingerprint_format().to_string(),
+    )?;
+    dupesift_db::repo::SystemMetadataRepo::new(db.conn()).set(
+        crate::path_profile::PROFILE_KEY,
+        &crate::path_profile::FORMAT_VERSION.to_string(),
+    )?;
+    if let Err(error) =
+        crate::backup::cleanup_incomplete_snapshots(&crate::backup::default_backup_dir())
+    {
+        tracing::warn!(%error, "failed to clean up incomplete backup");
+    }
+    if let Err(error) = crate::bridge::reconcile_pending_deletes(db, unix_now()) {
+        tracing::warn!(%error, "pending-delete reconciliation failed");
+    }
+    compact_if_fragmented(db);
+    let mut settings = crate::settings::load(db);
+    db.transaction(|conn| {
+        dupesift_db::repo::ProgressRepo::new(conn).set_roots(&settings.scan_folders)
+    })?;
+    if crate::settings::ensure_system_excludes(&mut settings.exclude_rules) {
+        crate::settings::save(db, &settings)?;
+    }
+    if let Ok(cleared) = FingerprintSignalsRepo::new(db.conn()).clear_legacy_audio()
+        && cleared > 0
+    {
+        tracing::info!(cleared, "cleared legacy audio fingerprints at startup");
+    }
+    Ok(settings)
+}
+
+fn compact_if_fragmented(db: &Database) {
+    const MIN_FREE_BYTES: u64 = 8 * 1024 * 1024;
+    const MIN_FREE_RATIO: f64 = 0.2;
+    let started = std::time::Instant::now();
+    match db.compact_if_fragmented(MIN_FREE_BYTES, MIN_FREE_RATIO) {
+        Ok(Some((before, after))) => tracing::info!(
+            before_bytes = before,
+            after_bytes = after,
+            elapsed_ms = started.elapsed().as_millis(),
+            "compacted database file",
+        ),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "could not compact database; retrying next start"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn startup_populates_roots_from_settings_saved_before_v041() {
+        let mut db = dupesift_db::open_in_memory().unwrap();
+        let root = dupesift_core::types::NormalizedPath::new("/lib/startup");
+        let mut settings = dupesift_ipc::DaemonSettings {
+            scan_folders: vec![root.as_str().into()],
+            ..Default::default()
+        };
+        let _ = crate::settings::ensure_system_excludes(&mut settings.exclude_rules);
+        let bytes = settings.to_blob().unwrap();
+
+        dupesift_db::repo::DaemonSettingsRepo::new(db.conn())
+            .save(&bytes)
+            .unwrap();
+        let path = dupesift_core::types::NormalizedPath::new(format!("{}/a.mp4", root.as_str()))
+            .compare_key();
+        db.conn().execute("INSERT INTO task_queue(kind,state,priority,enqueued_at,path) VALUES('scan','PENDING',0,0,?1)", [&path]).unwrap();
+        dupesift_db::repo::SystemMetadataRepo::new(db.conn())
+            .set(
+                crate::path_profile::PROFILE_KEY,
+                &crate::path_profile::FORMAT_VERSION.to_string(),
+            )
+            .unwrap();
+        super::prepare_database(&mut db).unwrap();
+        let roots = dupesift_db::repo::ProgressRepo::new(db.conn())
+            .roots(&settings.scan_folders, &[])
+            .unwrap();
+        assert_eq!(roots[0].pending, 1);
+    }
+}

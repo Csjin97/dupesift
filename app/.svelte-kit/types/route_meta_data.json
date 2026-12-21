@@ -1,0 +1,25 @@
+{
+	"/(app)": [
+		"src/routes/+layout.ts",
+		"src/routes/+layout.ts"
+	],
+	"/": [
+		"src/routes/+layout.ts"
+	],
+	"/(app)/dashboard": [
+		"src/routes/+layout.ts"
+	],
+	"/(app)/licenses": [
+		"src/routes/+layout.ts"
+	],
+	"/(app)/options": [
+		"src/routes/+layout.ts"
+	],
+	"/playground": [
+		"src/routes/playground/+page.ts",
+		"src/routes/+layout.ts"
+	],
+	"/(app)/redownloads": [
+		"src/routes/+layout.ts"
+	]
+}

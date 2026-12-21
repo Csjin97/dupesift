@@ -1,0 +1,1 @@
+import{tt as e}from"./B8IXTuDB.js";var t=e({confirmOpen:!1,error:``}),n={get confirmOpen(){return t.confirmOpen},set confirmOpen(e){t.confirmOpen=e,e||(t.error=``)},get error(){return t.error},request:function(){t.error=``,t.confirmOpen=!0},close:function(){t.confirmOpen=!1,t.error=``},setError:function(e){t.error=e}};export{n as t};

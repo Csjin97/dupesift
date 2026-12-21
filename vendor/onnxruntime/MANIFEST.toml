@@ -1,0 +1,93 @@
+[onnxruntime]
+windows_version = "1.28.3"
+linux_version = "1.32.0"
+openvino_version = "1.8.1"
+
+[onnxruntime.platforms.windows-x86_64.runtime]
+source = "NuGet Microsoft.Windows.AI.MachineLearning"
+version = "2.5.96"
+license = "Microsoft Software License Terms - Microsoft Windows ML Runtime"
+url = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.ai.machinelearning/2.5.96/microsoft.windows.ai.machinelearning.2.5.96.nupkg"
+nupkg_sha256 = "35D6E84FEB4142E8CECAF36704FA3AB0FC8251D892850FB80E8341F7D09653A3"
+extract = [
+  "runtimes/win-x64/native/onnxruntime.dll",
+  "runtimes/win-x64/native/DirectML.dll",
+  "runtimes/win-x64/native/Microsoft.Windows.AI.MachineLearning.dll",
+  "license.txt",
+  "ThirdPartyNotices.txt"
+]
+extract_sha256 = [
+  "F4904F839C48216FA98C83847A9EB8DED25E3258105630CAD98916329A0538EF",
+  "82C6E345CC62A9D1E06874AAC4E3E1F990432A2BAEAE5888477933E26B2C0894",
+  "8205A572B36423860A7A584E67D6C4F2DD2ECE497AB8A3C82129C114FB6D7BE0",
+  "66395F8CB219087FAE2BD025010BD9076B736C14F03B48F20295471C0C376814",
+  "FB0AF774B4D7CFFC5B9D046F2AAEADE2F37DF2F80ABF8033C95DFFFCC77A8866"
+]
+
+[onnxruntime.platforms.linux-x86_64.runtime]
+source = "NuGet Microsoft.ML.OnnxRuntime"
+version = "1.32.0"
+license = "MIT"
+url = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.32.0/microsoft.ml.onnxruntime.1.32.0.nupkg"
+nupkg_sha256 = "A9150BC2992CBBB6722070DA9910E1FFA989A8BFC67BDD5BB8E745CA755641DB"
+extract = [
+  "runtimes/linux-x64/native/libonnxruntime.so",
+  "runtimes/linux-x64/native/libonnxruntime_providers_shared.so",
+  "LICENSE",
+  "ThirdPartyNotices.txt"
+]
+extract_sha256 = [
+  "4213D6D8C42AC4754865849CB139D31FC39127DB6A326BABF90BBC81A6EB52FC",
+  "8EF51F6BF2C621FC129F625B22241FA6F9A5870BC08EAF2FDD279169EC40D09A",
+  "C250D6278F0B47A6439FB7592B08B58A55EB9F535AA49A1DB63211C3F982B674",
+  "BF8073FD6A112AC2A656BB60799652127E881689E51D37AD20DF446CD5188B2D"
+]
+
+[onnxruntime.platforms.linux-x86_64.openvino]
+source = "NuGet Intel.ML.OnnxRuntime.EP.OpenVINO"
+version = "1.8.1"
+license = "MIT package; Apache-2.0 OpenVINO runtime"
+url = "https://api.nuget.org/v3-flatcontainer/intel.ml.onnxruntime.ep.openvino/1.8.1/intel.ml.onnxruntime.ep.openvino.1.8.1.nupkg"
+nupkg_sha256 = "3393C78D385E51490A7264FD272731A2FA7FF45B84C33E37E6104FDEB2A12224"
+extract = [
+  "runtimes/linux-x64/native/cache.json",
+  "runtimes/linux-x64/native/libhwloc.so.15",
+  "runtimes/linux-x64/native/libonnxruntime_providers_openvino_plugin.so",
+  "runtimes/linux-x64/native/libonnxruntime_providers_openvino_plugin.so.1",
+  "runtimes/linux-x64/native/libonnxruntime_providers_openvino_plugin.so.1.8.1",
+  "runtimes/linux-x64/native/libopenvino_auto_batch_plugin.so",
+  "runtimes/linux-x64/native/libopenvino_auto_plugin.so",
+  "runtimes/linux-x64/native/libopenvino_hetero_plugin.so",
+  "runtimes/linux-x64/native/libopenvino_intel_cpu_plugin.so",
+  "runtimes/linux-x64/native/libopenvino_intel_gpu_plugin.so",
+  "runtimes/linux-x64/native/libopenvino_intel_npu_plugin.so",
+  "runtimes/linux-x64/native/libopenvino_ir_frontend.so.2641",
+  "runtimes/linux-x64/native/libopenvino_onnx_frontend.so.2641",
+  "runtimes/linux-x64/native/libopenvino.so.2641",
+  "runtimes/linux-x64/native/libtbb.so.12",
+  "runtimes/linux-x64/native/libtbbbind_2_5.so.3",
+  "runtimes/linux-x64/native/libtbbmalloc_proxy.so.2",
+  "runtimes/linux-x64/native/libtbbmalloc.so.2",
+  "runtimes/linux-x64/native/third-party-programs.txt"
+]
+extract_sha256 = [
+  "0B2AD2A99516A3411CE3FEF274E8AE2880B41A6F00C9BAC6768CD4A94B87C41C",
+  "E91BE9F5BC1C87AADB08F2E19EBCB742979ADDA0A5434F72650A154E317E7FB1",
+  "99644306DEA90173D2FAC5E2AD8D10C9574ECF6E6E71CA30E426531ABD5A717F",
+  "99644306DEA90173D2FAC5E2AD8D10C9574ECF6E6E71CA30E426531ABD5A717F",
+  "99644306DEA90173D2FAC5E2AD8D10C9574ECF6E6E71CA30E426531ABD5A717F",
+  "1E7102276DD42EF917078A09BE4F1838C41C3611CA2E10C34FB7EA31F1FEF561",
+  "3971FE197490E31479727AA761E8ABC972F7967F67EAA39CAC75859F1E19E017",
+  "387EEC6F2341230CEB13E1CCA0476FCEE87CA0E9E2386E2A9DB00E6CEA8378A9",
+  "6599E3DD300D047B5ED72F8E48101C5F312C25321F35F57F803641FF8372900B",
+  "E494CF8FB428F1FECFAD35E2BAC7B2FB24159AC6B13FE19027F0C4AE36374B33",
+  "911EAD691E0F96DF5CAC7202A74AB1B07A93F0167E404701C0D3548FADBC15E5",
+  "554E9FD3D4A0FBC587C14379464B2324E24B8EA736CFB749AD2CD9E74DFC09E0",
+  "82D499F5B5E8514DEF7AAA1ECD5A9F570542D33AE9D00A0077F707CCCD0E0192",
+  "9B9A80AC1F18E07B13ED54459D9A865BCFE9DC170DBF8FE740C2974B85ECEDC1",
+  "AC9518497A4F2CB6729792730F145EE58367316031511923FEF263C9AC81CA61",
+  "179EBD1223ABD20A461DC978F24090D7EF7C1308B8DFF14E4ADFE4A21D75543F",
+  "ECD654634C8A40FE45850C230E2FDBEAD674C4A1D6A54E89C117E919B61A6DF0",
+  "0CCCBDB4783BF190DA19B34540FB7F749B0955EC1982D7AC8E5F398365399895",
+  "CF1DC931AEE305019C370A5E6398040E43AFA8E22664118710F8B0E13C02DE0C"
+]
