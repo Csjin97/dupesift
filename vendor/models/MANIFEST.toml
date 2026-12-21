@@ -1,0 +1,47 @@
+[models.student_medium256_ep30]
+# Distilled MobileNetV4-Conv-Medium student (timm/mobilenetv4_conv_medium.e500_r256_in1k, pretrained on
+# ImageNet-1k) with a 512-d L2-normalized projection head, distilled from SSCD (sscd_disc_mixup) into
+# the teacher's 512-d descriptor space and exported to ONNX FP32 (opset 20; input `input`
+# [batch,3,256,256] float, ImageNet mean/std; output `output` [batch,512] float).
+# Precise scan (docs/design/precise-scan.md) uses this file; the pHash path does not.
+#
+# Training provenance (scripts/distill, docs/research/precise-distill-licensing-2026-11-24.md,
+# docs/research/student-swap-eval-2026-11-28.md):
+# - Preset: full, 30 epochs, seed 20261124, memory_bank_size 8192
+# - Loss weights: cosine 1.0, mse 0.1, relational 0.5, temporal 0.25
+# - Training corpus (pilot-training.jsonl, 125,000 frames, disjoint from eval sets):
+#   50,000 Open Images images + 75,000 Wikimedia Commons video frames (19 CC0-1.0, 233 PDM-1.0).
+#   DISC21 (CC BY-NC 4.0) was validation-only and excluded from training (disc21_training_inclusion=false).
+# - Export check: opset 20, torch_onnx_max_abs_error = 1.4156e-07, onnx_output_norm_mean = 1.0.
+#
+# Committed directly under vendor/models/ (30.7 MB; no release-asset download needed).
+# The daemon checks this SHA-256 before loading the model (crates/dupesift-daemon/src/precise/model.rs
+# MODEL_SHA256; a unit test keeps the two equal) and stores model_id with every embedding.
+model_id = "student_medium256_ep30_v1"
+file = "student_medium256_ep30_v1.onnx"
+sha256 = "BA2F4CC45D90D4DBBB12A8F0BB164899C76413F15B1214123FDAA899EC4BF4A5"
+size = 30687724
+license = "Apache-2.0"
+backbone = "timm/mobilenetv4_conv_medium.e500_r256_in1k"
+backbone_source = "https://huggingface.co/timm/mobilenetv4_conv_medium.e500_r256_in1k"
+timm_source = "https://github.com/huggingface/pytorch-image-models"
+teacher_model = "sscd_disc_mixup"
+teacher_license = "MIT"
+teacher_copyright = "Copyright (c) Meta Platforms, Inc. and affiliates."
+teacher_source = "https://github.com/facebookresearch/sscd-copy-detection"
+training_data = "50,000 Open Images + 75,000 Wikimedia Commons video frames (19 CC0-1.0, 233 PDM-1.0); DISC21 validation-only"
+
+[models.sscd_pca128]
+# PCA-128 projection of the 8 s pooled 512-d windows for the precise-scan level-1 index
+# (docs/research/precise-stage5-measure-2026-11.md, scripts/research/fetch_and_fit_pca_v2_parallel.py on
+# agy/stage5-measure e294661). Fitted on 49,995 windows from 183 CC0/CC-BY videos disjoint from every
+# evaluation set (75.08% variance). Reused by student_medium256_ep30_v1 (distilled into the SSCD
+# teacher space; 100.0% L1 recall on synthetic v2/VCSL/FIVR, 99.83% on VCDB). Replace it by adding a
+# new file with a new pca_id; the pca_id is part of the level-1 version, so a new matrix rebuilds the
+# index and re-verifies. Layout: little-endian f32, 512 mean values, then 128 x 512 row-major components.
+# Small enough to live in git (no download); the daemon checks this SHA-256 before loading
+# (crates/dupesift-daemon/src/precise/pca.rs PCA_SHA256; a unit test keeps the two equal).
+pca_id = "sscd_pca128_v2"
+pca_file = "sscd_pca128_v2.bin"
+pca_sha256 = "7934C4280D965097E6F7D4B77B31655B7FAD7705B11949F6FDBB35F9D1324E84"
+pca_size = 264192

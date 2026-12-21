@@ -1,0 +1,97 @@
+{
+  "note": "harness/skills/vendor의 외부 스킬 출처. 갱신은 같은 저장소의 새 커밋에서 같은 경로를 다시 복사하고 commit을 바꾼다. 내용을 고치지 않는다(고쳐야 하면 project/로 옮긴다).",
+  "sources": [
+    {
+      "name": "mattpocock",
+      "repo": "https://github.com/mattpocock/skills",
+      "commit": "665a2d04a818b88e57e5f535f958794134857c25",
+      "license": "MIT (harness/skills/vendor/mattpocock/LICENSE)",
+      "skills": {
+        "research": "skills/engineering/research"
+      }
+    }
+  ],
+  "excluded": [
+    {
+      "repo": "https://github.com/morluto/rea",
+      "reason": "사용자 결정(리버스 엔지니어링 MCP, 이 프로젝트와 무관)"
+    },
+    {
+      "repo": "https://github.com/yuting0624/antigravity-for-claude-code",
+      "reason": "사용자 결정(Antigravity는 Orca가 직접 실행). README에 네이티브 Windows headless 멈춤 문제 기재"
+    },
+    {
+      "repo": "https://github.com/garrytan/gstack",
+      "skills": [
+        "investigate",
+        "qa"
+      ],
+      "reason": "사용자 홈의 gstack 설치(~/.claude/skills/gstack/bin, 훅, Bun)에 의존해 SKILL.md만으로 동작하지 않음"
+    },
+    {
+      "repo": "https://github.com/affaan-m/everything-claude-code",
+      "skills": [
+        "verification-loop"
+      ],
+      "reason": "npm·tsc·coverage 기준이라 Rust 저장소의 빌드 규칙(무거운 빌드 하나씩)과 맞지 않음. test-stages 스킬이 대신함"
+    },
+    {
+      "repo": "https://github.com/affaan-m/everything-claude-code",
+      "skills": [
+        "security-review"
+      ],
+      "reason": "웹 앱(인증·결제) 중심이고 Claude 내장 security-review와 이름이 겹침"
+    },
+    {
+      "repo": "https://github.com/affaan-m/everything-claude-code",
+      "skills": [
+        "agents/rust-reviewer"
+      ],
+      "reason": "Claude 전용 서브에이전트 형식, 'Rust 프로젝트에서 반드시 사용'과 코드 출력 금지 지시가 구현 작업과 충돌"
+    },
+    {
+      "repo": "https://github.com/mattpocock/skills",
+      "skills": [
+        "code-review",
+        "to-tickets"
+      ],
+      "reason": "이슈 트래커 설정(/setup-matt-pocock-skills)을 전제함. 이 저장소는 docs/plan.md와 지시문으로 일함"
+    },
+    {
+      "repo": "https://github.com/vercel-labs/agent-skills",
+      "skills": [
+        "web-design-guidelines"
+      ],
+      "reason": "실행할 때마다 원격 URL의 규칙을 받아 와 버전 고정이 안 됨. React·Next·Vercel 스킬은 Svelte UI와 무관"
+    },
+    {
+      "repo": "https://github.com/mattpocock/skills",
+      "skills": [
+        "handoff"
+      ],
+      "reason": "2026-10-23 제거: 역할표에 없고 자동 호출되지 않으며, 인계는 harness/orchestration.md의 지시문·worker_done 보고 형식으로 한다."
+    }
+  ],
+  "promoted": [
+    {
+      "repo": "https://github.com/mattpocock/skills",
+      "commit": "49dd158d1076134a641b33efb035946536778336",
+      "license": "MIT (harness/skills/vendor/mattpocock/LICENSE)",
+      "skills": {
+        "tdd": {
+          "from": "skills/engineering/tdd",
+          "to": "harness/skills/project/tdd"
+        },
+        "codebase-design": {
+          "from": "skills/engineering/codebase-design",
+          "to": "harness/skills/project/codebase-design"
+        },
+        "diagnosing-bugs": {
+          "from": "skills/engineering/diagnosing-bugs",
+          "to": "harness/skills/project/diagnosing-bugs"
+        }
+      },
+      "reason": "2026-11-05 locally modified (approval gates, missing skill references, blanket test deletion, no read-only analysis while repro blocked); now project-owned. Diff against the upstream commit to see local changes."
+    }
+  ]
+}

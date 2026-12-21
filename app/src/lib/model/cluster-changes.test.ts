@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import type { ClusterChanges, DataSource } from "../data/datasource";
+import type { ContentCluster } from "./types";
+import { IpcValidationError, validateClusterChanges, validateClusterPage } from "../ipc/validate";
+import { applyClusterChanges, readClusterPrefix } from "./cluster-changes";
+import { mergeStable } from "./cluster";
+
+const row = (clusterId: number): ContentCluster => ({
+  clusterId, bestFileId: clusterId, representativeTrust: "EXACT", members: [],
+});
+const a = "a".repeat(64);
+const b = "b".repeat(64);
+const previous = {
+  view: { token: a, revision: 4, total: 3 },
+  rows: [row(1), row(2), row(3)],
+};
+const delta: Extract<ClusterChanges, { kind: "delta" }> = {
+  kind: "delta", base: a, token: b, revision: 5, total: 3,
+  counts: { all: 3, exact: 3, veryLikely: 0, possible: 0, unreviewed: 3, hold: 0, done: 0 },
+  removed: [2], upserts: [{ index: 0, summary: row(4) }],
+};
+
+describe("cluster changes", () => {
+  it("reconstructs full order and total across removal, re-entry, splits and merges", () => {
+    let state = previous;
+    const cases: [number[], number[], number[]][] = [
+      [[4, 1, 3], [2], [4]],
+      [[4, 2, 1, 3], [], [2]],
+      [[5, 2, 6, 1, 3], [4], [5, 6]],
+      [[7, 2, 3], [5, 6, 1], [7]],
+      [[], [7, 2, 3], []],
+    ];
+    for (const [ids, removed, added] of cases) {
+      const full = ids.map(row);
+      const change = {
+        ...delta, base: state.view.token, token: state.view.token === a ? b : a,
+        revision: state.view.revision + 1, total: full.length, removed,
+        upserts: added.map((id) => ({ index: ids.indexOf(id), summary: row(id) })),
+      };
+      const updated = applyClusterChanges(state, change);
+      expect(updated?.rows).toEqual(full);
+      expect(updated?.view?.total).toBe(full.length);
+      expect(mergeStable(state.rows, updated!.rows)).toEqual(mergeStable(state.rows, full));
+      state = { rows: updated!.rows, view: updated!.view! };
+    }
+  });
+
+  it("accepts unchanged, preserves ties and maps a changed row at its final rank", () => {
+    expect(applyClusterChanges(previous, { kind: "unchanged", base: a })).toBe(previous);
+    const moved = { ...row(3), introOutro: true };
+    expect(applyClusterChanges(previous, { ...delta, removed: [], upserts: [{ index: 0, summary: moved }] })?.rows)
+      .toEqual([moved, row(1), row(2)]);
+  });
+
+  it("rejects partial windows, reset, token loss, reversed replies, impossible ranks and totals", () => {
+    expect(applyClusterChanges({ rows: [] }, delta)).toBeNull();
+    expect(applyClusterChanges({ ...previous, rows: [row(1)] }, delta)).toBeNull();
+    expect(applyClusterChanges(previous, { kind: "reset" })).toBeNull();
+    const next = applyClusterChanges(previous, delta)!;
+    expect(applyClusterChanges(next, delta)).toBeNull();
+    for (const invalid of [
+      { revision: 3 }, { revision: 6 }, { base: b }, { token: a }, { total: 2 },
+      { removed: [2, 2] }, { removed: [20] }, { removed: [4] },
+      { upserts: [{ index: 3, summary: row(4) }] },
+      { upserts: [...delta.upserts, ...delta.upserts] },
+    ]) expect(applyClusterChanges(previous, { ...delta, ...invalid })).toBeNull();
+    expect(previous.rows.map((r) => r.clusterId)).toEqual([1, 2, 3]);
+  });
+
+  it("retries a torn 10,001 row prefix and fails closed on repeated expiry", async () => {
+    const offsets: number[] = [];
+    let expire = false;
+    const source = {
+      async listClusters({ offset, limit, onView: capture }) {
+        offsets.push(offset);
+        capture?.({ token: (expire ? offset === 0 : offsets.length === 1) ? a : b, revision: 4, total: 10001 });
+        return Array.from({ length: limit }, (_, i) => row(offset + i + 1));
+      },
+    } satisfies Pick<DataSource, "listClusters">;
+    const result = await readClusterPrefix(source, {}, 10001, 10000);
+    expect(result.rows).toHaveLength(10001);
+    expect(result.view?.token).toBe(b);
+    expect(offsets).toEqual([0, 10000, 0, 10000]);
+    expire = true;
+    await expect(readClusterPrefix(source, {}, 10001, 10000)).rejects.toThrow("expired");
+  });
+
+  it("rejects malformed wire fields before publication", () => {
+    const raw = { kind: "delta", base_token: a, next_token: b, revision: 5, total: 0,
+      removed_ids: [1], upserts: [], tab_counts: { all: 0, exact: 0, very_likely: 0, possible: 0, unreviewed: 0, hold: 1, done: 0 } };
+    expect(validateClusterChanges(raw).kind).toBe("delta");
+    for (const invalid of [{ kind: "future" }, { base_token: "" }, { total: -1 }, { revision: 0.5 },
+      { removed_ids: [0] }, { upserts: [{}] }, { tab_counts: {} }]) {
+      expect(() => validateClusterChanges({ ...raw, ...invalid })).toThrow(IpcValidationError);
+    }
+    expect(() => validateClusterPage({ items: [], revision: 5, total: 0 })).toThrow(IpcValidationError);
+  });
+});

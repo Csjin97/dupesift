@@ -1,0 +1,41 @@
+{
+    "runId":  "20261110-222649-CJS-7c8acc8",
+    "startedAt":  "2026-11-10T22:26:49",
+    "arguments":  {
+                      "stage":  [
+                                    "t0-fmt",
+                                    "t1-clippy",
+                                    "t1-db",
+                                    "t2-matcher",
+                                    "t2-membench",
+                                    "t3-daemon-lib",
+                                    "t3-daemon-indexing",
+                                    "t3-daemon-it"
+                                ],
+                      "includeManual":  false,
+                      "stopOnFailure":  false
+                  },
+    "environment":  {
+                        "host":  "CJS",
+                        "os":  "Microsoft Windows 11 Pro 10.0.22631",
+                        "cpu":  "AMD Ryzen 5 5600G with Radeon Graphics",
+                        "cores":  12,
+                        "ramGb":  15.3,
+                        "rustc":  "rustc 1.92.0 (ded5c06cf 2025-12-08)\nbinary: rustc\ncommit-hash: ded5c06cf21d2b93bffd5d884aa6e96934ee4234\ncommit-date: 2025-12-08\nhost: x86_64-pc-windows-msvc\nrelease: 1.92.0\nLLVM version: 21.1.3",
+                        "node":  "v24.14.1",
+                        "ffmpeg":  "ffmpeg version n9.0.1-11-ge47273f4d9-20260831 Copyright (c) 2000-2026 the FFmpeg developers",
+                        "ffmpegPin":  "explicit-dir",
+                        "git":  {
+                                    "sha":  "7c8acc8998d71cdb28e205b433a7bf0e41e44b8d",
+                                    "branch":  "HEAD",
+                                    "changed":  0,
+                                    "treeHash":  "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+                                },
+                        "defaults":  {
+                                         "CARGO_BUILD_JOBS":  "1",
+                                         "RUST_TEST_THREADS":  "1",
+                                         "RAYON_NUM_THREADS":  "1",
+                                         "RUST_BACKTRACE":  "1"
+                                     }
+                    }
+}

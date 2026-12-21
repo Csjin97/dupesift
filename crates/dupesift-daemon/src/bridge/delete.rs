@@ -1,0 +1,1270 @@
+use super::{
+    BTreeSet, BatchFileRole, DaemonRequestHandler, Database, DeleteBatchMode, DeleteJournalRepo,
+    DeleteMode, DeleteReject, DeleteRequest, DeleteResult, DuplicateGroupsRepo, FileId,
+    FileRemover, FilesRepo, HashMap, NormalizedPath, ParamMap, RegroupQueueRepo, Reply, Response,
+    Result, SNAPSHOT_EVERY_BATCHES, SystemMetadataRepo, UndoResult, assign_best_copies_for_changes,
+    assign_best_copies_for_groups, fs_mtime_ns, internal, path_unsupported_for_delete,
+    plan_deletion, unix_now,
+};
+use crate::delete::RestoreIdentity;
+
+impl DaemonRequestHandler {
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn delete_redownloaded(&self, ids: &[i64], mode: DeleteMode) -> Reply {
+        let reject = || {
+            Reply::single(Response::Delete(DeleteResult {
+                ok: false,
+                removed_file_ids: Vec::new(),
+                reclaimed_bytes: 0,
+                detail: "선택한 파일 중 다시 내려받은 영상이 아닌 항목이 있습니다.".to_owned(),
+                batch_id: None,
+                reject_code: Some("NOT_REDOWNLOADED".to_owned()),
+                code: Some("NOT_REDOWNLOADED".to_owned()),
+                params: ParamMap::new(),
+            }))
+        };
+        if ids.is_empty() {
+            return reject();
+        }
+        let selected: BTreeSet<FileId> = ids.iter().copied().map(FileId).collect();
+        if selected.len() != ids.len() {
+            return reject();
+        }
+        let prepared = self.with_db(|db| {
+            let eligible: BTreeSet<FileId> = FilesRepo::new(db.conn())
+                .list_redownloads_for_ids(&selected.iter().copied().collect::<Vec<_>>())?
+                .into_iter()
+                .map(|item| item.file_id)
+                .collect();
+            if !selected.is_subset(&eligible) {
+                return Ok(None);
+            }
+            let files = FilesRepo::new(db.conn());
+            let mut targets = Vec::with_capacity(selected.len());
+            for id in &selected {
+                if let Some(file) = files.get(*id)? {
+                    targets.push(file);
+                }
+            }
+            Ok(Some(targets))
+        });
+        let targets = match prepared {
+            Ok(Some(rows)) => rows,
+            Ok(None) => return reject(),
+            Err(err) => return internal(&err),
+        };
+        let pending: Vec<_> = targets
+            .iter()
+            .map(|file| (file.id, file.path.as_str().to_owned()))
+            .collect();
+        let now = unix_now();
+        let batch_id = match self.with_db_mut(|db| {
+            db.transaction(|conn| {
+                DeleteJournalRepo::new(conn).record_redownload_pending(
+                    journal_mode(mode),
+                    &pending,
+                    now,
+                )
+            })
+        }) {
+            Ok(id) => id,
+            Err(err) => return internal(&err),
+        };
+        let mut removed = Vec::new();
+        let mut removed_at = HashMap::new();
+        let mut failures = Vec::new();
+        let mut reclaimed = 0u64;
+        let mut recovery_pending = false;
+        let mut undoable = false;
+        for file in &targets {
+            let native = file.path.to_native_path();
+            if path_unsupported_for_delete(file.path.as_str()) {
+                failures.push(format!("{}: 지원하지 않는 경로입니다", file.path));
+                continue;
+            }
+            let target_absent = matches!(
+                std::fs::symlink_metadata(&native),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            );
+            let staged = if target_absent {
+                None
+            } else {
+                match crate::delete::prepare_delete_stage(&native, batch_id) {
+                    Ok(path) => Some(path),
+                    Err(error) => {
+                        failures.push(format!("{}: 스테이징 실패: {error}", file.path));
+                        continue;
+                    }
+                }
+            };
+            let removal = match staged.as_ref() {
+                Some(staged) => self.remover.remove_verified(
+                    &native,
+                    staged,
+                    file.size_bytes,
+                    file.mtime_ns,
+                    true,
+                    mode,
+                ),
+                None => self
+                    .remover
+                    .remove_missing(&native, mode)
+                    .map_err(|source| crate::delete::VerifiedRemoveError {
+                        kind: crate::delete::DeleteTargetError::MutationFailed,
+                        recovered: true,
+                        source,
+                    }),
+            };
+            match removal {
+                Ok(outcome) => {
+                    if let Some(staged) = staged.as_ref() {
+                        crate::delete::cleanup_delete_stage(staged);
+                    }
+                    tracing::info!(
+                        stage = "delete_redownload",
+                        file = %crate::redact::redact_path(file.path.as_str()),
+                        mode = ?mode,
+                        outcome = ?outcome,
+                        size_bytes = file.size_bytes,
+                        "file removed (audit)",
+                    );
+                    removed.push(file.id);
+                    removed_at.insert(file.id, unix_now());
+                    reclaimed += u64::try_from(file.size_bytes).unwrap_or(0);
+                    undoable |= outcome == crate::delete::RemoveOutcome::Trashed;
+                }
+                Err(error) => {
+                    recovery_pending |= !error.recovered;
+                    if error.recovered
+                        && let Some(staged) = staged.as_ref()
+                    {
+                        crate::delete::cleanup_delete_stage(staged);
+                    }
+                    failures.push(format!(
+                        "{}: {}: {}",
+                        file.path,
+                        error.kind.message(),
+                        error.source
+                    ));
+                }
+            }
+        }
+        if recovery_pending {
+            return delete_failed_with_code(
+                format!(
+                    "삭제 중 복구할 수 없는 오류가 발생했습니다. 저널을 보존했습니다: {}",
+                    failures.join("; ")
+                ),
+                Some("DELETE_RECOVERY_PENDING".to_owned()),
+                ParamMap::new(),
+            );
+        }
+        if removed.is_empty() {
+            if let Err(error) = self.with_db_mut(|db| {
+                db.transaction(|conn| DeleteJournalRepo::new(conn).remove(batch_id))
+            }) {
+                tracing::warn!(%error, batch_id, "could not drop the journal of a failed delete");
+            }
+            let mut params = ParamMap::new();
+            params.insert("error".to_owned(), failures.join("; "));
+            return delete_failed_with_code(
+                format!("삭제 실패: {}", failures.join("; ")),
+                Some("DELETE_FAILED".to_owned()),
+                params,
+            );
+        }
+        let finalized = self.with_db_mut(|db| {
+            db.transaction(|conn| {
+                let files = FilesRepo::new(conn);
+                let mut entries = Vec::new();
+                let affected = remove_deleted_from_groups(conn, &removed, now)?;
+                bump_revision_for_redownload_list(conn, &affected)?;
+                for id in &removed {
+                    files.mark_deleted(*id, removed_at.get(id).copied().unwrap_or(now))?;
+                    if let Some(file) = files.get(*id)? {
+                        entries.push((*id, file.path.as_str().to_owned(), BatchFileRole::Deleted));
+                    }
+                }
+                DeleteJournalRepo::new(conn)
+                    .finalize_committed(batch_id, true, &entries)
+                    .map(|()| affected)
+            })
+        });
+        let affected = match finalized {
+            Ok(affected) => affected,
+            Err(err) => return internal(&err),
+        };
+        self.refresh_best_copies_after_commit(now, &affected, batch_id);
+        self.maybe_snapshot(batch_id);
+        let (code, mut params) = if failures.is_empty() {
+            let mut p = ParamMap::new();
+            p.insert("count".to_owned(), removed.len().to_string());
+            (Some("DELETE_SUCCESS".to_owned()), p)
+        } else {
+            let mut p = ParamMap::new();
+            p.insert("count".to_owned(), removed.len().to_string());
+            p.insert("error".to_owned(), failures.join("; "));
+            (Some("DELETE_PARTIAL_FAILURE".to_owned()), p)
+        };
+        params.insert("undoable".to_owned(), undoable.to_string());
+        Reply::single(Response::Delete(DeleteResult {
+            ok: true,
+            removed_file_ids: removed.iter().map(|id| id.0).collect(),
+            reclaimed_bytes: reclaimed,
+            detail: if failures.is_empty() {
+                format!("{}개 영상을 삭제했습니다.", removed.len())
+            } else {
+                format!(
+                    "{}개 영상 삭제, 일부 실패: {}",
+                    removed.len(),
+                    failures.join("; ")
+                )
+            },
+            batch_id: Some(batch_id),
+            reject_code: None,
+            code,
+            params,
+        }))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn delete_files(&self, req: &DeleteRequest, mode: DeleteMode) -> Reply {
+        self.delete_files_with_link(req, mode, None)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn delete_files_with_link(
+        &self,
+        req: &DeleteRequest,
+        mode: DeleteMode,
+        link_kind: Option<dupesift_ipc::LinkKind>,
+    ) -> Reply {
+        let group_id = req.group_id;
+        let selected: Vec<FileId> = req.file_ids.iter().map(|&id| FileId(id)).collect();
+
+        let prepared = self.with_db(|db| {
+            let groups = DuplicateGroupsRepo::new(db.conn());
+            let files = FilesRepo::new(db.conn());
+            let members = groups.list_members(group_id)?;
+            let group = groups.get(group_id)?;
+            let best = group.as_ref().and_then(|g| g.best_file_id);
+            let to_delete = match plan_deletion(&members, best, &selected, req.confirm_best) {
+                Ok(ids) => ids,
+                Err(reject) => return Ok(Err(reject)),
+            };
+            // A file can be the kept copy of another group; the request's group alone cannot
+            // tell, so check every group holding a target against the current DB.
+            if !req.confirm_best {
+                for &id in &to_delete {
+                    if groups
+                        .find_groups_containing(id)?
+                        .iter()
+                        .any(|g| g.best_file_id == Some(id))
+                    {
+                        return Ok(Err(DeleteReject::BestUnconfirmed));
+                    }
+                }
+            }
+            let Some(group) = group else {
+                return Ok(Err(DeleteReject::UnknownMember));
+            };
+            let mut targets: Vec<(FileId, NormalizedPath, i64, i64)> = Vec::new();
+            for id in &to_delete {
+                if let Some(record) = files.get(*id)? {
+                    targets.push((*id, record.path.clone(), record.size_bytes, record.mtime_ns));
+                }
+            }
+            let keeper = if link_kind.is_some() {
+                let keeper = best
+                    .filter(|id| !to_delete.contains(id))
+                    .or_else(|| members.iter().copied().find(|id| !to_delete.contains(id)));
+                let Some(record) = keeper.map(|id| files.get(id)).transpose()?.flatten() else {
+                    return Ok(Err(DeleteReject::UnknownMember));
+                };
+                let native = record.path.to_native_path();
+                let metadata = std::fs::metadata(&native);
+                if !metadata.is_ok_and(|meta| {
+                    meta.is_file()
+                        && i64::try_from(meta.len()).ok() == Some(record.size_bytes)
+                        && fs_mtime_ns(&meta) == Some(record.mtime_ns)
+                }) {
+                    return Ok(Err(DeleteReject::FsUnsupported));
+                }
+                Some((record.id, native, record.size_bytes, record.mtime_ns))
+            } else {
+                None
+            };
+            Ok(Ok((
+                targets,
+                group.trust_level,
+                group.non_transitive,
+                best,
+                keeper,
+            )))
+        });
+        let (targets, trust, non_transitive, best, keeper) = match prepared {
+            Ok(Ok(prepared)) => prepared,
+            Ok(Err(reject)) => return delete_rejected(reject),
+            Err(err) => return internal(&err),
+        };
+
+        if let (Some(kind), Some((_, keeper, _, _))) = (link_kind, keeper.as_ref()) {
+            for (_, path, _, _) in &targets {
+                let native = path.to_native_path();
+                let probe = (|| {
+                    let dir =
+                        tempfile::tempdir_in(native.parent().unwrap_or(std::path::Path::new(".")))?;
+                    self.remover
+                        .create_link(&dir.path().join("probe"), keeper, kind)
+                })();
+                if let Err(error) = probe {
+                    let reject = crate::delete::link_reject(&error, kind);
+                    tracing::warn!(path = %crate::redact::redact_path(path.as_str()), error = %error, reject_code = reject.code_str(), "replacement link capability check failed before trashing");
+                    return delete_rejected(reject);
+                }
+            }
+        }
+
+        let batch_remover = if link_kind.is_some() {
+            match self.remover.begin_link_delete_batch() {
+                Ok(remover) => remover,
+                Err(error) => {
+                    let mut params = ParamMap::new();
+                    params.insert("error".to_owned(), error.to_string());
+                    return delete_failed_with_code(
+                        format!("휴지통 복구 준비 실패: {error}"),
+                        Some("TRASH_PREPARE_FAILED".to_owned()),
+                        params,
+                    );
+                }
+            }
+        } else {
+            None
+        };
+        let file_ops: &dyn FileRemover = batch_remover.as_deref().unwrap_or(self.remover.as_ref());
+
+        let now = unix_now();
+        let pending_targets: Vec<(FileId, String)> = targets
+            .iter()
+            .map(|(id, path, _, _)| (*id, path.as_str().to_owned()))
+            .collect();
+        let pending = self.with_db_mut(|db| {
+            db.transaction(|conn| {
+                let journal = DeleteJournalRepo::new(conn);
+                let id = journal.record_pending(
+                    group_id,
+                    trust,
+                    non_transitive,
+                    keeper.as_ref().map(|(id, _, _, _)| *id).or(best),
+                    journal_mode(mode),
+                    &pending_targets,
+                    now,
+                )?;
+                if let Some(kind) = link_kind {
+                    journal.set_link_kind(id, journal_link_kind(kind))?;
+                }
+                Ok(id)
+            })
+        });
+        let pending_batch_id = match pending {
+            Ok(id) => id,
+            Err(err) => return internal(&err),
+        };
+
+        let mut removed: Vec<FileId> = Vec::new();
+        let mut removed_at = HashMap::new();
+        let mut reclaimed: u64 = 0;
+        let mut failures: Vec<String> = Vec::new();
+        let mut trashed_count: usize = 0;
+        let mut permanently_deleted_count: usize = 0;
+        let mut already_absent_count: usize = 0;
+        let mut link_failure = None;
+        let mut recovery_pending = false;
+        let mut undoable = false;
+        for (id, path, size, mtime_ns) in &targets {
+            if path_unsupported_for_delete(path.as_str()) {
+                failures.push(format!(
+                    "{path}: 지원하지 않는 경로(UNC/확장 경로)로 수동 확인이 필요합니다"
+                ));
+                continue;
+            }
+            let native = path.to_native_path();
+            let target_absent = matches!(
+                std::fs::symlink_metadata(&native),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound
+            );
+            let staged = if target_absent && link_kind.is_none() {
+                None
+            } else {
+                match crate::delete::prepare_delete_stage(&native, pending_batch_id) {
+                    Ok(path) => Some(path),
+                    Err(error) => {
+                        failures.push(format!("{path}: 삭제 스테이징 실패: {error}"));
+                        continue;
+                    }
+                }
+            };
+            let removal = if let Some(staged) = staged.as_ref() {
+                if link_kind.is_some() {
+                    file_ops.trash_for_link_verified(&native, staged, *size, *mtime_ns)
+                } else {
+                    self.remover
+                        .remove_verified(&native, staged, *size, *mtime_ns, true, mode)
+                }
+            } else {
+                self.remover
+                    .remove_missing(&native, mode)
+                    .map_err(|source| crate::delete::VerifiedRemoveError {
+                        kind: crate::delete::DeleteTargetError::MutationFailed,
+                        recovered: true,
+                        source,
+                    })
+            };
+            match removal {
+                Ok(outcome) => {
+                    if let Some(staged) = staged.as_ref() {
+                        crate::delete::cleanup_delete_stage(staged);
+                    }
+                    if let (Some(kind), Some((_, keeper, keeper_size, keeper_mtime))) =
+                        (link_kind, keeper.as_ref())
+                    {
+                        let link = if outcome == crate::delete::RemoveOutcome::Trashed {
+                            file_ops.create_link_verified(
+                                &native,
+                                keeper,
+                                kind,
+                                *keeper_size,
+                                *keeper_mtime,
+                            )
+                        } else {
+                            Err(std::io::Error::other(
+                                "replacement requires a recoverable trash item",
+                            ))
+                        };
+                        if let Err(error) = link {
+                            let reject = crate::delete::link_reject(&error, kind);
+                            tracing::warn!(stage = "replace_with_link", path = %crate::redact::redact_path(path.as_str()), reject_code = reject.code_str(), error = %error, "link failed; restoring this file from trash");
+                            link_failure = Some(reject);
+                            let restore = RestoreIdentity::new(now, unix_now(), *size).map_or(
+                                Ok(false),
+                                |identity| {
+                                    file_ops.restore_from_identified(&native, &native, identity)
+                                },
+                            );
+                            match restore {
+                                Ok(true) if native.exists() => {
+                                    if let Some(staged) = staged.as_ref() {
+                                        crate::delete::cleanup_delete_stage(staged);
+                                    }
+                                    failures.push(format!(
+                                        "{path}: 링크 생성 실패, 원본을 복원했습니다"
+                                    ));
+                                    continue;
+                                }
+                                restored => {
+                                    tracing::warn!(path = %crate::redact::redact_path(path.as_str()), result = ?restored, "trash restore failed; preserving recovery journal");
+                                    failures.push(format!(
+                                        "{path}: 링크 생성과 휴지통 복원 모두 실패했습니다. 실행 취소를 다시 시도하세요"
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    tracing::info!(
+                        stage = "delete",
+                        file = %crate::redact::redact_path(path.as_str()),
+                        mode = ?mode,
+                        outcome = ?outcome,
+                        size_bytes = *size,
+                        group_id = ?group_id,
+                        "file removed (audit)",
+                    );
+                    match outcome {
+                        crate::delete::RemoveOutcome::Trashed => {
+                            trashed_count += 1;
+                            undoable = true;
+                        }
+                        crate::delete::RemoveOutcome::TrashedWithoutUndo => trashed_count += 1,
+                        crate::delete::RemoveOutcome::PermanentlyDeleted => {
+                            permanently_deleted_count += 1;
+                        }
+                        crate::delete::RemoveOutcome::AlreadyAbsent => already_absent_count += 1,
+                    }
+                    removed.push(*id);
+                    removed_at.insert(*id, unix_now());
+                    reclaimed += u64::try_from(*size).unwrap_or(0);
+                }
+                Err(err) => {
+                    recovery_pending |= !err.recovered;
+                    if err.recovered
+                        && let Some(staged) = staged.as_ref()
+                    {
+                        crate::delete::cleanup_delete_stage(staged);
+                    }
+                    if let Some(kind) = link_kind {
+                        link_failure = Some(crate::delete::link_reject(&err.source, kind));
+                        tracing::warn!(path = %crate::redact::redact_path(path.as_str()), error = %err.source, "native trash for link replacement failed; no fallback attempted");
+                    }
+                    failures.push(format!("{path}: {}: {}", err.kind.message(), err.source));
+                }
+            }
+        }
+        if recovery_pending {
+            return delete_failed_with_code(
+                format!(
+                    "삭제 중 복구할 수 없는 오류가 발생했습니다. 저널을 보존했습니다: {}",
+                    failures.join("; ")
+                ),
+                Some("DELETE_RECOVERY_PENDING".to_owned()),
+                ParamMap::new(),
+            );
+        }
+        if removed.is_empty() {
+            if let Err(error) = self.with_db_mut(|db| {
+                db.transaction(|conn| DeleteJournalRepo::new(conn).remove(pending_batch_id))
+            }) {
+                tracing::warn!(
+                    %error,
+                    batch_id = pending_batch_id,
+                    "could not drop the journal of a failed delete"
+                );
+            }
+            if let Some(reject) = link_failure {
+                return Reply::single(Response::Delete(DeleteResult {
+                    ok: false,
+                    removed_file_ids: Vec::new(),
+                    reclaimed_bytes: 0,
+                    detail: "링크 대체를 완료하지 못했습니다.".to_owned(),
+                    batch_id: None,
+                    reject_code: Some(reject.code_str().to_owned()),
+                    code: Some("LINK_REPLACE_FAILED".to_owned()),
+                    params: ParamMap::new(),
+                }));
+            }
+            let mut params = ParamMap::new();
+            params.insert("error".to_owned(), failures.join("; "));
+            return delete_failed_with_code(
+                format!("삭제 실패: {}", failures.join("; ")),
+                Some("DELETE_FAILED".to_owned()),
+                params,
+            );
+        }
+
+        let removed_set: std::collections::BTreeSet<FileId> = removed.iter().copied().collect();
+        let journaled = self.with_db_mut(|db| {
+            db.transaction(|conn| {
+                let files = FilesRepo::new(conn);
+                let groups = DuplicateGroupsRepo::new(conn);
+                let journal_files: Vec<(FileId, String, BatchFileRole)> = {
+                    let mut out = Vec::new();
+                    for id in groups.list_members(group_id)? {
+                        if let Some(record) = files.get(id)? {
+                            let role = if removed_set.contains(&id) {
+                                BatchFileRole::Deleted
+                            } else {
+                                BatchFileRole::Survivor
+                            };
+                            let path = record.path.as_str().to_owned();
+                            out.push((id, path, role));
+                        }
+                    }
+                    out
+                };
+                for id in &removed {
+                    files.mark_deleted(*id, removed_at.get(id).copied().unwrap_or(now))?;
+                }
+                let mut affected = remove_deleted_from_groups(conn, &removed, now)?;
+                let groups_changed = !affected.is_empty();
+                let survives = groups.has_at_least_two_members(group_id)?;
+                if !survives && groups.get(group_id)?.is_some() {
+                    groups.delete(group_id)?;
+                    if !groups_changed {
+                        SystemMetadataRepo::new(conn).bump_groups_revision()?;
+                    }
+                }
+                affected.insert(group_id);
+                DeleteJournalRepo::new(conn)
+                    .finalize_committed(pending_batch_id, !survives, &journal_files)
+                    .map(|()| (pending_batch_id, affected))
+            })
+        });
+        let (batch_id, affected) = match journaled {
+            Ok(journaled) => journaled,
+            Err(err) => return internal(&err),
+        };
+
+        self.refresh_best_copies_after_commit(now, &affected, batch_id);
+        self.maybe_snapshot(batch_id);
+
+        // mode가 아니라 실제 RemoveOutcome 3종(Trashed/PermanentlyDeleted/
+        // AlreadyAbsent)을 기준으로 문구를 만든다 — Trash 모드에서 파일이
+        // 이미 없던 경우(AlreadyAbsent)를 "영구 삭제했습니다"로 오기술하면
+        // 안 된다(실제로는 아무 삭제 동작도 하지 않았다).
+        let mut parts: Vec<String> = Vec::new();
+        if trashed_count > 0 {
+            parts.push(format!("{trashed_count}개 파일을 휴지통으로 이동"));
+        }
+        if permanently_deleted_count > 0 {
+            parts.push(format!("{permanently_deleted_count}개 파일을 영구 삭제"));
+        }
+        if already_absent_count > 0 {
+            parts.push(format!(
+                "{already_absent_count}개 파일은 이미 존재하지 않아 목록에서만 정리"
+            ));
+        }
+        let mut base = format!("{}했습니다", parts.join(", "));
+        if mode == DeleteMode::Trash && permanently_deleted_count > 0 {
+            // 휴지통 이동을 요청했는데 remover가 실제로는 영구 삭제로
+            // 처리한 경우(정상 경로에서는 발생하지 않지만, remover 구현이
+            // 바뀌는 경우를 위해 방어) — 되돌릴 수 없었다는 걸 숨기지 않는다.
+            base.push_str("(휴지통 이동 불가)");
+        }
+        base.push('.');
+        if link_kind.is_some() && link_failure.is_none() {
+            base.push_str(" 보존 파일을 가리키는 링크를 만들었습니다.");
+        }
+        let detail = if failures.is_empty() {
+            base
+        } else {
+            format!("{base} ({}개 실패)", failures.len())
+        };
+        // 한국어 detail은 code를 모르는 클라이언트용 대체 문구다. 같은 사실을 params로 싣는다.
+        let mut params = ParamMap::new();
+        params.insert("undoable".to_owned(), undoable.to_string());
+        let code = if link_failure.is_some() {
+            "LINK_REPLACE_FAILED"
+        } else {
+            params.insert("trashed".to_owned(), trashed_count.to_string());
+            params.insert(
+                "permanently_deleted".to_owned(),
+                permanently_deleted_count.to_string(),
+            );
+            params.insert(
+                "already_absent".to_owned(),
+                already_absent_count.to_string(),
+            );
+            params.insert("failed".to_owned(), failures.len().to_string());
+            params.insert(
+                "trash_unavailable".to_owned(),
+                (mode == DeleteMode::Trash && permanently_deleted_count > 0).to_string(),
+            );
+            params.insert("link_created".to_owned(), link_kind.is_some().to_string());
+            "DELETE_FILES_COMPLETED"
+        };
+        Reply::single(Response::Delete(DeleteResult {
+            ok: link_failure.is_none(),
+            removed_file_ids: removed.iter().map(|f| f.0).collect(),
+            reclaimed_bytes: reclaimed,
+            detail,
+            batch_id: Some(batch_id),
+            reject_code: link_failure.map(|reject| reject.code_str().to_owned()),
+            code: Some(code.to_owned()),
+            params,
+        }))
+    }
+
+    pub(super) fn replace_with_link(
+        &self,
+        req: &DeleteRequest,
+        kind: dupesift_ipc::LinkKind,
+    ) -> Reply {
+        self.delete_files_with_link(req, DeleteMode::Trash, Some(kind))
+    }
+
+    /// Re-picks best copies of the groups a committed delete touched. The files are already gone
+    /// and the journal committed, so a failure here is logged and the delete result (removed files,
+    /// batch id for undo) is still returned; an error reply would hide a delete that happened.
+    fn refresh_best_copies_after_commit(&self, now: i64, affected: &BTreeSet<i64>, batch_id: i64) {
+        if let Err(error) =
+            self.with_db_mut(|db| assign_best_copies_for_groups(db, now, affected).map(|_| ()))
+        {
+            tracing::error!(%error, batch_id, "best-copy refresh after a committed delete failed");
+        }
+    }
+
+    pub(super) fn maybe_snapshot(&self, batch_id: i64) {
+        let Some(dir) = &self.backup_dir else {
+            return;
+        };
+        if batch_id % SNAPSHOT_EVERY_BATCHES != 0 {
+            return;
+        }
+        let result = self.with_db(|db| crate::backup::snapshot_into(db, dir, unix_now()));
+        match result {
+            Ok(path) => {
+                tracing::info!(path = %crate::redact::redact_fs_path(&path), batch_id, "post-delete index snapshot written");
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, batch_id, "post-delete index snapshot failed; continuing");
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub(super) fn undo_last_delete(&self, expected_batch_id: Option<i64>) -> Reply {
+        let now = unix_now();
+        let batch = match self.with_db(|db| DeleteJournalRepo::new(db.conn()).last()) {
+            // Undo is LIFO over one shared journal. A screen that names its batch must not
+            // restore a newer delete made elsewhere, so refuse once its batch is no longer newest.
+            Ok(Some(batch)) if expected_batch_id.is_some_and(|id| id != batch.id) => {
+                return Reply::single(Response::Undo(UndoResult {
+                    ok: false,
+                    group_id: None,
+                    restored_file_ids: Vec::new(),
+                    missing_paths: Vec::new(),
+                    detail: "이후에 다른 삭제가 있어 이 삭제를 되돌릴 수 없습니다.".to_owned(),
+                    code: Some("UNDO_BATCH_SUPERSEDED".to_owned()),
+                    params: ParamMap::new(),
+                }));
+            }
+            Ok(Some(batch)) => batch,
+            Ok(None) => {
+                return Reply::single(Response::Undo(UndoResult {
+                    ok: false,
+                    group_id: None,
+                    restored_file_ids: Vec::new(),
+                    missing_paths: Vec::new(),
+                    detail: "되돌릴 삭제 내역이 없습니다.".to_owned(),
+                    code: Some("UNDO_NO_HISTORY".to_owned()),
+                    params: ParamMap::new(),
+                }));
+            }
+            Err(error) => return internal(&error),
+        };
+
+        if batch.mode == DeleteBatchMode::Permanent {
+            return Reply::single(Response::Undo(UndoResult {
+                ok: false,
+                group_id: None,
+                restored_file_ids: Vec::new(),
+                missing_paths: Vec::new(),
+                detail:
+                    "가장 최근 삭제는 영구 삭제라 되돌릴 수 없습니다. 이전 삭제도 자동으로 되돌리지 않습니다."
+                        .to_owned(),
+                code: Some("UNDO_LATEST_IRREVERSIBLE".to_owned()),
+                params: ParamMap::new(),
+            }));
+        }
+
+        let restore_batch = if batch.mode == DeleteBatchMode::Trash {
+            match self.remover.begin_restore_batch() {
+                Ok(remover) => remover,
+                Err(error) => return internal(&error.into()),
+            }
+        } else {
+            None
+        };
+        let file_ops: &dyn FileRemover = restore_batch.as_deref().unwrap_or(self.remover.as_ref());
+        let restore_group = match self.with_db(|db| {
+            Ok(batch.kind == dupesift_db::repo::DeleteBatchKind::Group
+                && !crate::rebuild_history::is_historic_group(db.conn(), batch.group_id)?)
+        }) {
+            Ok(value) => value,
+            Err(error) => return internal(&error),
+        };
+
+        let mut restorable: Vec<FileId> = Vec::new();
+        let mut missing: Vec<String> = Vec::new();
+        let mut link_conflict = false;
+        for file in &batch.files {
+            if file.role != BatchFileRole::Deleted {
+                continue;
+            }
+            let original = match self.with_db(|db| FilesRepo::new(db.conn()).get(file.file_id)) {
+                Ok(Some(record)) => record,
+                Ok(None) => {
+                    missing.push(file.path.clone());
+                    continue;
+                }
+                Err(error) => return internal(&error),
+            };
+            let native = original.path.to_native_path();
+            let recovery_path =
+                match crate::delete::delete_stage_path(&original.path.to_native_path(), batch.id) {
+                    Ok(path) => path,
+                    Err(error) => return internal(&error.into()),
+                };
+            let Some(deleted_at) = original.deleted_at else {
+                missing.push(file.path.clone());
+                continue;
+            };
+            let next_started_at = if deleted_at > batch.created_at {
+                None
+            } else {
+                match self.with_db(|db| {
+                    DeleteJournalRepo::new(db.conn())
+                        .next_delete_started_at(batch.id, &original.path)
+                }) {
+                    Ok(value) => value,
+                    Err(error) => return internal(&error),
+                }
+            };
+            let Some(restore_identity) = RestoreIdentity::for_batch(
+                batch.created_at,
+                deleted_at,
+                next_started_at,
+                now,
+                original.size_bytes,
+            ) else {
+                missing.push(file.path.clone());
+                continue;
+            };
+            if let Some(link_kind) = batch.link_kind {
+                let survivor = batch
+                    .files
+                    .iter()
+                    .filter(|candidate| candidate.role == BatchFileRole::Survivor)
+                    .min_by_key(|candidate| {
+                        (
+                            Some(candidate.file_id) != batch.best_file_id,
+                            candidate.file_id,
+                        )
+                    });
+                let Some(survivor) = survivor else {
+                    missing.push(file.path.clone());
+                    continue;
+                };
+                let survivor_path =
+                    NormalizedPath::from_storage(survivor.path.clone()).to_native_path();
+                let kind = ipc_link_kind(link_kind);
+                match file_ops.restore_replacement_from_identified(
+                    &recovery_path,
+                    &native,
+                    &survivor_path,
+                    kind,
+                    restore_identity,
+                ) {
+                    Ok(true) => {}
+                    result => {
+                        if let Err(ref error) = result
+                            && matches!(
+                                error.kind(),
+                                std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::InvalidData
+                            )
+                        {
+                            link_conflict = true;
+                        }
+                        tracing::warn!(path = %crate::redact::redact_path(&file.path), result = ?result, "could not restore original; replacement preserved");
+                        missing.push(file.path.clone());
+                        continue;
+                    }
+                }
+                crate::delete::cleanup_delete_stage(&recovery_path);
+                restorable.push(file.file_id);
+                continue;
+            }
+            // A file at the original path counts as the restored original only when its size and
+            // mtime still match the record. A different file there must not inherit its groups.
+            let original_matches =
+                !recovery_path.exists() && file_matches_record(&native, &original);
+            let restored_from_journal = if !original_matches && batch.mode == DeleteBatchMode::Trash
+            {
+                match file_ops.restore_from_identified(&recovery_path, &native, restore_identity) {
+                    Ok(true) => true,
+                    Ok(false) => false,
+                    Err(error) => {
+                        tracing::warn!(error = %error, path = %crate::redact::redact_path(original.path.as_str()), "could not restore delete target from trash");
+                        false
+                    }
+                }
+            } else {
+                false
+            };
+            if original_matches || restored_from_journal {
+                crate::delete::cleanup_delete_stage(&recovery_path);
+                restorable.push(file.file_id);
+            } else {
+                missing.push(original.path.as_str().to_owned());
+            }
+        }
+
+        let undone = if restorable.is_empty() {
+            Ok(Some((batch, Vec::new(), missing, restore_group)))
+        } else {
+            let restorable_set: std::collections::BTreeSet<FileId> =
+                restorable.iter().copied().collect();
+            self.with_db_mut(|db| {
+                db.transaction(|conn| {
+                    let files = FilesRepo::new(conn);
+                    let groups = DuplicateGroupsRepo::new(conn);
+                    if restore_group && groups.get(batch.group_id)?.is_none() {
+                        groups.create_with_id(
+                            batch.group_id,
+                            batch.trust_level,
+                            batch.non_transitive,
+                            now,
+                        )?;
+                    }
+                    for file in &batch.files {
+                        match file.role {
+                            BatchFileRole::Survivor if restore_group => {
+                                groups.add_member_if_absent(batch.group_id, file.file_id)?;
+                            }
+                            BatchFileRole::Deleted if restorable_set.contains(&file.file_id) => {
+                                files.clear_deleted(file.file_id)?;
+                                if restore_group {
+                                    groups.add_member_if_absent(batch.group_id, file.file_id)?;
+                                }
+                                RegroupQueueRepo::new(conn).mark(file.file_id, now)?;
+                            }
+                            BatchFileRole::Survivor | BatchFileRole::Deleted => {}
+                        }
+                    }
+                    if batch.kind == dupesift_db::repo::DeleteBatchKind::Group
+                        || batch.kind == dupesift_db::repo::DeleteBatchKind::Redownload
+                    {
+                        SystemMetadataRepo::new(conn).bump_groups_revision()?;
+                    }
+                    let journal = DeleteJournalRepo::new(conn);
+                    if !missing.is_empty() {
+                        journal.retain_unrestored(batch.id, &restorable)
+                    } else if batch.kind == dupesift_db::repo::DeleteBatchKind::Redownload {
+                        journal.mark_undone(batch.id, now)
+                    } else {
+                        journal.remove(batch.id)
+                    }
+                })?;
+                // 복원 파일이 다시 들어간 그룹만 재선정한다(나머지 그룹은 구성원이 그대로다).
+                assign_best_copies_for_changes(db, now, &restorable_set)?;
+                Ok(Some((batch, restorable, missing, restore_group)))
+            })
+        };
+        match undone {
+            Err(err) => internal(&err),
+            Ok(None) => Reply::single(Response::Undo(UndoResult {
+                ok: false,
+                group_id: None,
+                restored_file_ids: Vec::new(),
+                missing_paths: Vec::new(),
+                detail: "되돌릴 삭제 내역이 없습니다.".to_owned(),
+                code: Some("UNDO_NO_HISTORY".to_owned()),
+                params: ParamMap::new(),
+            })),
+            Ok(Some((batch, restored, missing, restore_group))) if restored.is_empty() => {
+                let code = if batch.link_kind.is_some() {
+                    "UNDO_LINK_TRASH_UNRECOVERABLE"
+                } else {
+                    "UNDO_FILES_MISSING"
+                };
+                Reply::single(Response::Undo(UndoResult {
+                    ok: false,
+                    group_id: restore_group.then_some(batch.group_id),
+                    restored_file_ids: Vec::new(),
+                    missing_paths: missing,
+                    detail: if batch.link_kind.is_some() {
+                        if link_conflict {
+                            "원래 경로가 변경되었거나 다른 파일이 있어 되돌리기에 실패했습니다. 기존 파일과 임시 백업을 보존했습니다."
+                        } else {
+                            "휴지통에서 원본을 복원할 수 없어 되돌리기를 거부했습니다. 원래 경로의 링크는 보존했습니다."
+                        }
+                    } else {
+                        "복원할 파일이 디스크에 없습니다. 휴지통에서 파일을 먼저 복원한 뒤 다시 시도하세요."
+                    }.to_owned(),
+                    code: Some(code.to_owned()),
+                    params: ParamMap::new(),
+                }))
+            }
+            Ok(Some((batch, restored, missing, restore_group))) => {
+                let (code, params) = if missing.is_empty() {
+                    let mut p = ParamMap::new();
+                    p.insert("count".to_owned(), restored.len().to_string());
+                    (Some("UNDO_RESTORED_ALL".to_owned()), p)
+                } else if batch.link_kind.is_some() {
+                    let mut p = ParamMap::new();
+                    p.insert("count".to_owned(), restored.len().to_string());
+                    (Some("UNDO_RESTORED_SOME_LINK_KEPT".to_owned()), p)
+                } else {
+                    let mut p = ParamMap::new();
+                    p.insert("restored".to_owned(), restored.len().to_string());
+                    p.insert("skipped".to_owned(), missing.len().to_string());
+                    (Some("UNDO_RESTORED_SOME_SKIPPED".to_owned()), p)
+                };
+                let detail = if missing.is_empty() {
+                    format!("{}개 파일을 복원했습니다.", restored.len())
+                } else if batch.link_kind.is_some() {
+                    if link_conflict {
+                        format!(
+                            "{}개 파일을 복원했습니다. 일부 경로는 변경되었거나 다른 파일이 있어 되돌리지 않고 기존 파일과 임시 백업을 보존했습니다.",
+                            restored.len()
+                        )
+                    } else {
+                        format!(
+                            "{}개 파일을 복원했습니다. 일부 원본은 휴지통에서 복원할 수 없어 해당 경로의 링크를 보존했습니다.",
+                            restored.len()
+                        )
+                    }
+                } else {
+                    format!(
+                        "{}개 파일을 복원했습니다. ({}개는 디스크에 없어 건너뜀)",
+                        restored.len(),
+                        missing.len()
+                    )
+                };
+                Reply::single(Response::Undo(UndoResult {
+                    ok: missing.is_empty(),
+                    group_id: restore_group.then_some(batch.group_id),
+                    restored_file_ids: restored.iter().map(|f| f.0).collect(),
+                    missing_paths: missing,
+                    detail,
+                    code,
+                    params,
+                }))
+            }
+        }
+    }
+}
+
+pub(super) fn journal_mode(mode: DeleteMode) -> DeleteBatchMode {
+    match mode {
+        DeleteMode::Trash => DeleteBatchMode::Trash,
+        DeleteMode::Permanent => DeleteBatchMode::Permanent,
+    }
+}
+
+/// Delete verified the file against this record, so a restored original still has the same size
+/// and mtime. Anything else at the path is a different file.
+fn file_matches_record(path: &std::path::Path, record: &dupesift_db::repo::FileRecord) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| {
+        meta.is_file()
+            && i64::try_from(meta.len()).is_ok_and(|len| len == record.size_bytes)
+            && fs_mtime_ns(&meta) == Some(record.mtime_ns)
+    })
+}
+
+fn journal_link_kind(kind: dupesift_ipc::LinkKind) -> dupesift_db::repo::DeleteBatchLinkKind {
+    match kind {
+        dupesift_ipc::LinkKind::Hard => dupesift_db::repo::DeleteBatchLinkKind::Hard,
+        dupesift_ipc::LinkKind::Symbolic => dupesift_db::repo::DeleteBatchLinkKind::Symbolic,
+    }
+}
+
+fn ipc_link_kind(kind: dupesift_db::repo::DeleteBatchLinkKind) -> dupesift_ipc::LinkKind {
+    match kind {
+        dupesift_db::repo::DeleteBatchLinkKind::Hard => dupesift_ipc::LinkKind::Hard,
+        dupesift_db::repo::DeleteBatchLinkKind::Symbolic => dupesift_ipc::LinkKind::Symbolic,
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+pub fn reconcile_pending_deletes(db: &mut Database, now: i64) -> Result<usize> {
+    let pending = DeleteJournalRepo::new(db.conn()).list_pending()?;
+    let mut finalized = 0usize;
+    let mut affected_groups = BTreeSet::new();
+    for batch in pending {
+        let keeper = if batch.link_kind.is_some() {
+            let members = DuplicateGroupsRepo::new(db.conn()).list_members(batch.group_id)?;
+            let selected: BTreeSet<_> = batch.files.iter().map(|file| file.file_id).collect();
+            let keeper = batch
+                .best_file_id
+                .filter(|id| !selected.contains(id))
+                .or_else(|| members.into_iter().find(|id| !selected.contains(id)));
+            keeper
+                .map(|id| FilesRepo::new(db.conn()).get(id))
+                .transpose()?
+                .flatten()
+                .map(|file| file.path.to_native_path())
+        } else {
+            None
+        };
+        let mut absent = Vec::new();
+        for file in batch
+            .files
+            .iter()
+            .filter(|file| file.role == BatchFileRole::Deleted)
+        {
+            let Some(record) = FilesRepo::new(db.conn()).get(file.file_id)? else {
+                continue;
+            };
+            let original = record.path.to_native_path();
+            let recovery = crate::delete::delete_stage_path(&original, batch.id)?;
+            let original_present = original.try_exists()?;
+            if recovery != original && recovery.try_exists()? {
+                if original_present {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::AlreadyExists,
+                        "delete recovery target is occupied; preserving pending journal",
+                    )
+                    .into());
+                }
+                crate::delete::restore_staged_without_overwrite(&recovery, &original)?;
+                crate::delete::cleanup_delete_stage(&recovery);
+                continue;
+            }
+            let replacement_present =
+                batch
+                    .link_kind
+                    .zip(keeper.as_ref())
+                    .is_some_and(|(kind, keeper)| {
+                        crate::delete::link_targets(&original, keeper, ipc_link_kind(kind))
+                            .unwrap_or(false)
+                    });
+            if !original_present {
+                // A disconnected volume can hide both the original and the staged copy.
+                // Only infer deletion while the containing directory is accessible.
+                let parent = original.parent().ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing delete parent")
+                })?;
+                if !std::fs::metadata(parent)?.is_dir() {
+                    return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory).into());
+                }
+            }
+            if !original_present || replacement_present {
+                absent.push((file.file_id, file.path.clone()));
+            }
+        }
+        if absent.is_empty() {
+            db.transaction(|conn| DeleteJournalRepo::new(conn).remove(batch.id))?;
+            continue;
+        }
+        let deleted: Vec<_> = absent.iter().map(|(id, _)| *id).collect();
+        let batch_affected = db.transaction(|conn| {
+            let files = FilesRepo::new(conn);
+            if batch.kind == dupesift_db::repo::DeleteBatchKind::Redownload {
+                let affected = remove_deleted_from_groups(conn, &deleted, now)?;
+                bump_revision_for_redownload_list(conn, &affected)?;
+                for &id in &deleted {
+                    files.mark_deleted(id, now)?;
+                }
+                let entries: Vec<_> = absent
+                    .iter()
+                    .map(|(id, path)| (*id, path.clone(), BatchFileRole::Deleted))
+                    .collect();
+                return DeleteJournalRepo::new(conn)
+                    .finalize_committed(batch.id, true, &entries)
+                    .map(|()| affected);
+            }
+            let groups = DuplicateGroupsRepo::new(conn);
+            let absent_set: BTreeSet<_> = deleted.iter().copied().collect();
+            let survivors: Vec<FileId> = groups
+                .list_members(batch.group_id)?
+                .into_iter()
+                .filter(|id| !absent_set.contains(id))
+                .collect();
+            let mut journal_files: Vec<(FileId, String, BatchFileRole)> = absent
+                .iter()
+                .map(|(id, path)| (*id, path.clone(), BatchFileRole::Deleted))
+                .collect();
+            for id in &survivors {
+                if let Some(record) = files.get(*id)? {
+                    journal_files.push((
+                        *id,
+                        record.path.as_str().to_owned(),
+                        BatchFileRole::Survivor,
+                    ));
+                }
+            }
+            for &id in &deleted {
+                files.mark_deleted(id, now)?;
+            }
+            let mut affected = remove_deleted_from_groups(conn, &deleted, now)?;
+            let groups_changed = !affected.is_empty();
+            let group_dropped = survivors.len() < 2;
+            if group_dropped && groups.get(batch.group_id)?.is_some() {
+                groups.delete(batch.group_id)?;
+                if !groups_changed {
+                    SystemMetadataRepo::new(conn).bump_groups_revision()?;
+                }
+            }
+            affected.insert(batch.group_id);
+            DeleteJournalRepo::new(conn)
+                .finalize_committed(batch.id, group_dropped, &journal_files)
+                .map(|()| affected)
+        })?;
+        affected_groups.extend(batch_affected);
+        finalized += 1;
+    }
+    if finalized > 0 {
+        assign_best_copies_for_groups(db, now, &affected_groups)?;
+    }
+    Ok(finalized)
+}
+
+/// near(`VERY_LIKELY`, `non_transitive = 0`) 그룹에서 파일이 빠질 때 남은 구성원을 재매칭 큐에
+/// 올린다. 다리 파일이 이 그룹에만 배정되어 있었더라도, 상대가 삭제·변경된 뒤 다음 증분 매칭에서
+/// 기존 `near_index`와 지문만으로(새 디코드 없이) 다른 직접 일치 상대와 다시 묶일 수 있어야 한다.
+pub(crate) fn queue_near_survivors_for_regroup(
+    groups: &DuplicateGroupsRepo<'_>,
+    regroup: &RegroupQueueRepo<'_>,
+    group: &dupesift_db::repo::DuplicateGroup,
+    removed: FileId,
+    now: i64,
+) -> Result<()> {
+    if group.trust_level == dupesift_db::repo::TrustLevel::VeryLikely && !group.non_transitive {
+        for survivor in groups.list_members(group.id)? {
+            if survivor != removed {
+                regroup.mark(survivor, now)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 지운 파일을 모든 그룹에서 빼고, 구성원이 바뀐 그룹 ID를 돌려준다(보관 추천 재선정 대상).
+pub(crate) fn remove_deleted_from_groups(
+    conn: &rusqlite::Connection,
+    ids: &[FileId],
+    now: i64,
+) -> Result<BTreeSet<i64>> {
+    let groups = DuplicateGroupsRepo::new(conn);
+    let regroup = RegroupQueueRepo::new(conn);
+    let mut affected_groups = BTreeSet::new();
+    for &id in ids {
+        regroup.mark(id, now)?;
+        for group in groups.find_groups_containing(id)? {
+            queue_near_survivors_for_regroup(&groups, &regroup, &group, id, now)?;
+            groups.remove_member(group.id, id)?;
+            affected_groups.insert(group.id);
+        }
+    }
+    for &group_id in &affected_groups {
+        if !groups.has_at_least_two_members(group_id)? {
+            groups.delete(group_id)?;
+        }
+    }
+    if !affected_groups.is_empty() {
+        SystemMetadataRepo::new(conn).bump_groups_revision()?;
+    }
+    Ok(affected_groups)
+}
+
+/// 재다운로드 목록(대시보드 배너·`/redownloads`)은 `groups_revision` 변화로 다시 읽는다. 그룹에 없는
+/// 재다운로드 파일을 지우면 `remove_deleted_from_groups`가 올리지 않으므로 여기서 올린다(실행 취소와 같다).
+fn bump_revision_for_redownload_list(
+    conn: &rusqlite::Connection,
+    affected_groups: &BTreeSet<i64>,
+) -> Result<()> {
+    if affected_groups.is_empty() {
+        SystemMetadataRepo::new(conn).bump_groups_revision()?;
+    }
+    Ok(())
+}
+
+pub(super) fn delete_rejected(reject: DeleteReject) -> Reply {
+    Reply::single(Response::Delete(DeleteResult {
+        ok: false,
+        removed_file_ids: Vec::new(),
+        reclaimed_bytes: 0,
+        detail: String::new(),
+        batch_id: None,
+        reject_code: Some(reject.code_str().to_owned()),
+        code: Some(reject.code_str().to_owned()),
+        params: ParamMap::new(),
+    }))
+}
+
+pub(super) fn delete_failed_with_code(
+    detail: String,
+    code: Option<String>,
+    params: ParamMap,
+) -> Reply {
+    Reply::single(Response::Delete(DeleteResult {
+        ok: false,
+        removed_file_ids: Vec::new(),
+        reclaimed_bytes: 0,
+        detail,
+        batch_id: None,
+        reject_code: None,
+        code,
+        params,
+    }))
+}

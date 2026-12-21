@@ -1,0 +1,106 @@
+{
+    "runId":  "20261102-091531-CJS-ebc4df8",
+    "host":  "CJS",
+    "sha":  "ebc4df8",
+    "dirty":  false,
+    "startedAt":  "2026-11-02T09:15:31",
+    "endedAt":  "2026-11-02T09:20:59",
+    "stages":  [
+                   {
+                       "id":  "t0-fmt",
+                       "tier":  "T0",
+                       "verdict":  "passed",
+                       "passed":  1,
+                       "failed":  0,
+                       "ignored":  0,
+                       "durationSec":  1.9,
+                       "failedTests":  [
+
+                                       ]
+                   },
+                   {
+                       "id":  "t1-clippy",
+                       "tier":  "T1",
+                       "verdict":  "passed",
+                       "passed":  1,
+                       "failed":  0,
+                       "ignored":  0,
+                       "durationSec":  32.7,
+                       "failedTests":  [
+
+                                       ]
+                   },
+                   {
+                       "id":  "t1-ipc",
+                       "tier":  "T1",
+                       "verdict":  "passed",
+                       "passed":  55,
+                       "failed":  0,
+                       "ignored":  0,
+                       "durationSec":  4.4,
+                       "failedTests":  [
+
+                                       ]
+                   },
+                   {
+                       "id":  "t2-server",
+                       "tier":  "T2",
+                       "verdict":  "passed",
+                       "passed":  73,
+                       "failed":  0,
+                       "ignored":  0,
+                       "durationSec":  50.2,
+                       "failedTests":  [
+
+                                       ]
+                   },
+                   {
+                       "id":  "t3-daemon-lib",
+                       "tier":  "T3",
+                       "verdict":  "passed",
+                       "passed":  530,
+                       "failed":  0,
+                       "ignored":  11,
+                       "durationSec":  112.2,
+                       "failedTests":  [
+
+                                       ]
+                   },
+                   {
+                       "id":  "t3-daemon-it",
+                       "tier":  "T3",
+                       "verdict":  "passed",
+                       "passed":  154,
+                       "failed":  0,
+                       "ignored":  0,
+                       "durationSec":  90.7,
+                       "failedTests":  [
+
+                                       ]
+                   },
+                   {
+                       "id":  "t8-ui-check",
+                       "tier":  "T8",
+                       "verdict":  "passed",
+                       "passed":  1,
+                       "failed":  0,
+                       "ignored":  0,
+                       "durationSec":  7.6,
+                       "failedTests":  [
+
+                                       ]
+                   },
+                   {
+                       "id":  "t8-ui-unit",
+                       "tier":  "T8",
+                       "verdict":  "passed",
+                       "passed":  608,
+                       "failed":  0,
+                       "ignored":  0,
+                       "durationSec":  27.8,
+                       "failedTests":  [
+
+                                       ]
+                   }
+               ]
+}

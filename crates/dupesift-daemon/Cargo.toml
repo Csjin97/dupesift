@@ -1,0 +1,108 @@
+[package]
+name = "dupesift-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "Indexing, matching and request handling engine linked by dupesift-server."
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "allow"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+
+[lib]
+name = "dupesift_daemon"
+path = "src/lib.rs"
+
+[dependencies]
+dupesift-core = { path = "../dupesift-core" }
+dupesift-db = { path = "../dupesift-db" }
+dupesift-scanner = { path = "../dupesift-scanner" }
+dupesift-ipc = { path = "../dupesift-ipc" }
+dupesift-fingerprint = { path = "../dupesift-fingerprint" }
+dupesift-matcher = { path = "../dupesift-matcher" }
+dupesift-parser = { path = "../dupesift-parser" }
+dupesift-thumb = { path = "../dupesift-thumb" }
+rusqlite = { version = "0.41", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
+blake3 = "1"
+getrandom = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
+notify = "8"
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+rayon = "1"
+trash = "5"
+same-file = "1"
+tempfile = "3"
+# Precise scan: ONNX Runtime loaded at run time from the pinned library (vendor/onnxruntime), so the
+# build downloads and links nothing. Pinned exactly; a new release must pass precise-model evaluation
+# (embeddings byte-identical to the previous pin on the same runtime library).
+# api-23 (ONNX Runtime >= 1.23; pinned 1.28.3 / 1.32.0): outputs in host-accessible device memory
+# (the OpenVINO plugin's `OpenVINO_shared_GPU`) are readable; api-22 rejects them as "not CPU accessible".
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "tracing", "api-23"] }
+sha2 = "0.11"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_SystemInformation",
+    "Win32_System_Performance",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_System_ProcessStatus",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Ioctl",
+    "Win32_System_IO",
+] }
+winreg = "0.55"
+# Precise scan GPU path (DirectML). Only enables the Rust API; availability is checked at run time.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["directml"] }
+# Windows ML execution provider catalog (precise/winml.rs); already in the tree through ort load-dynamic.
+libloading = "0.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+# Precise scan GPU path (CUDA). Only enables the Rust API; availability is checked at run time.
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["cuda"] }
+
+# 기본 `cargo test`에서 빠지는 무거운 테스트. scripts/test-stages.json의 T9 단계가 켠다.
+[features]
+heavy-tests = []
+# 휴지통·레지스트리·프로세스 우선순위 등 OS 상태를 바꾸는 테스트. 기본은 ignore.
+os-tests = []
+# 통합 테스트(이 crate의 tests/와 다른 crate 테스트)만 쓰는 진입점. `[dev-dependencies]`에서만 켠다.
+test-support = []
+
+[[test]]
+name = "partial_concurrency_bench"
+required-features = ["heavy-tests"]
+
+[[test]]
+name = "soak"
+required-features = ["heavy-tests"]
+
+[[test]]
+name = "stall"
+required-features = ["heavy-tests"]
+
+[[test]]
+name = "worker_keepalive"
+required-features = ["heavy-tests"]
+
+[dev-dependencies]
+dupesift-daemon = { path = ".", features = ["test-support"] }
+dupesift-db = { path = "../dupesift-db", features = ["test-support"] }
+dupesift-synth = { path = "../dupesift-synth" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+

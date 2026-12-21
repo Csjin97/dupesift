@@ -1,0 +1,16 @@
+{
+  "dataset": "VCSL",
+  "dev_queries": [
+    "ac92d0ea6e11418788887bf8b2df38b3",
+    "71b46673cae14e238ccebb966ba7fd86",
+    "166195baa824427a8d82a285c56adc00",
+    "d71408e317c64ce9bd3fd1139e3d5c0c",
+    "78cb6c2d559c4de9a605042afa4d2bcb"
+  ],
+  "holdout_queries": [
+    "f2998a313d9c4eadb1723fef854f9614",
+    "ff20c83f1e554f479e7c6d270e00d3ce",
+    "aa2783f15e994ccc853f85460ad0ad20",
+    "574f2f0aac6749999fdfb41e630c1d51"
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "dataset": "synthetic",
+  "dev_sources": [
+    "BigBuckBunny_640x360",
+    "caminandes_gran_dillama",
+    "Alanna_Mitchell%2C_The_Green_Interview",
+    "Betty_Krawczyk%2C_The_Green_Interview",
+    "Brian_Brett%2C_The_Green_Interview",
+    "David_Boyd%2C_The_Green_Interview",
+    "Internet_Hall_of_Fame_2014-_Chester_Soong"
+  ],
+  "holdout_sources": [
+    "ED_1024",
+    "tears_of_steel_720p",
+    "Internet_Hall_of_Fame_2014-_Dennis_Jennings",
+    "Internet_Hall_of_Fame_2014-_John_Cioffi",
+    "Internet_Hall_of_Fame_2014-_Mahabir_Pun",
+    "Internet_Hall_of_Fame_2014-_Paul_Vixie",
+    "Internet_Hall_of_Fame_2014-_Susan_Estrada"
+  ],
+  "folds": [
+    {
+      "fold": 0,
+      "val_sources": [
+        "BigBuckBunny_640x360",
+        "Alanna_Mitchell%2C_The_Green_Interview",
+        "Betty_Krawczyk%2C_The_Green_Interview"
+      ],
+      "train_sources": [
+        "caminandes_gran_dillama",
+        "Brian_Brett%2C_The_Green_Interview",
+        "David_Boyd%2C_The_Green_Interview",
+        "Internet_Hall_of_Fame_2014-_Chester_Soong",
+        "ED_1024",
+        "tears_of_steel_720p",
+        "Internet_Hall_of_Fame_2014-_Dennis_Jennings",
+        "Internet_Hall_of_Fame_2014-_John_Cioffi",
+        "Internet_Hall_of_Fame_2014-_Mahabir_Pun",
+        "Internet_Hall_of_Fame_2014-_Paul_Vixie",
+        "Internet_Hall_of_Fame_2014-_Susan_Estrada"
+      ]
+    },
+    {
+      "fold": 1,
+      "val_sources": [
+        "caminandes_gran_dillama",
+        "Brian_Brett%2C_The_Green_Interview",
+        "David_Boyd%2C_The_Green_Interview"
+      ],
+      "train_sources": [
+        "BigBuckBunny_640x360",
+        "Alanna_Mitchell%2C_The_Green_Interview",
+        "Betty_Krawczyk%2C_The_Green_Interview",
+        "Internet_Hall_of_Fame_2014-_Chester_Soong",
+        "ED_1024",
+        "tears_of_steel_720p",
+        "Internet_Hall_of_Fame_2014-_Dennis_Jennings",
+        "Internet_Hall_of_Fame_2014-_John_Cioffi",
+        "Internet_Hall_of_Fame_2014-_Mahabir_Pun",
+        "Internet_Hall_of_Fame_2014-_Paul_Vixie",
+        "Internet_Hall_of_Fame_2014-_Susan_Estrada"
+      ]
+    },
+    {
+      "fold": 2,
+      "val_sources": [
+        "ED_1024",
+        "Internet_Hall_of_Fame_2014-_Chester_Soong",
+        "Internet_Hall_of_Fame_2014-_Dennis_Jennings"
+      ],
+      "train_sources": [
+        "BigBuckBunny_640x360",
+        "caminandes_gran_dillama",
+        "Alanna_Mitchell%2C_The_Green_Interview",
+        "Betty_Krawczyk%2C_The_Green_Interview",
+        "Brian_Brett%2C_The_Green_Interview",
+        "David_Boyd%2C_The_Green_Interview",
+        "tears_of_steel_720p",
+        "Internet_Hall_of_Fame_2014-_John_Cioffi",
+        "Internet_Hall_of_Fame_2014-_Mahabir_Pun",
+        "Internet_Hall_of_Fame_2014-_Paul_Vixie",
+        "Internet_Hall_of_Fame_2014-_Susan_Estrada"
+      ]
+    },
+    {
+      "fold": 3,
+      "val_sources": [
+        "tears_of_steel_720p",
+        "Internet_Hall_of_Fame_2014-_John_Cioffi",
+        "Internet_Hall_of_Fame_2014-_Mahabir_Pun"
+      ],
+      "train_sources": [
+        "BigBuckBunny_640x360",
+        "caminandes_gran_dillama",
+        "Alanna_Mitchell%2C_The_Green_Interview",
+        "Betty_Krawczyk%2C_The_Green_Interview",
+        "Brian_Brett%2C_The_Green_Interview",
+        "David_Boyd%2C_The_Green_Interview",
+        "Internet_Hall_of_Fame_2014-_Chester_Soong",
+        "ED_1024",
+        "Internet_Hall_of_Fame_2014-_Dennis_Jennings",
+        "Internet_Hall_of_Fame_2014-_Paul_Vixie",
+        "Internet_Hall_of_Fame_2014-_Susan_Estrada"
+      ]
+    },
+    {
+      "fold": 4,
+      "val_sources": [
+        "Internet_Hall_of_Fame_2014-_Paul_Vixie",
+        "Internet_Hall_of_Fame_2014-_Susan_Estrada"
+      ],
+      "train_sources": [
+        "BigBuckBunny_640x360",
+        "caminandes_gran_dillama",
+        "Alanna_Mitchell%2C_The_Green_Interview",
+        "Betty_Krawczyk%2C_The_Green_Interview",
+        "Brian_Brett%2C_The_Green_Interview",
+        "David_Boyd%2C_The_Green_Interview",
+        "Internet_Hall_of_Fame_2014-_Chester_Soong",
+        "ED_1024",
+        "tears_of_steel_720p",
+        "Internet_Hall_of_Fame_2014-_Dennis_Jennings",
+        "Internet_Hall_of_Fame_2014-_John_Cioffi",
+        "Internet_Hall_of_Fame_2014-_Mahabir_Pun"
+      ]
+    }
+  ]
+}

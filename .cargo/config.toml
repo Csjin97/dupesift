@@ -1,0 +1,9 @@
+# 해밍 거리(`u64::count_ones`)를 POPCNT 명령 하나로 컴파일한다. x86-64 기본 타깃에는 POPCNT가 없어 비트 연산
+# 열몇 개로 풀렸다. 부분 클립 2단계 재탐색 6.4 → 3.2초, 처음 검사 1,120개 16.0 → 13.6초(2026-10-17,
+# scaled_match_bench). 결과는 같다. POPCNT가 없는 CPU(2008년 이전 x86, Silvermont 이전 Atom)에서는 실행되지
+# 않는다. Windows 11 24H2도 POPCNT를 요구한다. 환경 변수 RUSTFLAGS를 주면 이 설정은 무시된다.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+popcnt"]
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "target-feature=+popcnt"]

@@ -1,0 +1,191 @@
+
+
+
+
+
+
+
+
+
+
+
+
+/* Breakpoints (DESIGN.md "반응형"): phone 720px, tablet 860px. Media queries cannot read custom
+   properties, so components write these two values directly (min-width uses 721px); tokens.test.ts
+   rejects any other @media width.
+   Shared @container width steps (panel reflows): 380px compact actions, 470px narrow card/list,
+   560px–580px table/hero fold, 640px compact bulk bar, 696px review split min (collapse <= 695px),
+   700px–760px wide panel/settings fold. */
+:root {
+  
+  /* 한글 폰트(맑은 고딕)는 백슬래시를 ₩로 그리므로 라틴 글꼴을 앞에 두고 한글은 뒤 글꼴로 넘긴다. */
+  --font-sans: -apple-system, "Segoe UI", system-ui, Roboto, "Noto Sans", "Malgun Gothic", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", monospace;
+  --font-weight-display: 500;
+  --font-weight-body: 400;
+  --font-weight-strong: 700;
+
+  
+  --color-primary: #da291c;
+  --color-primary-active: #9d1c13;
+  --color-primary-hover: #b83228;
+  --color-focus-ring: #78b7e6;
+
+  
+  --color-ink: #e8ecf2;
+  --color-body: #c2cbd9;
+  --color-body-strong: #e8ecf2;
+  --color-body-on-light: #181818;
+  --color-muted: #a2aec2;
+  --color-muted-soft: #8b98ae;
+
+  
+  --color-hairline: #283040;
+  --color-hairline-strong: #3c475c;
+  --color-hairline-on-light: #d2d2d2;
+  --color-hairline-soft: #ebebeb;
+
+  
+  /* 5단 Soft Midnight / Linear Slate 표면 계층(명도 단조 증가): canvas -> canvas-soft -> surface-card -> canvas-elevated -> surface-hover */
+  --color-canvas: #0d1015;
+  --color-canvas-elevated: #222938;
+  --color-canvas-soft: #141922;
+  --color-surface-hover: #2b3446;
+  --color-canvas-light: #ffffff;
+  --color-surface-card: #1a202c;
+  --color-surface-soft-light: #f7f7f7;
+  --color-surface-strong-light: #ebebeb;
+
+  
+  --color-on-primary: #ffffff;
+  --color-on-dark: #e8ecf2;
+  --color-on-light: #0d1015;
+  /* 모달·이미지 위 오버레이 배경 */
+  --color-scrim: rgb(5 7 10 / 0.72);
+
+  
+  --color-accent-yellow-hypersail: #fff200;
+  --color-accent-yellow: #f6e500;
+
+  
+  /* 상태색은 역할별로 쓴다(DESIGN.md "색"): 면(-bg, 옅은 바탕)·단색 채움(-fill, 흰 글자 AA)·테두리(-border)·아이콘(-icon)·글자(-text, AA). */
+  --color-success-bg: rgb(104 201 150 / 0.12);
+  --color-success-fill: #1b7f4e;
+  --color-success-border: #388d63;
+  --color-success-icon: #68c996;
+  --color-success-text: #7cd4a6;
+  --color-warning-bg: rgb(232 108 99 / 0.12);
+  --color-warning-fill: #c9382e;
+  --color-warning-border: #d95a50;
+  --color-warning-icon: #e86c63;
+  --color-warning-text: #f28880;
+  --color-info-bg: rgb(120 183 230 / 0.13);
+  --color-info-border: #4a84ad;
+  --color-info-icon: #68aae0;
+  --color-info-text: #8bc4ee;
+  /* 선택 표시(2px inset 링)와 포커스 링. 빨강은 선택·포커스에 쓰지 않는다. */
+  --color-selection-ring: #78b7e6;
+
+  
+  --space-xxxs: 4px;
+  --space-xxs: 8px;
+  --space-xs: 16px;
+  --space-sm: 24px;
+  --space-md: 32px;
+  --space-lg: 48px;
+  --space-xl: 64px;
+  --space-xxl: 96px;
+  --space-super: 128px;
+
+  
+  --radius-none: 0px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  --shadow-float: 0 20px 60px rgb(0 0 0 / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.08);
+
+  
+  --type-display-mega-size: 5rem;
+  --type-display-mega-weight: var(--font-weight-display);
+  --type-display-mega-line: 1.05;
+  --type-display-mega-tracking: -0.02em;
+
+  
+  --type-display-xl-size: 3.5rem;
+  --type-display-xl-weight: var(--font-weight-display);
+  --type-display-xl-line: 1.1;
+  --type-display-xl-tracking: -0.02em;
+
+  
+  --type-display-lg-size: 2.25rem;
+  --type-display-lg-weight: var(--font-weight-display);
+  --type-display-lg-line: 1.2;
+  --type-display-lg-tracking: -0.01em;
+
+  
+  --type-display-md-size: 1.625rem;
+  --type-display-md-weight: var(--font-weight-display);
+  --type-display-md-line: 1.5;
+  --type-display-md-tracking: 0.0075em;
+
+  
+  --type-title-md-size: 1.125rem;
+  --type-title-md-weight: var(--font-weight-strong);
+  --type-title-md-line: 1.2;
+  --type-title-md-tracking: 0;
+
+  
+  --type-title-sm-size: 1rem;
+  --type-title-sm-weight: var(--font-weight-display);
+  --type-title-sm-line: 1.4;
+  --type-title-sm-tracking: 0.005em;
+
+  
+  --type-body-md-size: 0.875rem;
+  --type-body-md-weight: var(--font-weight-body);
+  --type-body-md-line: 1.5;
+  --type-body-md-tracking: 0;
+
+  
+  --type-body-sm-size: 0.8125rem;
+  --type-body-sm-weight: var(--font-weight-body);
+  --type-body-sm-line: 1.5;
+  --type-body-sm-tracking: 0;
+
+  
+  --type-caption-size: 0.75rem;
+  --type-caption-weight: var(--font-weight-body);
+  --type-caption-line: 1.4;
+  --type-caption-tracking: 0;
+
+  
+  --type-caption-uppercase-size: 0.6875rem;
+  --type-caption-uppercase-weight: var(--font-weight-strong);
+  --type-caption-uppercase-line: 1.4;
+  --type-caption-uppercase-tracking: 0.1em;
+  --type-caption-uppercase-transform: uppercase;
+
+  
+  --type-button-size: 0.875rem;
+  --type-button-weight: var(--font-weight-strong);
+  --type-button-line: 1.0;
+  --type-button-tracking: 0.01em;
+  --type-button-transform: none;
+
+  
+  --type-nav-link-size: 0.8125rem;
+  --type-nav-link-weight: var(--font-weight-strong);
+  --type-nav-link-line: 1.4;
+  --type-nav-link-tracking: 0.05em;
+  --type-nav-link-transform: uppercase;
+
+  
+  --type-number-display-size: 5rem;
+  --type-number-display-weight: var(--font-weight-strong);
+  --type-number-display-line: 1.0;
+  --type-number-display-tracking: -0.02em;
+}

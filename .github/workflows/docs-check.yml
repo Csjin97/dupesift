@@ -1,0 +1,43 @@
+name: Docs check
+
+# ci.yml ignores pushes that only touch docs and AI tool settings (nothing to build). Those files
+# still carry checked facts: skills are generated from harness/skills (sync must match), and the
+# project baseline cross-checks versions quoted in docs. This job keeps that check cheap.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "**/*.md"
+      - "docs/**"
+      - "harness/**"
+      - ".claude/**"
+      - ".agents/**"
+      - ".codex/**"
+  workflow_dispatch:
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.14"
+      - name: 하네스 스킬 동기화·훅 판정 테스트
+        shell: bash
+        run: |
+          node harness/sync.mjs --check
+          # Globs, like scripts/tests/harness.Tests.ps1, so a new harness test cannot be left out here.
+          node --test harness/*.test.mjs harness/hooks/*.test.mjs
+      - name: 프로젝트 기준선 검증
+        shell: pwsh
+        run: ./scripts/verify-doc-baseline.ps1

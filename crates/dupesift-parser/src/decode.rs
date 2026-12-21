@@ -1,0 +1,394 @@
+use std::path::Path;
+
+use dupesift_core::{Error, Result};
+
+use crate::cancel::Cancel;
+use crate::fallback::{self, FfmpegBinaries};
+use crate::probe::VideoMetadata;
+use crate::sparse::GrayscaleFrame;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecodedVideo {
+    pub metadata: VideoMetadata,
+    pub frames: Vec<GrayscaleFrame>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CanonicalSampleDecode {
+    Seek(GrayscaleFrame),
+    Replay(GrayscaleFrame),
+}
+
+impl CanonicalSampleDecode {
+    #[must_use]
+    pub fn frame(&self) -> &GrayscaleFrame {
+        match self {
+            Self::Seek(frame) | Self::Replay(frame) => frame,
+        }
+    }
+
+    #[must_use]
+    pub fn used_seek(&self) -> bool {
+        matches!(self, Self::Seek(_))
+    }
+}
+
+fn usable_duration_ms(metadata: &VideoMetadata) -> Option<u64> {
+    metadata
+        .duration
+        .map(dupesift_core::types::VideoDuration::as_millis)
+        .filter(|ms| *ms > 0)
+}
+
+fn required_duration_ms(metadata: &VideoMetadata) -> Result<u64> {
+    usable_duration_ms(metadata)
+        .ok_or_else(|| Error::Unsupported("decode: probe reported no usable duration".into()))
+}
+
+pub fn probe_for_decode(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    cancel: Cancel<'_>,
+) -> Result<VideoMetadata> {
+    let native = match crate::probe::probe_cancellable(path, cancel) {
+        Ok(metadata) => {
+            if !metadata.resolution.is_empty() && usable_duration_ms(&metadata).is_some() {
+                return Ok(metadata);
+            }
+            Some(metadata)
+        }
+        Err(err) if fallback::should_probe_fallback(&err) => None,
+        Err(err) => return Err(err),
+    };
+
+    match fallback::probe_fallback_cancellable(bins, path, cancel) {
+        Ok(metadata) if !metadata.resolution.is_empty() => Ok(metadata),
+        Ok(weak) => Ok(native.filter(|m| !m.resolution.is_empty()).unwrap_or(weak)),
+        Err(err) => native.ok_or_else(|| fallback::mark_fallback_attempted(err)),
+    }
+}
+
+pub fn probe_and_decode_sparse_budgets_streaming_with_hwaccel<F>(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    fallback_budget: usize,
+    conc: &crate::fallback::DecodeConcurrency,
+    cancel: Cancel<'_>,
+    hwaccel: bool,
+    mut on_frame: F,
+) -> Result<VideoMetadata>
+where
+    F: FnMut(&GrayscaleFrame) -> Result<()>,
+{
+    probe_and_decode_sparse_impl_streaming(
+        bins,
+        path,
+        fallback_budget,
+        conc,
+        cancel,
+        hwaccel,
+        |frame, _| on_frame(frame),
+    )
+}
+
+pub fn probe_and_decode_sparse_budgets_streaming_planned_with_hwaccel<F>(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    fallback_budget: usize,
+    conc: &crate::fallback::DecodeConcurrency,
+    cancel: Cancel<'_>,
+    hwaccel: bool,
+    on_frame: F,
+) -> Result<VideoMetadata>
+where
+    F: FnMut(&GrayscaleFrame, &VideoMetadata) -> Result<()>,
+{
+    probe_and_decode_sparse_impl_streaming(
+        bins,
+        path,
+        fallback_budget,
+        conc,
+        cancel,
+        hwaccel,
+        on_frame,
+    )
+}
+
+fn probe_and_decode_sparse_impl_streaming<F>(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    fallback_budget: usize,
+    conc: &crate::fallback::DecodeConcurrency,
+    cancel: Cancel<'_>,
+    hwaccel: bool,
+    mut on_frame: F,
+) -> Result<VideoMetadata>
+where
+    F: FnMut(&GrayscaleFrame, &VideoMetadata) -> Result<()>,
+{
+    if cancel.fired() {
+        return Err(Error::Cancelled);
+    }
+    let probe_start = std::time::Instant::now();
+    let metadata = probe_for_decode(bins, path, cancel)?;
+    let probe_ms = u64::try_from(probe_start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    tracing::debug!(probe_ms, "probe complete");
+    if probe_ms >= 2_000 {
+        tracing::warn!(probe_ms, "slow probe (native parse + ffprobe fallback)");
+    }
+
+    decode_sparse_impl_streaming_preprobed(
+        bins,
+        path,
+        &metadata,
+        fallback_budget,
+        conc,
+        cancel,
+        hwaccel,
+        &mut on_frame,
+    )?;
+
+    Ok(metadata)
+}
+
+fn replay_canonical_sample_at_cancel(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    metadata: &VideoMetadata,
+    fallback_budget: usize,
+    target_ts_ms: u64,
+    cancel: Cancel<'_>,
+) -> Result<GrayscaleFrame> {
+    let mut captured = None;
+    let result = decode_sparse_budgets_streaming_preprobed_with_hwaccel(
+        bins,
+        path,
+        metadata,
+        fallback_budget,
+        &fallback::DecodeConcurrency::new(1),
+        cancel,
+        false,
+        |frame| {
+            if frame.timestamp_ms == target_ts_ms {
+                captured = Some(frame.clone());
+                return Err(Error::Cancelled);
+            }
+            Ok(())
+        },
+    );
+    if cancel.fired() {
+        return Err(Error::Cancelled);
+    }
+    captured.map_or_else(
+        || {
+            result?;
+            Err(Error::Decode(
+                "thumbnail: requested scene sample is unavailable".to_owned(),
+            ))
+        },
+        Ok,
+    )
+}
+
+/// Decodes an evidence sample with exact PTS/pixel parity to the canonical sparse stream.
+///
+/// Uses the canonical seek fast path for all codecs, containers, rotations, durations, and
+/// timeline positions by anchoring `STARTPTS` to the stream's actual first reference frame and
+/// backing off on seek overshoot or open-GOP leading pictures. Any PTS mismatch or decode failure
+/// falls back to start-from-zero canonical replay.
+#[allow(clippy::too_many_arguments)]
+pub fn decode_canonical_sample_at_cancel(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    metadata: &VideoMetadata,
+    fallback_budget: usize,
+    target_ts_ms: u64,
+    cancel: Cancel<'_>,
+) -> Result<CanonicalSampleDecode> {
+    if cancel.fired() {
+        return Err(Error::Cancelled);
+    }
+    if fallback_budget > 0 && usable_duration_ms(metadata).is_some() {
+        match fallback::uniform_stream::decode_uniform_sample_from_seek(
+            bins,
+            path,
+            metadata.resolution.width,
+            metadata.resolution.height,
+            target_ts_ms,
+            cancel,
+        ) {
+            Ok(frame) if frame.timestamp_ms == target_ts_ms => {
+                return Ok(CanonicalSampleDecode::Seek(frame));
+            }
+            Ok(frame) => tracing::warn!(
+                expected_pts_ms = target_ts_ms,
+                actual_pts_ms = frame.timestamp_ms,
+                "canonical thumbnail seek PTS changed; replaying from stream start"
+            ),
+            Err(error) if !fallback::can_retry_decode(&error) => return Err(error),
+            Err(error) => tracing::warn!(
+                error = %error,
+                "canonical thumbnail seek failed; replaying from stream start"
+            ),
+        }
+    }
+    replay_canonical_sample_at_cancel(bins, path, metadata, fallback_budget, target_ts_ms, cancel)
+        .map(CanonicalSampleDecode::Replay)
+}
+
+/// Decodes multiple canonical evidence samples from the same video, using a single multi-seek
+/// FFmpeg process when at least two timestamps qualify and falling back per-timestamp to
+/// [`decode_canonical_sample_at_cancel`] on miss, near-start targets, or non-fatal multi-seek
+/// errors. Cancellation and execution-budget timeouts abort the batch immediately.
+pub fn decode_canonical_samples_at_cancel(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    metadata: &VideoMetadata,
+    fallback_budget: usize,
+    target_ts_ms: &[u64],
+    cancel: Cancel<'_>,
+) -> Result<Vec<Result<CanonicalSampleDecode>>> {
+    if cancel.fired() {
+        return Err(Error::Cancelled);
+    }
+    if target_ts_ms.is_empty() {
+        return Ok(Vec::new());
+    }
+    if target_ts_ms.len() == 1 {
+        return match decode_canonical_sample_at_cancel(
+            bins,
+            path,
+            metadata,
+            fallback_budget,
+            target_ts_ms[0],
+            cancel,
+        ) {
+            Ok(decoded) => Ok(vec![Ok(decoded)]),
+            Err(err) if !fallback::can_retry_decode(&err) => Err(err),
+            Err(err) => Ok(vec![Err(err)]),
+        };
+    }
+
+    let mut results: Vec<Option<Result<CanonicalSampleDecode>>> =
+        (0..target_ts_ms.len()).map(|_| None).collect();
+
+    if fallback_budget > 0 && usable_duration_ms(metadata).is_some() {
+        match fallback::uniform_stream::decode_uniform_samples_from_multi_seek(
+            bins,
+            path,
+            metadata.resolution.width,
+            metadata.resolution.height,
+            target_ts_ms,
+            cancel,
+        ) {
+            Ok(frames) => {
+                for (slot, (frame, &expected_ms)) in
+                    results.iter_mut().zip(frames.into_iter().zip(target_ts_ms))
+                {
+                    if let Some(frame) = frame
+                        && frame.timestamp_ms == expected_ms
+                    {
+                        *slot = Some(Ok(CanonicalSampleDecode::Seek(frame)));
+                    }
+                }
+            }
+            Err(error) if !fallback::can_retry_decode(&error) => return Err(error),
+            Err(error) => tracing::warn!(
+                error = %error,
+                count = target_ts_ms.len(),
+                "canonical multi-seek failed; falling back to single-sample decode"
+            ),
+        }
+    }
+
+    let mut out = Vec::with_capacity(target_ts_ms.len());
+    for (slot, &ts_ms) in results.into_iter().zip(target_ts_ms) {
+        if let Some(decoded) = slot {
+            out.push(decoded);
+            continue;
+        }
+        if cancel.fired() {
+            return Err(Error::Cancelled);
+        }
+        match decode_canonical_sample_at_cancel(
+            bins,
+            path,
+            metadata,
+            fallback_budget,
+            ts_ms,
+            cancel,
+        ) {
+            Ok(decoded) => out.push(Ok(decoded)),
+            Err(err) if !fallback::can_retry_decode(&err) => return Err(err),
+            Err(err) => out.push(Err(err)),
+        }
+    }
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn decode_sparse_budgets_streaming_preprobed_with_hwaccel<F>(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    metadata: &VideoMetadata,
+    fallback_budget: usize,
+    conc: &crate::fallback::DecodeConcurrency,
+    cancel: Cancel<'_>,
+    hwaccel: bool,
+    mut on_frame: F,
+) -> Result<()>
+where
+    F: FnMut(&GrayscaleFrame) -> Result<()>,
+{
+    if cancel.fired() {
+        return Err(Error::Cancelled);
+    }
+    decode_sparse_impl_streaming_preprobed(
+        bins,
+        path,
+        metadata,
+        fallback_budget,
+        conc,
+        cancel,
+        hwaccel,
+        &mut |frame, _| on_frame(frame),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn decode_sparse_impl_streaming_preprobed<F>(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    metadata: &VideoMetadata,
+    fallback_budget: usize,
+    conc: &crate::fallback::DecodeConcurrency,
+    cancel: Cancel<'_>,
+    hwaccel: bool,
+    on_frame: &mut F,
+) -> Result<()>
+where
+    F: FnMut(&GrayscaleFrame, &VideoMetadata) -> Result<()>,
+{
+    let duration_ms = required_duration_ms(metadata)?;
+
+    // 균일 시간 표본(기본)에서는 원본(키프레임) 디코더를 쓰지 않고 FFmpeg 파일당 1개 프로세스로 균일 표본을 만든다.
+    fallback::decode_sparse_strided_with_streaming(
+        bins,
+        path,
+        duration_ms,
+        metadata.resolution.width,
+        metadata.resolution.height,
+        fallback_budget,
+        &metadata.codec,
+        metadata.fps_x1000,
+        metadata.has_b_frames,
+        metadata.display_rotation_degrees,
+        conc,
+        cancel,
+        hwaccel,
+        &mut |frame: &GrayscaleFrame| on_frame(frame, metadata),
+    )
+    .map_err(fallback::mark_fallback_attempted)?;
+
+    Ok(())
+}

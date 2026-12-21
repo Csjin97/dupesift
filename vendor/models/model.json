@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "model_id": "student_medium256_ep30_v1",
+  "onnx_file": "student_medium256_ep30_v1.onnx",
+  "onnx_sha256": "BA2F4CC45D90D4DBBB12A8F0BB164899C76413F15B1214123FDAA899EC4BF4A5",
+  "input": {
+    "name": "input",
+    "size": 256,
+    "layout": "nchw",
+    "mean": [0.485, 0.456, 0.406],
+    "std": [0.229, 0.224, 0.225]
+  },
+  "output": {
+    "name": "output",
+    "dims": 512
+  },
+  "pca": {
+    "id": "sscd_pca128_v2",
+    "file": "sscd_pca128_v2.bin",
+    "sha256": "7934C4280D965097E6F7D4B77B31655B7FAD7705B11949F6FDBB35F9D1324E84",
+    "dims": 128
+  }
+}

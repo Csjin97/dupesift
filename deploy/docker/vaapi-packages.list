@@ -1,0 +1,11 @@
+intel-media-va-driver-non-free
+libigdgmm12
+libva2
+libva-drm2
+libva-x11-2
+libva-wayland2
+va-driver-all
+vainfo
+intel-opencl-icd
+libze-intel-gpu1
+libze1

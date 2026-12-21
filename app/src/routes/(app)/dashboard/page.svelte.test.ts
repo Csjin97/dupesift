@@ -1,0 +1,433 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { ProgressSnapshot } from "#lib/model/types.ts";
+
+const mocks = vi.hoisted(() => ({
+  progress: vi.fn(),
+  listRedownloads: vi.fn(),
+  folderStats: vi.fn(),
+  clusterReclaimableBytes: vi.fn(),
+  listMissingHolds: vi.fn(),
+  resolveMissingHold: vi.fn(),
+  failedTasks: vi.fn(),
+}));
+vi.mock("#lib/app-data.ts", () => ({ dataSource: mocks }));
+vi.mock("#lib/data/settings.ts", async () => {
+  const actual = await vi.importActual<typeof import("#lib/data/settings.ts")>("#lib/data/settings.ts");
+  return {
+    ...actual,
+    loadSettings: vi.fn(async () => ({ ...actual.defaultSettings(), scanFolders: [] })),
+    addScanFolder: vi.fn(),
+  };
+});
+
+import Dashboard from "./+page.svelte";
+import { progressStore } from "#lib/stores/progressStore.svelte.ts";
+import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
+import { addScanFolder, defaultSettings, loadSettings } from "#lib/data/settings.ts";
+import * as rpc from "#lib/ipc/rpc.ts";
+
+async function publish(revision: number): Promise<void> {
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0, running: 0, done: 0, failed: 0,
+    groupsRevision: revision, runState: "idle",
+  } satisfies ProgressSnapshot);
+  await progressStore.refresh();
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  settingsStore.reset();
+  progressStore.clearSnapshot();
+  mocks.listRedownloads.mockResolvedValue([]);
+  mocks.folderStats.mockResolvedValue([]);
+  mocks.clusterReclaimableBytes.mockResolvedValue(0);
+  mocks.listMissingHolds.mockResolvedValue([]);
+  mocks.failedTasks.mockResolvedValue([]);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+it("refreshes redownloads when the shared progress revision changes", async () => {
+  const interval = vi.spyOn(window, "setInterval");
+  await publish(1);
+  render(Dashboard);
+  expect(interval).not.toHaveBeenCalled();
+  await waitFor(() => expect(mocks.listRedownloads).toHaveBeenCalledTimes(1));
+  await publish(1);
+  expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+  mocks.listRedownloads.mockResolvedValueOnce([{}]);
+  await publish(2);
+  await waitFor(() => expect(screen.getByTestId("redownload-notice")).toHaveTextContent("1개의"));
+  expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+});
+
+it("logs redownload lookup failures instead of silently discarding them", async () => {
+  const error = new Error("redownload lookup unavailable");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    mocks.listRedownloads.mockRejectedValueOnce(error);
+    render(Dashboard);
+    await publish(1);
+    await waitFor(() => expect(warn).toHaveBeenCalledWith("redownload count refresh failed: Error"));
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it("displays missing hold notice driven by progress.missingHolds and opens dialog on click", async () => {
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0,
+    running: 0,
+    done: 0,
+    failed: 0,
+    runState: "idle",
+    missingHolds: 3,
+  } satisfies ProgressSnapshot);
+  mocks.listMissingHolds.mockResolvedValueOnce([
+    {
+      dirKey: "c:/gone",
+      dirPath: "C:/gone",
+      fileCount: 2,
+      revision: 1,
+      firstSeenAt: 100,
+      lastSeenAt: 200,
+      lastOnlineAt: null,
+    },
+  ]);
+
+  await progressStore.refresh();
+  render(Dashboard);
+
+  const notice = await waitFor(() => screen.getByTestId("missing-hold-notice"));
+  expect(notice).toHaveTextContent("확인이 필요한 빈 폴더 3개");
+
+  // Clicking the notice opens the dialog
+  await fireEvent.click(notice);
+
+  await waitFor(() => {
+    expect(screen.getByTestId("missing-holds-dialog")).toBeInTheDocument();
+  });
+  expect(mocks.listMissingHolds).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("C:/gone")).toBeInTheDocument();
+});
+
+it("does not display missing hold notice when missingHolds is 0 or undefined", async () => {
+  await publish(1);
+  render(Dashboard);
+
+  expect(screen.queryByTestId("missing-hold-notice")).not.toBeInTheDocument();
+});
+
+it("marks the failed tile with tile--alert only when failed > 0", async () => {
+  await publish(1);
+  render(Dashboard);
+
+  const failedTile = screen.getByTestId("dashboard-tile-failed");
+  expect(failedTile).not.toHaveClass("tile--alert");
+
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0,
+    running: 0,
+    done: 2,
+    failed: 3,
+    groupsRevision: 2,
+    runState: "idle",
+  } satisfies ProgressSnapshot);
+  await progressStore.refresh();
+
+  await waitFor(() => {
+    expect(screen.getByTestId("dashboard-tile-failed")).toHaveClass("tile--alert");
+  });
+});
+
+it("renders a native <progress> element reflecting completion state", async () => {
+  mocks.progress.mockResolvedValueOnce({
+    pending: 1,
+    running: 1,
+    done: 2,
+    failed: 0,
+    groupsRevision: 1,
+    runState: "running",
+  } satisfies ProgressSnapshot);
+  await progressStore.refresh();
+  render(Dashboard);
+
+  const bar = screen.getByRole("progressbar") as HTMLProgressElement;
+  expect(bar.tagName).toBe("PROGRESS");
+  expect(bar.max).toBe(100);
+  expect(bar.value).toBe(50);
+  expect(bar).not.toHaveClass("dash__bar--done");
+
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0,
+    running: 0,
+    done: 4,
+    failed: 0,
+    groupsRevision: 2,
+    runState: "idle",
+  } satisfies ProgressSnapshot);
+  await progressStore.refresh();
+
+  await waitFor(() => {
+    expect(bar.value).toBe(100);
+    expect(bar).toHaveClass("dash__bar--done");
+  });
+});
+
+it("keeps partial-skipped breakdown valid inside <dl> without bare non-dt/dd divs", async () => {
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0,
+    running: 0,
+    done: 2,
+    failed: 0,
+    groupsRevision: 1,
+    runState: "idle",
+    partialSkipped: { "duration-cap": 2, "no-scenes": 1 },
+  } satisfies ProgressSnapshot);
+  await progressStore.refresh();
+  const { container } = render(Dashboard);
+
+  const toggleBtn = screen.getByTestId("partial-skipped-toggle");
+  expect(toggleBtn.getAttribute("aria-label")).toContain(toggleBtn.textContent?.trim() ?? "");
+  await fireEvent.click(toggleBtn);
+  expect(toggleBtn.getAttribute("aria-label")).toContain(toggleBtn.textContent?.trim() ?? "");
+  const breakdown = await screen.findByTestId("partial-skipped-breakdown");
+  expect(breakdown).toBeInTheDocument();
+
+  // Every direct <div> child of a <dl> must only wrap <dt>/<dd> elements (WCAG / axe definition-list).
+  for (const dl of container.querySelectorAll("dl")) {
+    for (const child of Array.from(dl.children)) {
+      if (child.tagName === "DIV") {
+        expect(child.querySelector("dt, dd")).not.toBeNull();
+        for (const grandChild of Array.from(child.children)) {
+          expect(["DT", "DD"]).toContain(grandChild.tagName);
+        }
+      } else {
+        expect(["DT", "DD"]).toContain(child.tagName);
+      }
+    }
+  }
+});
+
+it("exposes a level-1 page heading for screen readers", async () => {
+  await publish(1);
+  render(Dashboard);
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("대시보드");
+});
+
+it("does not flash the empty-folders panel before settings finish loading", async () => {
+  let resolveSettings!: (v: { scanFolders: string[] }) => void;
+  vi.mocked(loadSettings).mockImplementationOnce(
+    () => new Promise((resolve) => { resolveSettings = resolve as typeof resolveSettings; }) as ReturnType<typeof loadSettings>,
+  );
+  await publish(1);
+  render(Dashboard);
+
+  expect(screen.queryByTestId("dashboard-folders-empty")).not.toBeInTheDocument();
+
+  resolveSettings({ scanFolders: [] });
+  await waitFor(() => {
+    expect(screen.getByTestId("dashboard-folders-empty")).toBeInTheDocument();
+  });
+});
+
+it("disables all folder rescan buttons while any folder rescan is in flight", async () => {
+  mocks.folderStats.mockResolvedValueOnce([
+    { rootPath: "/media/a", filesSeen: 10, bytesSeen: 1000, lastScanAt: 1700000000 },
+    { rootPath: "/media/b", filesSeen: 20, bytesSeen: 2000, lastScanAt: 1700000000 },
+  ]);
+  let resolveRescan!: (value: string) => void;
+  vi.spyOn(rpc, "rescanDirectory").mockImplementationOnce(
+    () => new Promise<string>((resolve) => { resolveRescan = resolve; }),
+  );
+  await publish(1);
+  render(Dashboard);
+
+  const buttons = await screen.findAllByRole("button", { name: "재스캔" });
+  expect(buttons).toHaveLength(2);
+
+  await fireEvent.click(buttons[0]);
+  const allRescanButtons = screen.getAllByRole("button", { name: /재스캔|요청 중/ });
+  expect(allRescanButtons).toHaveLength(2);
+  expect(allRescanButtons[0]).toBeDisabled();
+  expect(allRescanButtons[1]).toBeDisabled();
+
+  resolveRescan("ok");
+  await waitFor(() => {
+    expect(screen.getAllByRole("button", { name: "재스캔" })).toHaveLength(2);
+  });
+});
+
+it("sets role=status on DataFreshness only when consecutiveErrors > 0", async () => {
+  await publish(1);
+  const { container } = render(Dashboard);
+  const freshness = container.querySelector(".freshness");
+  expect(freshness).not.toBeNull();
+  expect(freshness).not.toHaveAttribute("role", "status");
+
+  mocks.progress.mockRejectedValueOnce(new Error("poll failed"));
+  await progressStore.refresh(false);
+  await waitFor(() => {
+    expect(freshness).toHaveAttribute("role", "status");
+  });
+  await publish(1);
+});
+
+it("shows why GPU inference fell back to the CPU during learned analysis", async () => {
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0, running: 1, done: 3, failed: 0,
+    groupsRevision: 1, runState: "running",
+    precisePhase: "extracting", precisePending: 2, preciseDone: 1,
+    gpuInferenceFallbackReason: "GPU inference failed during analysis: device removed",
+  } satisfies ProgressSnapshot);
+  await progressStore.refresh();
+  render(Dashboard);
+
+  const reason = await screen.findByTestId("dashboard-gpu-inference-fallback");
+  expect(reason).toHaveAttribute("role", "status");
+  expect(reason).toHaveTextContent("device removed");
+});
+
+it("U-M-02: clamps failedTasksLimit when failed count shrinks below the current page offset", async () => {
+  const makeFailed = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      taskId: i + 1,
+      path: `/synthetic/fail_${i + 1}.mp4`,
+      reason: "decode_failed",
+      attempts: 1,
+    }));
+
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0, running: 0, done: 10, failed: 150,
+    groupsRevision: 1, runState: "idle",
+  } satisfies ProgressSnapshot);
+  mocks.failedTasks
+    .mockResolvedValueOnce(makeFailed(100)) // page 1 (limit 100)
+    .mockResolvedValueOnce(makeFailed(150)) // page 2 (limit 200)
+    .mockResolvedValueOnce(makeFailed(3));  // after failures shrink to 3
+
+  await progressStore.refresh();
+  render(Dashboard);
+
+  // Open failed tasks accordion (page 1)
+  await fireEvent.click(screen.getByRole("button", { name: /150/ }));
+  await screen.findByText(/fail_1\.mp4/);
+
+  // Advance to page 2 (limit 200)
+  const nextBtn = await screen.findByRole("button", { name: /다음/ });
+  await fireEvent.click(nextBtn);
+  await screen.findByText(/fail_101\.mp4/);
+
+  // Failures drop from 150 to 3 while user is on page 2
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0, running: 0, done: 157, failed: 3,
+    groupsRevision: 2, runState: "idle",
+  } satisfies ProgressSnapshot);
+  await progressStore.refresh();
+
+  // Must clamp back to page 1 and show the 3 remaining failures instead of empty state
+  await screen.findByText(/fail_1\.mp4/);
+  expect(screen.queryByText("실패한 파일이 없습니다.")).toBeNull();
+});
+
+it("U-M-02: syncs settingsStore when adding a folder from dashboard", async () => {
+  vi.spyOn(rpc, "pickFolder").mockResolvedValueOnce("/synthetic/new-folder");
+  vi.mocked(addScanFolder).mockResolvedValueOnce({
+    ...defaultSettings(),
+    scanFolders: ["/synthetic/new-folder"],
+  });
+  await publish(1);
+  render(Dashboard);
+
+  const addBtn = await screen.findByRole("button", { name: /폴더 추가/ });
+  await fireEvent.click(addBtn);
+
+  await waitFor(() => {
+    expect(settingsStore.current.scanFolders).toEqual(["/synthetic/new-folder"]);
+  });
+});
+
+it("U-L-02: displays dash instead of 1970 epoch age when folder lastScanAt <= 0", async () => {
+  mocks.folderStats.mockResolvedValueOnce([
+    { rootPath: "/media/never-scanned", filesSeen: 0, bytesSeen: 0, lastScanAt: 0 },
+  ]);
+  await publish(1);
+  const { container } = render(Dashboard);
+
+  await screen.findByText("/media/never-scanned");
+  const seenCell = container.querySelector(".folders__seen");
+  expect(seenCell?.textContent?.trim()).toBe("—");
+});
+
+it("U-L-05: shows processing label on Stop button (not Pause) when stop is in flight", async () => {
+  mocks.progress.mockResolvedValueOnce({
+    pending: 2, running: 1, done: 0, failed: 0,
+    groupsRevision: 1, runState: "running",
+  } satisfies ProgressSnapshot);
+  await progressStore.refresh();
+
+  let resolveStop!: (v: string) => void;
+  vi.spyOn(rpc, "runCommand").mockImplementationOnce(
+    () => new Promise<string>((resolve) => { resolveStop = resolve; }),
+  );
+  mocks.progress.mockResolvedValue({
+    pending: 2, running: 0, done: 0, failed: 0,
+    groupsRevision: 1, runState: "idle",
+  } satisfies ProgressSnapshot);
+
+  render(Dashboard);
+  const pauseBtn = screen.getByRole("button", { name: "일시정지" });
+  const stopBtn = screen.getByRole("button", { name: "전체 정지" });
+
+  await fireEvent.click(stopBtn);
+
+  // Stop button keeps its label and is marked busy; Pause is disabled but not busy (DESIGN.md "상태 화면").
+  expect(stopBtn).toHaveTextContent("전체 정지");
+  expect(stopBtn).toHaveAttribute("aria-busy", "true");
+  expect(stopBtn).toBeDisabled();
+  expect(pauseBtn).toHaveTextContent("일시정지");
+  expect(pauseBtn).toHaveAttribute("aria-busy", "false");
+  expect(pauseBtn).toBeDisabled();
+
+  resolveStop("ok");
+  await waitFor(() => expect(stopBtn).toHaveAttribute("aria-busy", "false"));
+  expect(stopBtn).toHaveTextContent("전체 정지");
+});
+
+it("U-L-05: stops sequential retryFailures loop when dashboard unmounts", async () => {
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0, running: 0, done: 1, failed: 2,
+    groupsRevision: 1, runState: "idle",
+  } satisfies ProgressSnapshot);
+  mocks.failedTasks.mockResolvedValueOnce([
+    { taskId: 1, path: "/synthetic/a.mp4", reason: "decode_failed", attempts: 1 },
+    { taskId: 2, path: "/synthetic/b.mp4", reason: "decode_failed", attempts: 1 },
+  ]);
+
+  let resolveFirst!: (val: string) => void;
+  const rescanSpy = vi.spyOn(rpc, "forceRescanDirectory").mockImplementationOnce(
+    () => new Promise<string>((resolve) => { resolveFirst = resolve; }),
+  );
+
+  await progressStore.refresh();
+  const { unmount } = render(Dashboard);
+
+  await fireEvent.click(screen.getByRole("button", { name: /2/ }));
+  await screen.findByText(/a\.mp4/);
+  await fireEvent.click(screen.getByRole("button", { name: "현재 페이지 전체 재시도" }));
+
+  await waitFor(() => expect(rescanSpy).toHaveBeenCalledTimes(1));
+  expect(rescanSpy).toHaveBeenCalledWith("/synthetic/a.mp4");
+
+  unmount();
+  resolveFirst("ok");
+  await new Promise((r) => setTimeout(r, 10));
+
+  expect(rescanSpy).toHaveBeenCalledTimes(1);
+});

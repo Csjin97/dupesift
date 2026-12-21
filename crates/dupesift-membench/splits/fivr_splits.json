@@ -1,0 +1,18 @@
+{
+  "dataset": "FIVR-200K",
+  "dev_queries": [
+    "NUaRDrYi1sw",
+    "V_QD1cKljf0",
+    "6HDNDzqfwq8",
+    "8jV2KxDjRCA",
+    "wp9A5GPnEOs",
+    "jLXt80ZtWyA"
+  ],
+  "holdout_queries": [
+    "3ei-VfSpxvA",
+    "9aqU9UiDBD4",
+    "K_ZCc46lJBk",
+    "OTNDjvvtPF8",
+    "UEqsykDyXus"
+  ]
+}

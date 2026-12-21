@@ -1,0 +1,18 @@
+{
+  "note": "harness/sync.mjs가 만든 스킬 목록. 여기 적힌 스킬은 직접 고치지 말고 harness/skills를 고친 뒤 다시 생성한다.",
+  "skills": [
+    "codebase-design",
+    "cross-review",
+    "db-migration",
+    "diagnosing-bugs",
+    "doc-check",
+    "eval-corpus",
+    "golden-check",
+    "ipc-change",
+    "match-bench",
+    "research",
+    "tdd",
+    "test-stages",
+    "ui-check"
+  ]
+}

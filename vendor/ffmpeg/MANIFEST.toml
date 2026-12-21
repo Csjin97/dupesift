@@ -1,0 +1,32 @@
+
+[ffmpeg]
+version = "n9.0"
+build = "n9.0.1-11-ge47273f4d9-20260831"
+source = "BtbN/FFmpeg-Builds"   # https://github.com/BtbN/FFmpeg-Builds
+license = "LGPL"                 # windows: lgpl-shared, linux: lgpl static CLI (no Linux sidecar yet).
+
+# Windows와 Linux는 같은 FFmpeg commit의 9.0 안정 브랜치 빌드로 통일한다.
+# `latest` 태그와 `*-latest-*` 자산은 내용이 바뀌므로 사용하지 않는다.
+# 이전 핀(autobuild-2026-08-20, n9.0.1-6)은 일일 빌드라 업스트림에서 삭제돼 404가 됐다.
+# BtbN은 월말 빌드를 장기 보존하므로 같은 9.0 브랜치의 월말 빌드(autobuild-2026-08-31)로 옮겼다.
+# 자산 SHA-256은 2026-10-07에 업스트림 checksums.sha256과 로컬 재해시로 확인했고, Windows DLL
+# 이름·구성과 Linux 실행 파일이 extract 목록과 같음을 확인했다. 디코드 지문 동일성(golden bit,
+# native/fallback)은 2026-10-08에 이 핀으로 T3와 fallback 동일성 테스트를 통과했다.
+# mirror_url은 같은 바이트를 dupesift 저장소 Release(비공개)에 보관한 사본이다. 업스트림 url이 실패할 때만
+# fetch-ffmpeg.ps1이 gh 인증(로컬 gh auth 또는 CI의 GH_TOKEN)으로 받으며 SHA-256 검사는 같다.
+
+[ffmpeg.platforms.windows-x86_64]
+url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/ffmpeg-n9.0.1-11-ge47273f4d9-win64-lgpl-shared-9.0.zip"
+zip_sha256 = "83A824F0729A69D143C9865125BB86988A11DD388325F0033711045522068AA0"
+mirror_url = "https://github.com/Csjin97/dupesift/releases/download/ffmpeg-n9.0.1-11-20260831/ffmpeg-n9.0.1-11-ge47273f4d9-win64-lgpl-shared-9.0.zip"
+extract = ["ffmpeg.exe", "ffprobe.exe", "avcodec-63.dll", "avformat-63.dll", "avutil-61.dll", "swscale-10.dll", "swresample-7.dll", "avfilter-12.dll", "avdevice-63.dll"]
+
+[ffmpeg.platforms.linux-x86_64]
+version = "n9.0"
+build = "n9.0.1-11-ge47273f4d9-20260831"
+license = "LGPL"
+url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/ffmpeg-n9.0.1-11-ge47273f4d9-linux64-lgpl-9.0.tar.xz"
+tarxz_sha256 = "204FC02692B11249C3E688AD18538CE2939129A1FC6ABC32A6B2638A024496CF"
+mirror_url = "https://github.com/Csjin97/dupesift/releases/download/ffmpeg-n9.0.1-11-20260831/ffmpeg-n9.0.1-11-ge47273f4d9-linux64-lgpl-9.0.tar.xz"
+extract = ["ffmpeg", "ffprobe"]
+

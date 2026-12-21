@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/dupesift-core",
+    "crates/dupesift-db",
+    "crates/dupesift-scanner",
+    "crates/dupesift-fingerprint",
+    "crates/dupesift-matcher",
+    "crates/dupesift-membench",
+    "crates/dupesift-parser",
+    "crates/dupesift-synth",
+    "crates/dupesift-thumb",
+    "crates/dupesift-daemon",
+    "crates/dupesift-ipc",
+    "crates/dupesift-server",
+    "crates/dupesift-cli",
+]
+
+[workspace.package]
+version = "0.6.6"
+edition = "2024"
+rust-version = "1.92.0"
+license = "MIT"
+authors = ["dupesift contributors"]
+repository = "https://github.com/Csjin97/dupesift"
+
+[workspace.dependencies]
+proptest = "1"
+criterion = { version = "0.8", features = ["html_reports"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 0
+debug = true
+
+[profile.bench]
+lto = "thin"
+codegen-units = 1

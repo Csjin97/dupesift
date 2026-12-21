@@ -1,0 +1,806 @@
+@import "./tokens.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* 폼 컨트롤은 기본적으로 글꼴을 물려받지 않아 브라우저 기본(Arial 등)으로 그려진다. */
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+html {
+  color-scheme: dark;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-md-size);
+  font-weight: var(--font-weight-body);
+  line-height: var(--type-body-md-line);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+
+select,
+select option {
+  background-color: var(--color-canvas-soft);
+  color: var(--color-ink);
+}
+
+/* 포커스는 :focus-visible만 표시하고 sticky header·모바일 하단 바 뒤로 가려지지 않게 scroll-margin 설정 */
+:root {
+  --mobile-nav-clearance: 0px;
+}
+
+@media (max-width: 720px) {
+  :root {
+    --mobile-nav-clearance: calc(max(48px, 2.15rem + 12px) + 13px + env(safe-area-inset-bottom, 0px));
+  }
+
+  html {
+    scroll-padding-bottom: var(--mobile-nav-clearance);
+  }
+}
+
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+  scroll-margin-top: calc(var(--space-xl, 64px) + env(safe-area-inset-top, 0px));
+  scroll-margin-bottom: calc(var(--space-md, 32px) + env(safe-area-inset-bottom, 0px));
+}
+
+@media (max-width: 720px) {
+  :focus-visible {
+    scroll-margin-bottom: calc(var(--space-md, 32px) + var(--mobile-nav-clearance));
+  }
+}
+
+img,
+video {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+
+:root {
+  --scrollbar-thumb: var(--color-muted-soft);
+  --scrollbar-track: transparent;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: var(--radius-full);
+  }
+  *::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+@media (pointer: coarse) {
+  * {
+    scrollbar-width: auto;
+  }
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: var(--font-weight-display);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xxs);
+  min-height: 38px;
+  padding: 7px 16px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-size: var(--type-button-size);
+  font-weight: var(--type-button-weight);
+  letter-spacing: var(--type-button-tracking);
+  line-height: var(--type-button-line);
+  text-transform: var(--type-button-transform);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* DESIGN.md "상태 화면": a pending button keeps its label and gains an indicator. Set aria-busy on the
+   button; the indicator appears after the loading delay (200 ms, delayed-flag.svelte.ts) and stays
+   still under reduced motion. */
+.btn[aria-busy="true"]::before,
+.chip-btn[aria-busy="true"]::before {
+  content: "";
+  flex-shrink: 0;
+  width: 0.9em;
+  height: 0.9em;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: var(--radius-full);
+  opacity: 0;
+  animation:
+    busy-indicator-show 0s linear 200ms forwards,
+    busy-indicator-spin 0.8s linear infinite;
+}
+
+@keyframes busy-indicator-show {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes busy-indicator-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn[aria-busy="true"]::before,
+  .chip-btn[aria-busy="true"]::before {
+    animation: busy-indicator-show 0s linear 200ms forwards;
+  }
+}
+
+.btn--primary {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.btn--primary:not(:disabled):hover {
+  background: var(--color-primary-hover);
+}
+
+.btn--primary:not(:disabled):active {
+  background: var(--color-primary-active);
+}
+
+/* DESIGN.md "색": 비파괴 주 행동(CTA). 평상시 빨강 없이 고대비 중립 반전 채움으로 시선을 끈다. */
+.btn--emphasis {
+  background: var(--color-ink);
+  color: var(--color-canvas);
+  border-color: var(--color-ink);
+}
+
+.btn--emphasis:not(:disabled):hover {
+  background: var(--color-surface-strong-light);
+  border-color: var(--color-surface-strong-light);
+}
+
+.btn--emphasis:not(:disabled):active {
+  background: var(--color-hairline-on-light);
+  border-color: var(--color-hairline-on-light);
+}
+
+.btn--outline {
+  background: var(--color-canvas-soft);
+  color: var(--color-ink);
+  border-color: var(--color-hairline-strong);
+}
+
+.btn--outline:not(:disabled):hover {
+  background: var(--color-surface-hover);
+  border-color: var(--color-muted);
+}
+
+/* DESIGN.md "색": 되돌릴 수 있는 파괴/정리 진입 트리거. 평상시 원색 빨강 채움 없이 톤 다운된 경계·면으로 구분한다. */
+.btn--caution {
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+  border-color: var(--color-warning-border);
+}
+
+.btn--caution:not(:disabled):hover {
+  background: var(--color-warning-fill);
+  color: var(--color-on-primary);
+  border-color: var(--color-warning-fill);
+}
+
+.btn--caution:not(:disabled):active {
+  background: var(--color-primary-active);
+  color: var(--color-on-primary);
+  border-color: var(--color-primary-active);
+}
+
+.btn--ghost {
+  background: transparent;
+  color: var(--color-body);
+  min-height: 28px;
+  height: auto;
+  padding: var(--space-xxs) 12px;
+}
+
+.btn--ghost:not(:disabled):hover {
+  color: var(--color-ink);
+  background: var(--color-surface-hover);
+}
+
+.page-title {
+  font-size: clamp(var(--type-title-md-size), 3.2cqi, var(--type-display-md-size));
+  font-weight: var(--font-weight-strong);
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.btn--danger {
+  background: var(--color-warning-fill);
+  color: var(--color-on-primary);
+}
+
+.btn--danger:not(:disabled):hover {
+  background: var(--color-primary-hover);
+}
+
+.btn--danger:not(:disabled):active {
+  background: var(--color-primary-active);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxxs);
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+  background: var(--color-canvas-elevated);
+  color: var(--color-ink);
+  font-size: var(--type-caption-uppercase-size);
+  font-weight: var(--type-caption-uppercase-weight);
+  letter-spacing: var(--type-caption-uppercase-tracking);
+  line-height: var(--type-caption-uppercase-line);
+  text-transform: var(--type-caption-uppercase-transform);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.badge--exact {
+  background: var(--color-success-bg);
+  color: var(--color-success-text);
+  border: 1px solid var(--color-success-border);
+}
+
+.badge--very-likely {
+  background: var(--color-info-bg);
+  color: var(--color-info-text);
+  border: 1px solid var(--color-info-border);
+}
+
+/* 가장 낮은 신뢰도일 뿐 경보가 아니다. 평상시 화면에 빨강을 쓰지 않는다(DESIGN.md "색"). */
+.badge--possible {
+  background: var(--color-canvas-elevated);
+  color: var(--color-body);
+  border: 1px solid var(--color-hairline-strong);
+}
+
+.badge--learned {
+  background: var(--color-info-bg);
+  color: var(--color-info-text);
+  border: 1px solid var(--color-info-border);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxxs);
+  padding: var(--space-xxxs) var(--space-xs);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-hairline);
+  color: var(--color-body);
+  font-size: var(--type-caption-uppercase-size);
+  font-weight: var(--type-caption-uppercase-weight);
+  letter-spacing: var(--type-caption-uppercase-tracking);
+  text-transform: var(--type-caption-uppercase-transform);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.status--ok {
+  color: var(--color-success-text);
+  border-color: var(--color-success-border);
+}
+
+.status--bad {
+  color: var(--color-warning-text);
+  border-color: var(--color-warning-border);
+}
+
+.input {
+  width: 100%;
+  min-height: 40px;
+  padding: var(--space-xxs) 12px;
+  background: var(--color-canvas-soft);
+  color: var(--color-ink);
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-size: var(--type-body-md-size);
+  transition: border-color 150ms ease-out;
+}
+
+.input:hover:not(:disabled) {
+  border-color: var(--color-muted);
+}
+
+::placeholder {
+  color: var(--color-muted-soft);
+}
+
+/* DESIGN.md: touch-width input text is at least 16px so iOS does not zoom on focus.
+   Compact inputs/selects that set their own size in a component use --control-font-size, so this
+   breakpoint wins over their more specific scoped rule. */
+:root {
+  --control-font-size: var(--type-body-sm-size);
+}
+@media (max-width: 720px) {
+  :root {
+    --control-font-size: max(16px, 1rem);
+  }
+  .input,
+  input[type="text"],
+  input[type="search"],
+  input[type="password"],
+  input[type="number"],
+  select,
+  select.input,
+  textarea {
+    font-size: max(16px, 1rem);
+  }
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xxxs);
+  min-height: 28px;
+  background: var(--color-canvas-soft);
+  border: 1px solid var(--color-hairline-strong);
+  color: var(--color-body);
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: var(--type-caption-uppercase-size);
+  font-weight: var(--font-weight-display);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 150ms ease-out, color 150ms ease-out, border-color 150ms ease-out;
+  white-space: nowrap;
+}
+
+.chip-btn:hover:not(:disabled) {
+  color: var(--color-ink);
+  background: var(--color-surface-hover);
+  border-color: var(--color-muted);
+}
+
+.chip-btn--success {
+  background: var(--color-success-fill);
+  color: var(--color-on-primary);
+  border-color: transparent;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.dlg__content {
+  width: min(560px, calc(100% - var(--space-lg) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  max-height: calc(100dvh - var(--space-lg) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: auto;
+  padding: var(--space-sm);
+  background: var(--color-canvas-elevated);
+  border: 1px solid var(--color-hairline-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-float);
+  color: var(--color-ink);
+  flex-direction: column;
+  gap: var(--space-xs);
+  transition-property: transform, display, overlay;
+  transition-duration: 160ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dlg__content {
+    transform: translateY(6px);
+  }
+}
+
+dialog.dlg__content[open] {
+  display: flex;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.dlg__content[open] {
+    transform: translateY(0);
+  }
+
+  @starting-style {
+    dialog.dlg__content[open] {
+      transform: translateY(6px);
+    }
+  }
+}
+
+dialog.dlg__content::backdrop {
+  background: rgb(5 7 10 / 0);
+  transition-property: background-color, display, overlay;
+  transition-duration: 160ms;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.dlg__content[open]::backdrop {
+  background: var(--color-scrim);
+}
+
+@starting-style {
+  dialog.dlg__content[open]::backdrop {
+    background: rgb(5 7 10 / 0);
+  }
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 150ms;
+  animation-timing-function: ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dlg__content,
+  dialog.dlg__content::backdrop {
+    transition-duration: 100ms;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+
+.dlg__title {
+  margin: 0;
+  font-size: var(--type-display-md-size);
+  font-weight: var(--font-weight-display);
+}
+
+.dlg__desc {
+  margin: 0;
+  color: var(--color-body);
+  font-size: var(--type-body-sm-size);
+}
+
+.dlg__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxxs);
+  font-size: var(--type-body-sm-size);
+  color: var(--color-body);
+}
+
+.dlg__reclaim {
+  color: var(--color-ink);
+  font-weight: var(--font-weight-strong);
+}
+
+.dlg__issue {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--type-body-sm-size);
+}
+
+.dlg__issue--error {
+  color: var(--color-warning-text);
+  font-weight: var(--font-weight-strong);
+}
+
+.dlg__issue--hint {
+  color: var(--color-muted);
+}
+
+.dlg__issue--warn {
+  color: var(--color-info-text);
+}
+
+.dlg__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xxxs);
+  max-height: 240px;
+  overflow-y: auto;
+}
+.dlg__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  padding: var(--space-xxxs) var(--space-xs);
+  font-size: var(--type-body-sm-size);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-canvas-soft);
+}
+/* Keep full list in DOM (Ctrl+F & a11y intact) while deferring off-screen layout/paint. */
+.dlg__row:nth-child(n + 12) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 32px;
+}
+@supports not (content-visibility: auto) {
+  .dlg__row:nth-child(n + 12) {
+    contain: layout style paint;
+  }
+}
+.dlg__row--del {
+  border-color: var(--color-warning-border);
+  background: var(--color-warning-bg);
+  color: var(--color-ink);
+}
+.dlg__row--keep {
+  border-color: var(--color-hairline-strong);
+  color: var(--color-body);
+}
+.dlg__file-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-xxs);
+  min-width: 0;
+  flex: 1;
+}
+.dlg__badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  font-size: var(--type-caption-uppercase-size);
+  font-weight: var(--font-weight-strong);
+  letter-spacing: 0.05em;
+  flex-shrink: 0;
+}
+.dlg__badge--del {
+  background: var(--color-warning-fill);
+  color: var(--color-on-primary);
+}
+.dlg__badge--keep {
+  background: var(--color-success-fill);
+  color: var(--color-on-primary);
+}
+.dlg__file-name {
+  font-weight: var(--font-weight-strong);
+  color: var(--color-ink);
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dlg__file-path {
+  font-family: var(--font-mono);
+  font-size: var(--type-caption-size);
+  color: var(--color-muted);
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dlg__row--del .dlg__file-path,
+.dlg__row--del .dlg__size {
+  color: var(--color-body);
+}
+.dlg__size {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--type-caption-size);
+  color: var(--color-muted-soft);
+  flex-shrink: 0;
+}
+
+.dlg__ack {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  font-size: var(--type-body-sm-size);
+  color: var(--color-ink);
+}
+
+.dlg__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-xxs) var(--space-xs);
+  margin-top: var(--space-xxs);
+}
+
+.dlg__actions .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .dlg__content {
+    width: min(560px, calc(100% - var(--space-sm) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    max-height: calc(100dvh - var(--space-sm) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    padding: clamp(var(--space-xs), 4vw, var(--space-sm));
+  }
+  .dlg__actions .btn {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+}
+
+.eyebrow {
+  color: var(--color-muted);
+  font-size: var(--type-caption-uppercase-size);
+  font-weight: var(--type-caption-uppercase-weight);
+  letter-spacing: var(--type-caption-uppercase-tracking);
+  text-transform: var(--type-caption-uppercase-transform);
+}
+
+/* 모달 다이얼로그 뒤쪽 페이지 스크롤 연쇄 방지(modern-web-guidance dialog) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* 확장자를 보존하는 한 줄 파일명 말줄임(modern-web-guidance single-line-overflow) */
+.filename-ellipsis {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.filename-ellipsis__stem {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* 숫자와 단위 묶음 유틸리티 */
+.num-unit {
+  white-space: nowrap;
+}
+
+/* 스크린 리더 전용 유틸리티 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border-width: 0;
+}
+
+/* 키보드 탐색용 본문 건너뛰기 링크 */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: var(--space-xs);
+  z-index: 1000;
+  padding: var(--space-xxs) var(--space-xs);
+  border: 1px solid var(--color-focus-ring);
+  border-radius: var(--radius-md);
+  background: var(--color-canvas-elevated);
+  color: var(--color-ink);
+  font-size: var(--type-body-sm-size);
+  font-weight: var(--font-weight-strong);
+  box-shadow: var(--shadow-float);
+}
+
+.skip-link:focus-visible {
+  top: var(--space-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .btn--primary,
+  .btn--emphasis,
+  .btn--caution,
+  .btn--danger,
+  .chip-btn--success {
+    border-color: ButtonText;
+  }
+}
+
+/* 터치 포인터 환경에서는 컨트롤 최소 44px 터치 영역을 보장한다(DESIGN.md / WCAG 2.5.5). */
+@media (pointer: coarse) {
+  .btn,
+  .btn--ghost,
+  .input,
+  .chip-btn,
+  select {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+
+  button:not(.splitter),
+  nav a,
+  summary,
+  label:has(input[type="checkbox"], input[type="radio"]) {
+    min-block-size: 44px;
+  }
+
+  button:not(.splitter),
+  label:has(input[type="checkbox"], input[type="radio"]) {
+    min-inline-size: 44px;
+  }
+}

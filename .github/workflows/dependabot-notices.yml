@@ -1,0 +1,68 @@
+name: Dependabot notices
+
+# Dependabot changes only the lockfiles, so the third-party notices (app/static/third-party-notices.txt,
+# keyed to the lockfile hashes) go stale and CI's `verify:notices` fails on every dependency PR.
+# This regenerates the notices on the Dependabot branch with the same tools as a release and pushes
+# them. A push made with GITHUB_TOKEN starts no workflow, so CI is dispatched on the branch afterwards.
+on:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - app/package-lock.json
+
+concurrency:
+  group: dependabot-notices-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  regenerate:
+    # Only Dependabot's own branches in this repository (never forks or human PRs).
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.head_ref }}
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-targets: false
+          shared-key: notices-tools
+      - name: cargo-bundle-licenses 설치
+        run: command -v cargo-bundle-licenses >/dev/null || cargo install cargo-bundle-licenses --locked
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.14"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: npm 의존성 설치
+        working-directory: app
+        run: npm ci
+      - name: 제3자 고지 재생성
+        run: |
+          cargo fetch --locked
+          cargo bundle-licenses --format json --output target/rust-licenses.json
+          npx --yes license-checker --start app --production --json --out target/npm-licenses.json
+          python3 scripts/gen-third-party-notices.py
+      - name: 제3자 고지 신선도 검사
+        working-directory: app
+        run: npm run verify:notices
+      - name: 고지 커밋·CI 실행
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if git diff --quiet -- app/static/third-party-notices.txt; then
+            echo "notices already current"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/static/third-party-notices.txt
+          git commit -m "chore(notices): regenerate third-party notices for the dependency update"
+          git push origin "HEAD:$HEAD_REF"
+          gh workflow run ci.yml --ref "$HEAD_REF"

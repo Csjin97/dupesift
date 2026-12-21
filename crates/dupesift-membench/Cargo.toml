@@ -1,0 +1,124 @@
+[package]
+name = "dupesift-membench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+description = "합성 코퍼스 정확도 평가(eval_corpus·eval_precision)와 매칭·디코드 측정용 도구 모음."
+
+[lints.rust]
+missing_docs = "allow"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_panics_doc = "allow"
+module_name_repetitions = "allow"
+
+[dependencies]
+dupesift-core = { path = "../dupesift-core" }
+dupesift-daemon = { path = "../dupesift-daemon" }
+dupesift-db = { path = "../dupesift-db" }
+dupesift-fingerprint = { path = "../dupesift-fingerprint" }
+dupesift-matcher = { path = "../dupesift-matcher" }
+dupesift-parser = { path = "../dupesift-parser" }
+dupesift-synth = { path = "../dupesift-synth" }
+# dupesift-db와 같은 버전(새 의존성이 아니라 이미 쓰는 crate를 측정 도구에서 직접 이름 붙여 쓴다).
+rusqlite = { version = "0.41", features = ["bundled", "backup"] }
+# dupesift-daemon과 같은 버전(새 의존성이 아니라 이미 쓰는 crate를 오프라인 평가 도구에서 직접 사용).
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "tracing", "api-23"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+rayon = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "rematch_copy_check"
+path = "src/bin/rematch_copy_check.rs"
+test = false
+
+[[bin]]
+name = "eval_corpus"
+path = "src/bin/eval_corpus.rs"
+test = false
+
+[[bin]]
+name = "eval_precision"
+path = "src/bin/eval_precision.rs"
+test = false
+
+[[bin]]
+name = "eval_real"
+path = "src/bin/eval_real.rs"
+test = false
+
+[[bin]]
+name = "recall_diag"
+path = "src/bin/recall_diag.rs"
+test = false
+
+[[bin]]
+name = "near_verify_probe"
+path = "src/bin/near_verify_probe.rs"
+test = false
+
+[[bin]]
+name = "rhash_probe"
+path = "src/bin/rhash_probe.rs"
+test = false
+
+[[bin]]
+name = "pair_contrast_probe"
+path = "src/bin/pair_contrast_probe.rs"
+test = false
+
+[[bin]]
+name = "partial_replay_check"
+path = "src/bin/partial_replay_check.rs"
+test = false
+
+[[bin]]
+name = "scaled_match_bench"
+path = "src/bin/scaled_match_bench.rs"
+test = false
+
+[[bin]]
+name = "stage1_rematch"
+path = "src/bin/stage1_rematch.rs"
+test = false
+
+[[bin]]
+name = "precise_regrade"
+path = "src/bin/precise_regrade.rs"
+test = false
+
+[[bin]]
+name = "precise_pass_replay"
+path = "src/bin/precise_pass_replay.rs"
+test = false
+
+[[bin]]
+name = "precise_incr_bench"
+path = "src/bin/precise_incr_bench.rs"
+test = false
+
+[[bin]]
+name = "grid_motion_eval"
+path = "src/bin/grid_motion_eval.rs"
+test = false
+
+[[bin]]
+name = "region_probe"
+path = "src/bin/region_probe.rs"
+test = false
+
+[[bin]]
+name = "region_gate_probe"
+path = "src/bin/region_gate_probe.rs"
+test = false

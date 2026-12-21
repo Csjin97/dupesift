@@ -1,0 +1,345 @@
+name: CI
+
+# 비공개 저장소라 Actions 사용 시간이 과금된다(Windows 러너는 2배). main push에서는 Linux(fmt·clippy·test·
+# MSRV)와 가벼운 검사만 돌리고, Windows 작업은 PR·수동 실행·주 1회 일정에서 돌린다. 이 저장소는 PR 없이
+# push하므로, 일정 실행이 없으면 Windows 검사가 한 번도 돌지 않는다. 평소 Windows 테스트는 로컬
+# scripts/test-run.ps1이 맡는다. 문서·스킬만 바뀐 push는 docs-check.yml이 검사한다.
+on:
+  schedule:
+    # 매주 월요일 03:17 UTC (Windows 축 포함 전체 검사)
+    - cron: "17 3 * * 1"
+  push:
+    branches:
+      - main
+    # 문서·AI 도구 설정만 바뀐 push는 빌드·테스트할 것이 없다.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".claude/**"
+      - ".agents/**"
+      - ".codex/**"
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - ".claude/**"
+      - ".agents/**"
+      - ".codex/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  doc-baseline:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 프로젝트 기준선 검증
+        shell: pwsh
+        run: ./scripts/verify-doc-baseline.ps1
+      - name: 프로젝트 기준선 실패 경로 테스트
+        shell: pwsh
+        run: ./scripts/test-doc-baseline.ps1
+      - name: 테스트 실행기 자체 검사
+        shell: pwsh
+        run: ./scripts/tests/test-run.Tests.ps1
+      - name: Development entry point exit-code regression tests
+        shell: pwsh
+        run: ./scripts/tests/dev-env-exit.Tests.ps1
+      - name: 배포되지 않는 실행 파일·읽히지 않는 설정 필드 검사
+        shell: pwsh
+        run: ./scripts/tests/orphans.Tests.ps1
+      - name: 단계에 속하지 않은 test target 검사
+        shell: pwsh
+        run: ./scripts/test-run.ps1 -Audit
+
+  security:
+    needs: doc-baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-targets: false
+          shared-key: security-tools
+      - name: cargo-audit 설치
+        run: command -v cargo-audit >/dev/null || cargo install cargo-audit --locked
+      - name: RustSec 취약점 검사
+        run: cargo audit
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.14"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: npm 의존성 설치
+        working-directory: app
+        run: npm ci
+      - name: npm 취약점 검사
+        working-directory: app
+        run: npm audit --audit-level=moderate
+      - name: 제3자 고지 신선도 검사
+        working-directory: app
+        run: npm run verify:notices
+  # MSRV(rust-version in Cargo.toml)만 확인한다 — 여기서는 clippy/fmt를 돌리지
+  # 않는다. clippy 진단은 rustc 버전마다 달라질 수 있어(예: 1.88에는 없던 lint가
+  # 1.92에서 새로 생김), lint는 아래 dev-toolchain 축 하나로만 고정해서 본다.
+  msrv-windows:
+    if: github.event_name != 'push'
+    needs: [doc-baseline, web-build]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/dist
+          key: web-ui-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.92.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo check --workspace
+
+  msrv-linux:
+    needs: [doc-baseline, web-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/dist
+          key: web-ui-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.92.0"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo check --workspace
+
+  # rust-toolchain.toml이 고정한 실제 개발 툴체인 — fmt/clippy는 여기서만 검사해
+  # MSRV 축과 결과가 갈리지 않게 한다.
+  dev-toolchain-windows:
+    if: github.event_name != 'push'
+    needs: [doc-baseline, web-build]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/dist
+          key: web-ui-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.92.0"
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # fmt is OS-independent: checked once in the Linux job, which also runs on push.
+      # 테스트용 feature(heavy·gpu·os)로 숨긴 테스트도 컴파일·lint해 API 변경에 조용히 깨지지 않게 한다.
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      # 기본 표본(균일 시간)은 실제 영상을 FFmpeg로 디코드하므로, 배포물과 같은 고정 버전(MANIFEST.toml)을 받는다.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vendor/ffmpeg/windows-x86_64
+          key: ffmpeg-windows-x86_64-${{ hashFiles('vendor/ffmpeg/MANIFEST.toml') }}
+      - name: Fetch FFmpeg binaries
+        shell: pwsh
+        env:
+          # 업스트림 빌드가 지워졌을 때 비공개 미러(Release 자산)를 gh로 받기 위한 토큰.
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/fetch-ffmpeg.ps1 -Platform windows-x86_64
+      # The shipped Windows ML ONNX Runtime: without it the real-model precise tests skip.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vendor/onnxruntime/windows-x86_64
+          key: onnxruntime-windows-x86_64-${{ hashFiles('vendor/onnxruntime/MANIFEST.toml') }}
+      - name: Fetch ONNX Runtime
+        shell: pwsh
+        run: ./scripts/fetch-precise-assets.ps1 -Platform windows-x86_64 -What runtime
+      # Point every crate's FFmpeg tests at the fetched bundle and fail instead of skipping,
+      # as scripts/test-run.ps1 does for FFmpeg stages.
+      # --no-fail-fast: report every failing test binary in one run, not only the first.
+      - run: cargo test --workspace --no-fail-fast
+        env:
+          DUPESIFT_FFMPEG_DIR: ${{ github.workspace }}/vendor/ffmpeg/windows-x86_64
+          DUPESIFT_REQUIRE_FFMPEG: "1"
+
+  dev-toolchain-linux:
+    needs: [doc-baseline, web-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/dist
+          key: web-ui-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: "1.92.0"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # fmt is OS-independent: checked once here (this job also runs on push).
+      - run: cargo fmt --all --check
+      # 테스트용 feature(heavy·gpu·os)로 숨긴 테스트도 컴파일·lint해 API 변경에 조용히 깨지지 않게 한다.
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      # 기본 표본(균일 시간)은 실제 영상을 FFmpeg로 디코드하므로, 배포물과 같은 고정 버전(MANIFEST.toml)을 받는다.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vendor/ffmpeg/linux-x86_64
+          key: ffmpeg-linux-x86_64-${{ hashFiles('vendor/ffmpeg/MANIFEST.toml') }}
+      - name: Fetch FFmpeg binaries
+        shell: pwsh
+        env:
+          # 업스트림 빌드가 지워졌을 때 비공개 미러(Release 자산)를 gh로 받기 위한 토큰.
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/fetch-ffmpeg.ps1 -Platform linux-x86_64
+      # The shipped ONNX Runtime (+ OpenVINO plugin): without it the real-model precise tests skip,
+      # and runtime-version or ort-feature changes reach users untested on Linux.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: vendor/onnxruntime/linux-x86_64
+          key: onnxruntime-linux-x86_64-${{ hashFiles('vendor/onnxruntime/MANIFEST.toml') }}
+      - name: Fetch ONNX Runtime
+        shell: pwsh
+        run: ./scripts/fetch-precise-assets.ps1 -Platform linux-x86_64 -What runtime
+      # Point every crate's FFmpeg tests at the fetched bundle and fail instead of skipping,
+      # as scripts/test-run.ps1 does for FFmpeg stages.
+      # --no-fail-fast: report every failing test binary in one run, not only the first.
+      - run: cargo test --workspace --no-fail-fast
+        env:
+          DUPESIFT_FFMPEG_DIR: ${{ github.workspace }}/vendor/ffmpeg/linux-x86_64
+          DUPESIFT_REQUIRE_FFMPEG: "1"
+
+  # Dockerfile is otherwise only built on release tags; build and start it weekly (never pushed)
+  # so a broken base image, apt source or asset fetch shows up before a release.
+  docker-smoke:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: doc-baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Verify precise-scan model in the build context
+        shell: pwsh
+        run: ./scripts/fetch-precise-assets.ps1 -Platform linux-x86_64 -What model
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          # The smoke build needs no build record artifact; it counted against the artifact quota.
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          file: ./deploy/docker/Dockerfile
+          load: true
+          push: false
+          tags: dupesift-smoke:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke-test the image (start, /health, FFmpeg)
+        run: bash ./scripts/release/docker-smoke.sh dupesift-smoke:ci
+
+  # Rust 작업이 서버에 넣을 웹 산출물만 만든다. UI 검사(ui)와 분리해 UI 테스트가 실패해도 Rust 결과가 나온다.
+  web-build:
+    needs: doc-baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.14"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      # dist goes to the Rust jobs through the Actions cache, not an artifact: artifacts count
+      # against the private repo's storage quota, and a full quota failed this job (2026-12-11, -16).
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/dist
+          key: web-ui-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true
+
+  ui:
+    needs: doc-baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.14"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: 하네스 스킬 동기화·훅 판정 테스트
+        working-directory: .
+        run: |
+          node harness/sync.mjs --check
+          # Globs, like scripts/tests/harness.Tests.ps1, so a new harness test cannot be left out here.
+          node --test harness/*.test.mjs harness/hooks/*.test.mjs
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+
+  ui-e2e:
+    needs: [doc-baseline, web-build]
+    # ubuntu-latest moved to 26.04, which Playwright's Chromium does not support yet (2026-11-09).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.14"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - name: Playwright browser cache
+        id: playwright-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('app/package-lock.json') }}
+      - name: Playwright Chromium OS 의존성 설치
+        run: npx playwright install-deps chromium
+      - name: Playwright Chromium 설치
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+      # Playwright builds here: `vite preview` needs .svelte-kit/output, which the web-ui artifact (dist) lacks.
+      - run: npm run e2e
+      # Visual baselines are per OS (*-chromium-linux.png here). When one is missing or differs, the actual
+      # screenshots are kept so a reviewed Linux baseline can be committed from them.
+      - name: e2e 결과 업로드(실패 시 실제 스크린샷)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-results
+          path: app/test-results
+          retention-days: 7

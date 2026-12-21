@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.svelte-kit/
+*.tsbuildinfo
+
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+playground-verify.png
+review-verify/
+options-verify/
+
+review-verify-live/
+review-verify-live-delete/
+review-verify-live-tray/

@@ -1,0 +1,123 @@
+name: Build & Publish Docker Image
+
+on:
+  push:
+    # Images are published only from release tags (orphan `release` branch, scripts/release/make-release.ps1).
+    tags:
+      - "v*"
+      - "server-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  # build-push-action uploads a build record artifact per build, kept 90 days by default. They
+  # filled the private-repo artifact quota (CI web-build failed); keep them for one day.
+  DOCKER_BUILD_RECORD_RETENTION_DAYS: 1
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Lowercase image name
+        run: |
+          echo "IMAGE_NAME_LOWER=$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+
+      - name: Extract metadata (tags, labels) for Docker
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME_LOWER }}
+          tags: |
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+
+      - name: Verify precise-scan model in the build context
+        # The student ONNX model is tracked directly under vendor/models/ and pinned in model.json /
+        # MANIFEST.toml. Verify its SHA-256 before Docker build; stage-docker-precise-assets.sh
+        # copies vendor/models/<onnx_file> and re-checks the same SHA-256. ONNX Runtime and OpenVINO
+        # come from their pinned NuGet packages inside the asset stage.
+        shell: pwsh
+        run: ./scripts/fetch-precise-assets.ps1 -Platform linux-x86_64 -What model
+
+      # Build and run the image before anything is pushed: `latest` must never point at an image
+      # that does not start. The push below reuses the same layers from the cache.
+      - name: Build image for the smoke test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./deploy/docker/Dockerfile
+          load: true
+          push: false
+          tags: dupesift-smoke:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke-test the image (start, /health, FFmpeg)
+        run: bash ./scripts/release/docker-smoke.sh dupesift-smoke:ci
+
+      - name: Build and push Docker image
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./deploy/docker/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Record immutable image and installed packages
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          image="$REGISTRY/$IMAGE_NAME_LOWER@$IMAGE_DIGEST"
+          mkdir -p image-manifest
+          docker pull "$image"
+          container=$(docker create "$image")
+          trap 'docker rm -v "$container" >/dev/null' EXIT
+          docker cp "$container:/usr/share/dupesift/." image-manifest/
+          printf '%s\n' "$image" > image-manifest/image-reference.txt
+          printf '%s\n' "$GITHUB_SHA" > image-manifest/source-commit.txt
+          printf '배포 이미지: `%s`\n' "$image" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify image manifest files
+        shell: pwsh
+        run: ./scripts/release/verify-release-artifact.ps1 -DockerManifestDir image-manifest
+
+      - name: Upload image manifest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-manifest-${{ github.sha }}
+          path: image-manifest/
+          if-no-files-found: error
