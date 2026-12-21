@@ -65,7 +65,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Ioctl",
     "Win32_System_IO",
 ] }
-winreg = "0.55"
+winreg = "0.56"
 # Precise scan GPU path (DirectML). Only enables the Rust API; availability is checked at run time.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["directml"] }
 # Windows ML execution provider catalog (precise/winml.rs); already in the tree through ort load-dynamic.
