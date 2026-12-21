@@ -45,6 +45,8 @@ jobs:
       - name: 제3자 고지 재생성
         run: |
           cargo fetch --locked
+          # cargo fetch does not create target/, and both generators write their JSON there.
+          mkdir -p target
           cargo bundle-licenses --format json --output target/rust-licenses.json
           npx --yes license-checker --start app --production --json --out target/npm-licenses.json
           python3 scripts/gen-third-party-notices.py
