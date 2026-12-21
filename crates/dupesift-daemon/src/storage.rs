@@ -438,7 +438,7 @@ mod imp {
         let mut descriptor = DEVICE_SEEK_PENALTY_DESCRIPTOR {
             Version: 0,
             Size: 0,
-            IncursSeekPenalty: false,
+            IncursSeekPenalty: 0,
         };
         let mut returned: u32 = 0;
         #[allow(unsafe_code)]
@@ -461,7 +461,7 @@ mod imp {
         if ok == 0 || (returned as usize) < std::mem::size_of::<DEVICE_SEEK_PENALTY_DESCRIPTOR>() {
             return None;
         }
-        Some(descriptor.IncursSeekPenalty)
+        Some(descriptor.IncursSeekPenalty != 0)
     }
 }
 

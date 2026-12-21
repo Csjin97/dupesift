@@ -15,7 +15,9 @@
 //! the same rows from being copies of each other. It is still a stand-in for a real library.
 //!
 //! `cargo run --release -p dupesift-matcher --example learned_window_bench -- \
-//!     [files,...] [backends,...] [seconds] [budget_s] [max_index_mib]`
+//!     [files,...] [backends,...] [seconds] [budget_s] [max_index_mib] [snapshot.db ...]`
+//! Snapshot mode bootstraps whole projected sequences and uses their actual lengths instead
+//! of seconds. Only injected controls have labels. Other matches are reported separately.
 //! defaults `1000,10000,30000,100000,300000 exact,ivf 300 600 3072`.
 //!
 //! A combination is skipped (and reported as skipped) when its index would exceed `max_index_mib`, or
@@ -23,6 +25,9 @@
 //! budget). Recall is a diagnostic: backends are judged on verified relations end to end.
 
 use std::time::Instant;
+
+#[path = "learned_window_bench/snapshots.rs"]
+mod snapshots;
 
 use dupesift_core::types::FileId;
 use dupesift_matcher::candidate::{Candidate, Route};
@@ -50,6 +55,7 @@ fn list<T: std::str::FromStr>(n: usize, default: &str) -> Vec<T> {
 /// Deterministic synthetic windows of one file.
 struct Synthetic {
     windows: usize,
+    pool: Option<snapshots::Pool>,
     /// Projected real windows (`DIMS` per row), when `DUPESIFT_BENCH_REAL_WINDOWS` is set.
     real: Option<Vec<f32>>,
 }
@@ -62,6 +68,16 @@ fn load_real() -> Option<Vec<f32>> {
         .chunks_exact(4)
         .map(|c| f32::from_le_bytes(c.try_into().expect("4 bytes")))
         .collect();
+    let pca = load_pca();
+    let projected: Vec<f32> = rows
+        .chunks_exact(REAL_IN_DIMS)
+        .flat_map(|w| pca.project(w))
+        .collect();
+    println!("real windows: {} rows", projected.len() / DIMS);
+    Some(projected)
+}
+
+fn load_pca() -> Pca {
     let pca_path = std::env::var_os(ENV_PCA).map_or_else(
         || {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -69,24 +85,13 @@ fn load_real() -> Option<Vec<f32>> {
         },
         std::path::PathBuf::from,
     );
-    let pca = Pca::from_le_bytes(
+    Pca::from_le_bytes(
         "bench",
         &std::fs::read(&pca_path).expect("read PCA matrix"),
         REAL_IN_DIMS,
         DIMS,
     )
-    .expect("PCA matrix");
-    let projected: Vec<f32> = rows
-        .chunks_exact(REAL_IN_DIMS)
-        .flat_map(|w| pca.project(w))
-        .collect();
-    println!(
-        "real windows: {} rows from {}, projected by {}",
-        projected.len() / DIMS,
-        path.to_string_lossy(),
-        pca_path.display()
-    );
-    Some(projected)
+    .expect("PCA matrix")
 }
 
 fn mix(x: u64) -> u64 {
@@ -139,6 +144,9 @@ impl Synthetic {
     }
 
     fn base(&self, file: u64) -> Vec<f32> {
+        if let Some(pool) = &self.pool {
+            return pool.rows(file);
+        }
         match &self.real {
             Some(real) => Self::real_rows(real, file, self.windows),
             None => Self::rows(file + 1, self.windows),
@@ -147,10 +155,16 @@ impl Synthetic {
 
     fn float_rows(&self, file: u64) -> Vec<f32> {
         let mut rows = self.base(file);
-        if file % 10 == 9 && self.windows >= 32 {
+        if file % 10 == 9 && rows.len() >= 32 * DIMS {
             let is_positive = file % 20 == 19;
-            let copied = if is_positive { 30 } else { 25 };
             let src = self.base(file - 5);
+            let copied = if let Some(pool) = &self.pool {
+                pool.copied(file)
+            } else if is_positive {
+                30
+            } else {
+                25
+            };
             let noise = Self::rows(file + 1_000_000_007, copied);
             let offset = usize::from(is_positive);
             for w in 0..copied {
@@ -158,7 +172,7 @@ impl Synthetic {
                 for d in 0..DIMS {
                     row[d] = src[(w + offset + 1) * DIMS + d] + 0.3 * noise[w * DIMS + d];
                 }
-                if self.real.is_some() {
+                if self.real.is_some() || self.pool.is_some() {
                     // Real windows are unit vectors; keep the copy one too.
                     let norm = row.iter().map(|x| x * x).sum::<f32>().sqrt() + 1e-7;
                     for x in row.iter_mut() {
@@ -171,6 +185,11 @@ impl Synthetic {
     }
 
     fn file(&self, file: u64) -> Windows {
+        if file % 10 != 9
+            && let Some(pool) = &self.pool
+        {
+            return pool.windows(file).clone();
+        }
         let rows = self.float_rows(file);
         let windows: Vec<Vec<f32>> = rows.chunks_exact(DIMS).map(<[f32]>::to_vec).collect();
         Windows::quantize(&windows)
@@ -178,8 +197,12 @@ impl Synthetic {
 
     /// Expands pooled 4 s-hop windows into a deterministic 1 fps stand-in sequence for level-2.
     fn sequence(&self, file: u64) -> LearnedSequence {
-        let mut rows = Vec::with_capacity(self.windows * WINDOW_HOP);
-        for window in self.float_rows(file).chunks_exact(DIMS) {
+        if let Some(pool) = &self.pool {
+            return pool.sequence(file);
+        }
+        let floats = self.float_rows(file);
+        let mut rows = Vec::with_capacity(floats.len() / DIMS * WINDOW_HOP);
+        for window in floats.chunks_exact(DIMS) {
             for _ in 0..WINDOW_HOP {
                 rows.push(window.to_vec());
             }
@@ -211,6 +234,28 @@ struct Verification {
     final_pairs: std::collections::BTreeSet<(FileId, FileId)>,
     false_positives: usize,
     planted: usize,
+}
+
+fn snapshot_panel(pool: &snapshots::Pool, result: &Verification) -> String {
+    let (mut positive, mut opening, mut reused, mut other) = (0, 0, 0, 0);
+    for &(a, b) in &result.final_pairs {
+        let (x, y) = (a.0.unsigned_abs(), b.0.unsigned_abs());
+        if y % 10 == 9 && x + 5 == y {
+            if y % 20 == 19 {
+                positive += 1;
+            } else {
+                opening += 1;
+            }
+        } else if pool.overlaps(x, y) {
+            reused += 1;
+        } else {
+            other += 1;
+        }
+    }
+    format!(
+        "copy-candidates {}/10, verified-copies {positive}/10, accepted-openings {opening}/10, unlabelled-reuse {reused}, unlabelled-other {other}",
+        result.planted
+    )
 }
 
 fn verify_candidates(synthetic: &Synthetic, candidates: &[Candidate]) -> Verification {
@@ -288,16 +333,29 @@ fn main() {
     let seconds: usize = arg(3).and_then(|v| v.parse().ok()).unwrap_or(300);
     let budget_s: f64 = arg(4).and_then(|v| v.parse().ok()).unwrap_or(600.0);
     let max_mib: f64 = arg(5).and_then(|v| v.parse().ok()).unwrap_or(3072.0);
-    let windows = (seconds - WINDOW_SAMPLES) / WINDOW_HOP + 1;
+    let paths: Vec<_> = std::env::args().skip(6).collect();
+    let pool = (!paths.is_empty()).then(|| {
+        assert!(
+            std::env::var_os(ENV_REAL).is_none(),
+            "choose one real input mode"
+        );
+        assert!(sizes.iter().all(|&n| n >= 200), "need 20 distinct controls");
+        snapshots::Pool::load(&paths)
+    });
+    let windows = seconds.saturating_sub(WINDOW_SAMPLES) / WINDOW_HOP + 1;
     let synthetic = Synthetic {
         windows,
+        pool,
         real: load_real(),
     };
-    println!(
-        "dims {DIMS}, {seconds} s per file = {windows} windows, budget {budget_s} s, index cap {max_mib} MiB"
-    );
+    println!("dims {DIMS}, budget {budget_s} s, cap {max_mib} MiB");
 
     for &files in &sizes {
+        let total_windows = synthetic.pool.as_ref().map_or_else(
+            || files * windows,
+            |pool| (0..files as u64).map(|f| pool.windows(f).len()).sum(),
+        );
+        println!("{files} files, {total_windows} windows");
         let params = Level1Params::for_library(files);
         let queries: Vec<FileId> = (0..20usize)
             .map(|q| FileId(((q * 10 + 9) % files.max(1)) as i64))
@@ -311,7 +369,7 @@ fn main() {
                 // Values, scale, owner file and window, position.
                 Backend::Ivf => DIMS + 4 + 12 + 8,
             };
-            let projected = mib(files * windows * per_window);
+            let projected = mib(total_windows * per_window);
             if projected > max_mib {
                 println!(
                     "{files:>7} {:<6} skipped: index ~{projected:.0} MiB > cap",
@@ -365,17 +423,63 @@ fn main() {
                 );
             }
             let projected_all = per_query_ms / 1000.0 * files as f64 / 2.0;
-            let (all_pairs, full_candidates, full_verification) = if projected_all <= budget_s {
-                let started = Instant::now();
-                let candidates = index.all_candidates(&params, &|| false);
-                let search_s = started.elapsed().as_secs_f64();
-                let verification = verify_candidates(&synthetic, &candidates);
-                let count = candidates.len();
+            // Real matches can saturate top-k. Budget both backends' retained vectors,
+            // per-file vectors, and the sets used by pair_recall before allocating.
+            let worst_pairs = files.saturating_mul(files.min(params.per_file_top_k));
+            let too_large = synthetic.pool.is_some()
+                && projected + mib(worst_pairs.saturating_mul(384)) > max_mib;
+            let (all_pairs, full_candidates, full_verification) = if too_large {
                 (
-                    format!("{search_s:.1} s ({count} candidates)"),
-                    Some(candidates),
-                    Some(verification),
+                    format!("skipped (candidate cap; estimate {projected_all:.0} s)"),
+                    None,
+                    None,
                 )
+            } else if projected_all <= budget_s {
+                let started = Instant::now();
+                let expired = || started.elapsed().as_secs_f64() > budget_s;
+                let candidates = index.all_candidates(&params, &expired);
+                let search_s = started.elapsed().as_secs_f64();
+                if expired() {
+                    (format!("aborted at {search_s:.1} s"), None, None)
+                } else {
+                    // Only injected controls have truth labels. Keep the full
+                    // candidate list for exact/IVF comparison, but avoid treating
+                    // millions of bootstrap repeats as false positives.
+                    let (verification, controls) = if synthetic.pool.is_some() {
+                        let planted: Vec<_> = candidates
+                            .iter()
+                            .copied()
+                            .filter(|candidate| {
+                                let (a, b) = pair_key(candidate);
+                                b.0 % 10 == 9 && a.0 + 5 == b.0
+                            })
+                            .collect();
+                        let v = verify_candidates(&synthetic, &planted);
+                        let copies = v.final_pairs.len() - v.false_positives;
+                        (
+                            None,
+                            format!(
+                                ", all-copy-candidates {}/{}, all-verified-copies {copies}/{}, all-accepted-openings {}/{}",
+                                v.planted,
+                                files / 20,
+                                files / 20,
+                                v.false_positives,
+                                (files / 10).div_ceil(2)
+                            ),
+                        )
+                    } else {
+                        (
+                            Some(verify_candidates(&synthetic, &candidates)),
+                            String::new(),
+                        )
+                    };
+                    let count = candidates.len();
+                    (
+                        format!("{search_s:.1} s ({count} candidates){controls}"),
+                        Some(candidates),
+                        verification,
+                    )
+                }
             } else {
                 (
                     format!("skipped (estimate {projected_all:.0} s > budget)"),
@@ -444,12 +548,19 @@ fn main() {
                 }
                 _ => ("n/a".to_owned(), "n/a".to_owned(), "n/a".to_owned()),
             };
+            let panel = synthetic.pool.as_ref().map_or_else(
+                || {
+                    format!(
+                        "sampled-final-fp {}, sampled-planted {}",
+                        verification.false_positives, verification.planted
+                    )
+                },
+                |pool| snapshot_panel(pool, &verification),
+            );
             println!(
-                "{files:>7} {:<6} build {build_s:.1} s, index {index_mib:.1} MiB, query {per_query_ms:.1} ms/file, sampled-candidates {}, all-pairs {all_pairs}, sampled-candidate-recall {recall}, sampled-final-fp {}, sampled-planted {}, full-candidate-recall {full_recall}, full-final-fp {full_fp}, full-final-recall {full_final_recall}, missed-exact-verified {missed_verified} [{}]",
+                "{files:>7} {:<6} build {build_s:.1} s, index {index_mib:.1} MiB, query {per_query_ms:.1} ms/file, sampled-candidates {}, all-pairs {all_pairs}, sampled-candidate-recall {recall}, {panel}, full-candidate-recall {full_recall}, full-final-fp {full_fp}, full-final-recall {full_final_recall}, missed-exact-verified {missed_verified} [{}]",
                 backend.name(),
                 hits.len(),
-                verification.false_positives,
-                verification.planted,
                 index_params,
                 build_s = build_s,
                 index_mib = index_mib,

@@ -82,6 +82,9 @@ use library_view::{LibraryPublisher, LibrarySettings, LibraryViewSnapshot, Publi
 /// 완전히 독립적으로 동시에 조회를 처리할 수 있다.
 pub struct ReadPool {
     conns: Vec<Mutex<Database>>,
+    // The publisher scans all memberships in one WAL snapshot. Never lease this
+    // connection to an RPC, even while the publisher is idle.
+    snapshot_conn: Mutex<Database>,
     version_conn: Mutex<Database>,
     next: AtomicUsize,
 }
@@ -99,6 +102,10 @@ impl ReadPool {
         }
         Ok(Self {
             conns,
+            snapshot_conn: Mutex::new(dupesift_db::open_runtime(
+                path,
+                dupesift_db::ConnectionRole::Query,
+            )?),
             version_conn: Mutex::new(dupesift_db::open_runtime(
                 path,
                 dupesift_db::ConnectionRole::VersionProbe,
@@ -117,14 +124,31 @@ impl ReadPool {
 
     fn with<T>(&self, f: impl FnOnce(&Database) -> Result<T>) -> Result<T> {
         let idx = self.next.fetch_add(1, Ordering::Relaxed) % self.conns.len();
+        Self::read(&self.conns[idx], "read_pool", f)
+    }
+
+    fn with_snapshot<T>(&self, f: impl FnOnce(&Database) -> Result<T>) -> Result<T> {
+        Self::read(&self.snapshot_conn, "library_snapshot", f)
+    }
+
+    fn read<T>(
+        conn: &Mutex<Database>,
+        lane: &'static str,
+        f: impl FnOnce(&Database) -> Result<T>,
+    ) -> Result<T> {
         let wait_started = std::time::Instant::now();
-        let db = self.conns[idx]
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let db = conn.lock().unwrap_or_else(PoisonError::into_inner);
         let wait_ms = duration_ms(wait_started.elapsed());
         let hold_started = std::time::Instant::now();
+        let operation = std::any::type_name_of_val(&f);
         let result = db.read_transaction(f);
-        record_db_access("read_pool", wait_ms, duration_ms(hold_started.elapsed()));
+        let hold_ms = duration_ms(hold_started.elapsed());
+        drop(db);
+        if wait_ms >= SLOW_CALL_THRESHOLD_MS || hold_ms >= SLOW_CALL_THRESHOLD_MS {
+            tracing::info!(lane, operation, wait_ms, hold_ms, "db lock wait/hold");
+        } else {
+            tracing::trace!(lane, operation, wait_ms, hold_ms, "db lock wait/hold");
+        }
         result
     }
 }

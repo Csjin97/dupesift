@@ -100,8 +100,9 @@ test("learned analysis toggle, pause/resume, cleanup gating, and dashboard learn
   });
 
   await page.goto("/options");
-  await expect(page.locator(".settings-nav a")).toHaveCount(6);
+  await expect(page.locator('.settings-nav [role="tab"]')).toHaveCount(6);
 
+  await page.getByRole("tab", { name: "성능" }).click();
   await page.locator("#performance summary").click();
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
@@ -122,6 +123,7 @@ test("learned analysis toggle, pause/resume, cleanup gating, and dashboard learn
   await expect.poll(() => [currentSettings.hwaccel_decode, currentSettings.gpu_inference]).toEqual([true, false]);
   await expect(page.getByTestId("hwaccel-device")).toBeEnabled();
 
+  await page.getByRole("tab", { name: "검사" }).click();
   const backfillNotice = page.getByText(/기존 라이브러리에서 켜면 모든 파일을 다시 분석합니다/);
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
@@ -142,6 +144,7 @@ test("learned analysis toggle, pause/resume, cleanup gating, and dashboard learn
   await expect.poll(() => pauseCalls.at(-1)).toBe(true);
 
   // Learned cleanup is blocked while learned analysis is active.
+  await page.getByRole("tab", { name: "정보" }).click();
   await expect(page.getByTestId("learned-cleanup-btn")).toBeDisabled();
   await expect(page.getByTestId("learned-cleanup-blocked")).toBeVisible();
 
@@ -161,8 +164,9 @@ test("learned analysis toggle, pause/resume, cleanup gating, and dashboard learn
   await expect(page.getByTestId("dashboard-learned-unavailable-reason")).toContainText("model file missing");
 
   // Turning off learned analysis re-enables learned cleanup.
-  await page.goto("/options");
+  await page.goto("/options#scan");
   await page.getByTestId("learned-analysis-toggle").click();
   await expect.poll(() => savedStates.at(-1)).toBe(false);
+  await page.getByRole("tab", { name: "정보" }).click();
   await expect(page.getByTestId("learned-cleanup-btn")).toBeEnabled();
 });

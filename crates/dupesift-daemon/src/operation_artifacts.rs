@@ -172,7 +172,7 @@ fn delete_verified(path: &Path, expected: &FileEvidence) -> Result<()> {
     {
         return Err(reject("staged artifact changed"));
     }
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     let disposition_size = u32::try_from(std::mem::size_of::<FILE_DISPOSITION_INFO>())
         .map_err(|_| reject("disposition size"))?;
     // SAFETY: 잠근 동일 파일 핸들의 바이트를 검증했으며 구조체는 호출 동안 유효하다.

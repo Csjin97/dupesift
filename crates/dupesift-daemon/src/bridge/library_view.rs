@@ -923,7 +923,7 @@ impl LibraryPublisher {
 }
 
 fn refresh(pool: &ReadPool, view: &PublishedViewInner) -> Result<()> {
-    pool.with(|db| refresh_db(db, view).map(|_| ()))
+    pool.with_snapshot(|db| refresh_db(db, view).map(|_| ()))
 }
 
 fn refresh_db(db: &Database, view: &PublishedViewInner) -> Result<Arc<LibraryViewSnapshot>> {
@@ -990,6 +990,80 @@ mod tests {
         ActionResult, DaemonRequestHandler, DbReviewDecision, DbTrust, NormalizedPath, Reply,
         Response, ReviewDecision, ShutdownToken,
     };
+
+    #[test]
+    fn publication_leaves_every_rpc_connection_free_during_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let db = dupesift_db::open_file(&path).unwrap();
+        let pool = ReadPool::open(&path).unwrap();
+        let view = PublishedView::default();
+        assert!(matches!(
+            view.get(),
+            Err(dupesift_core::Error::Busy(
+                dupesift_core::BusyKind::LibraryViewNotReady
+            ))
+        ));
+        view.refresh(&pool).unwrap();
+        let old = view.get().unwrap();
+        SystemMetadataRepo::new(db.conn())
+            .bump_groups_revision()
+            .unwrap();
+        std::thread::scope(|scope| {
+            let (started_tx, started_rx) = std::sync::mpsc::channel();
+            let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+            let (pool, view) = (&pool, &view);
+            let publisher = scope.spawn(move || {
+                pool.with_snapshot(|reader| {
+                    refresh_with(reader, &view.inner, |reader| {
+                        started_tx.send(()).unwrap();
+                        resume_rx
+                            .recv_timeout(std::time::Duration::from_secs(10))
+                            .unwrap();
+                        LibraryViewSnapshot::build(reader)
+                    })
+                })
+                .unwrap()
+            });
+            started_rx.recv().unwrap();
+            let before = view.get().unwrap();
+            let free = pool.conns.iter().all(|conn| conn.try_lock().is_ok());
+            resume_tx.send(()).unwrap();
+            let current = publisher.join().unwrap();
+            assert!(free);
+            assert!(Arc::ptr_eq(&before, &old));
+            assert!(Arc::ptr_eq(&view.get().unwrap(), &current));
+            assert!(current.revision() > old.revision());
+        });
+    }
+
+    #[test]
+    fn failed_or_cancelled_match_does_not_publish_a_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let mut db = dupesift_db::open_file(&path).unwrap();
+        let pool = ReadPool::open(&path).unwrap();
+        let view = PublishedView::default();
+        view.refresh(&pool).unwrap();
+        let old = view.get().unwrap();
+        for error in [
+            dupesift_core::Error::Cancelled,
+            dupesift_core::Error::Database("synthetic match failure".into()),
+        ] {
+            let result: Result<()> = db.transaction(|conn| {
+                SystemMetadataRepo::new(conn).bump_groups_revision()?;
+                Err(error)
+            });
+            assert!(result.is_err());
+            view.refresh(&pool).unwrap();
+            assert!(Arc::ptr_eq(&old, &view.get().unwrap()));
+        }
+        SystemMetadataRepo::new(db.conn())
+            .bump_groups_revision()
+            .unwrap();
+        assert!(refresh_with(&db, &view.inner, |_| Err(dupesift_core::Error::Cancelled)).is_err());
+        assert!(Arc::ptr_eq(&old, &view.get().unwrap()));
+    }
 
     #[test]
     fn snapshot_is_readable_during_build() {
@@ -1312,6 +1386,32 @@ mod tests {
             Reply(Response::ClusterStats(stats)) if stats.reclaimable_bytes == 30));
     }
 
+    fn check_review_publication(handler: &DaemonRequestHandler, ids: &[FileId]) {
+        use crate::bridge::{Action, Request, RequestHandler};
+        let initial_revision = handler.published_library_view().unwrap().revision();
+        let file_ids: Vec<_> = ids.iter().map(|id| id.0).collect();
+        let reply = handler.handle(Request::Action(Action::SetReviewDecision {
+            file_ids: file_ids.clone(),
+            decision: ReviewDecision::Hold,
+        }));
+        assert!(matches!(
+            reply,
+            Reply(Response::Action(ActionResult { accepted: true, .. }))
+        ));
+        let reviewed = handler.published_library_view().unwrap();
+        assert!(reviewed.revision() > initial_revision);
+        assert_eq!(reviewed.summaries[0].review_status, ReviewStatus::Hold);
+        let reply = handler.handle(Request::Action(Action::ClearReviewDecision { file_ids }));
+        assert!(matches!(
+            reply,
+            Reply(Response::Action(ActionResult { accepted: true, .. }))
+        ));
+        assert_eq!(
+            handler.published_library_view().unwrap().summaries[0].review_status,
+            ReviewStatus::Unreviewed
+        );
+    }
+
     #[test]
     fn published_reads_match_current_queries_and_refresh_after_review() {
         let dir = tempfile::tempdir().unwrap();
@@ -1345,8 +1445,6 @@ mod tests {
         let expected = handler.cluster_summaries(None, 100, 0, None);
         let expected_stats = handler.cluster_stats(None, None);
         let mut handler = handler.with_read_pool(Arc::new(ReadPool::open(&path).unwrap()));
-        drop(handler.library_publisher.take());
-        let initial_revision = handler.published_library_view().unwrap().revision();
         match (handler.cluster_summaries(None, 100, 0, None), expected) {
             (
                 Reply(Response::ClusterSummaries(actual)),
@@ -1368,6 +1466,10 @@ mod tests {
                 .reclaimable_bytes,
             202
         );
+        // A successful review must already be visible when the IPC action returns.
+        check_review_publication(&handler, &ids);
+        drop(handler.library_publisher.take());
+        let initial_revision = handler.published_library_view().unwrap().revision();
         // 오래된 화면이 남아 있어도 변경은 최신 파일 행으로 검증한다.
         handler
             .with_db_mut(|db| db.transaction(|conn| FilesRepo::new(conn).mark_deleted(ids[0], 2)))

@@ -729,7 +729,7 @@
   {/if}
 
   <div class="dash__grid">
-    <section class="panel"><h2 class="panel__title">{t("dashboard.panel_throughput")}</h2><p class="panel__value" data-testid="dashboard-speed">{speedText}</p><ProgressSparkline values={throughput} width={480} height={72} label={t("dashboard.sparkline_label")} /></section>
+    <section class="panel"><h2 class="panel__title">{t("dashboard.panel_throughput")}</h2><p class="panel__value" class:panel__value--text={!speedKnown} data-testid="dashboard-speed">{speedText}</p><ProgressSparkline values={throughput} width={480} height={72} label={t("dashboard.sparkline_label")} /></section>
     <section class="panel"><h2 class="panel__title">{t("dashboard.panel_resources")}</h2><dl class="panel__rows"><div><dt>{t("dashboard.cpu")}</dt><dd class:panel__idle={idle && view.cpuPermille === 0}>{formatNumber(view.cpuPermille / 10, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</dd></div><div><dt>{t("dashboard.memory")}</dt><dd class="num-unit">{formatBytes(view.rssBytes)}</dd></div><div><dt>{t("dashboard.last_activity")}</dt><dd>{activityText}</dd></div>{#if view.pendingBytes > 0}<div><dt>{t("dashboard.pending_bytes")}</dt><dd class="num-unit">{formatBytes(view.pendingBytes)}</dd></div>{/if}</dl></section>
     <section class="panel">
       <h2 class="panel__title">{t("dashboard.panel_scan")}</h2>
@@ -784,7 +784,9 @@
 
 <style>
   .redownload-notice {
-    display: block;
+    display: flex;
+    align-items: center;
+    min-block-size: 44px;
     padding: 10px var(--space-xs);
     border: 1px solid var(--color-info-border);
     border-radius: var(--radius-lg);
@@ -802,6 +804,7 @@
     align-items: center;
     justify-content: space-between;
     width: 100%;
+    min-block-size: 44px;
     padding: 10px var(--space-xs);
     border: 1px solid var(--color-hairline-strong);
     border-radius: var(--radius-lg);
@@ -905,8 +908,8 @@
   .dash__status--warn { color: var(--color-warning-text); }
   .dash__status--warn .dash__dot { background: var(--color-warning-icon); }
   .dash__caption { margin: var(--space-xxxs) 0 0; color: var(--color-body); font-size: var(--type-body-sm-size); font-variant-numeric: tabular-nums; word-break: keep-all; }
-  /* 갱신되는 "N / M" 카운터 줄. 자릿수가 흔들리지 않게 모노스페이스로 쓴다(DESIGN.md "타이포"). */
-  .dash__caption--count { font-family: var(--font-mono); }
+  /* 갱신되는 "N / M" 카운터 줄. 한글 자간이 벌어지지 않게 본문 서체 + tabular-nums를 쓴다(DESIGN.md "타이포"). */
+  .dash__caption--count { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
   .dash__percent { display: flex; align-items: baseline; gap: 2px; color: var(--color-ink); }
   .dash__percent strong { font-family: var(--font-mono); font-size: clamp(2rem, 7cqi, 3rem); font-weight: var(--type-number-display-weight); line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
   .dash__percent span { font-size: var(--type-title-md-size); color: var(--color-muted); }
@@ -998,7 +1001,7 @@
     color: var(--color-body-strong);
   }
   .dash__subphase-failed {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-size: var(--type-caption-size);
     font-variant-numeric: tabular-nums;
     color: var(--color-warning-text);
@@ -1022,8 +1025,9 @@
   .tile--alert :global(.tile__icon) { color: var(--color-warning-icon); }
   .tile__label { font-size: var(--type-caption-uppercase-size); font-weight: var(--type-caption-uppercase-weight); letter-spacing: var(--type-caption-uppercase-tracking); text-transform: var(--type-caption-uppercase-transform); color: var(--color-muted-soft); }
   .tile__value { margin: 0; font-family: var(--font-mono); font-size: clamp(1.5rem, 5cqi, var(--type-display-lg-size)); font-weight: var(--font-weight-strong); line-height: 1.1; color: var(--color-ink); font-variant-numeric: tabular-nums; }
-  .dash__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: var(--space-xs); }
+  .dash__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--space-xs); }
   .panel__value { margin: 0; font-family: var(--font-mono); font-size: var(--type-display-md-size); font-weight: var(--font-weight-strong); color: var(--color-ink); font-variant-numeric: tabular-nums; }
+  .panel__value--text { font-family: var(--font-sans); }
   .panel__rows { display: flex; flex-direction: column; gap: var(--space-xxs); margin: 0; }
   .panel__rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px var(--space-xs); }
   .panel__rows dt { font-size: var(--type-body-sm-size); color: var(--color-body); min-width: 0; }
@@ -1075,7 +1079,7 @@
     padding: var(--space-xxs) var(--space-xs);
     word-break: keep-all;
   }
-  .panel__link { color: var(--color-info-text); font-size: var(--type-body-sm-size); text-decoration: none; font-weight: var(--font-weight-display); transition: color 150ms ease-out; white-space: nowrap; }
+  .panel__link { display: inline-flex; align-items: center; min-block-size: 28px; color: var(--color-info-text); font-size: var(--type-body-sm-size); text-decoration: none; font-weight: var(--font-weight-display); transition: color 150ms ease-out; white-space: nowrap; }
   .panel__link:hover { color: var(--color-ink); text-decoration: underline; }
 
   .dash__hero-foot {
@@ -1183,6 +1187,7 @@
 
   .folders__seen {
     min-width: 72px;
+    font-family: var(--font-sans);
     color: var(--color-muted-soft);
   }
 

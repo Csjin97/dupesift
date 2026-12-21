@@ -12,7 +12,7 @@ use super::binary::FfmpegBinaries;
 use super::concurrency::DecodeConcurrency;
 use super::timeout::{
     BATCH_DECODE_TIMEOUT_SECS, DECODE_FRAME_TIMEOUT_SECS, FfmpegExecutionBudget,
-    file_execution_budget, run_with_timeout, run_with_timeout_cancellable_budgeted,
+    file_execution_budget, run_with_timeout,
 };
 use crate::cancel::Cancel;
 use crate::probe::{ContainerKind, container_kind_from_path};
@@ -58,8 +58,8 @@ macro_rules! reset_color_tags {
 /// FFmpeg 9's swscale rejects frames whose primaries or transfer are tagged `reserved`
 /// ("Unsupported input", error -129), so such files failed every decode path. The gray and RGB
 /// output bytes do not depend on these two tags (checked for BT.709, BT.601, BT.470, BT.2020, PQ
-/// and HLG), so clearing them changes nothing for valid files. The matrix tag is kept: it changes
-/// the output, so a `reserved` matrix still fails (docs/tech-debt.md).
+/// and HLG), so clearing them changes nothing for valid files. Valid matrix tags affect pixels;
+/// a reserved matrix is handled separately before the filter graph (see `matrix`).
 pub const RESET_COLOR_TAGS: &str = reset_color_tags!();
 /// Gray conversion used by every fingerprint decode path.
 pub(crate) const GRAY_FILTER: &str = concat!(reset_color_tags!(), ",format=gray");
@@ -162,8 +162,10 @@ fn decode_frame_at_cancel(
     if hwaccel {
         log_hardware_decode_device_once(bins);
     }
-    let mut output = run_with_timeout_cancellable_budgeted(
-        Command::new(bins.ffmpeg()).args(decode_args(timestamp_ms, path, hwaccel)),
+    let mut output = super::matrix::run_video(
+        bins,
+        path,
+        decode_args(timestamp_ms, path, hwaccel),
         std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
         cancel,
         "decode",
@@ -176,8 +178,10 @@ fn decode_frame_at_cancel(
             status = %output.status,
             "ffmpeg fast seek returned error or no frame; retrying with accurate seek"
         );
-        output = run_with_timeout_cancellable_budgeted(
-            Command::new(bins.ffmpeg()).args(accurate_decode_args(timestamp_ms, path, hwaccel)),
+        output = super::matrix::run_video(
+            bins,
+            path,
+            accurate_decode_args(timestamp_ms, path, hwaccel),
             std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
             cancel,
             "decode-accurate-seek",
@@ -210,8 +214,10 @@ fn decode_frame_at_cancel(
             retry_timestamp_ms,
             "ffmpeg accurate seek returned no frame; retrying before the reported end"
         );
-        output = run_with_timeout_cancellable_budgeted(
-            Command::new(bins.ffmpeg()).args(accurate_decode_args(retry_timestamp_ms, path, false)),
+        output = super::matrix::run_video(
+            bins,
+            path,
+            accurate_decode_args(retry_timestamp_ms, path, false),
             std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
             cancel,
             "decode-before-reported-end",
@@ -245,10 +251,14 @@ pub fn decode_batch_head(
     if count == 0 {
         return Ok(Vec::new());
     }
-    let output = run_with_timeout(
-        Command::new(bins.ffmpeg()).args(batch_decode_args(count, path)),
+    let output = super::matrix::run_video(
+        bins,
+        path,
+        batch_decode_args(count, path),
         std::time::Duration::from_secs(BATCH_DECODE_TIMEOUT_SECS),
+        Cancel::default(),
         "batch",
+        None,
     )?;
     if !output.status.success() {
         let stderr_raw = String::from_utf8_lossy(&output.stderr);
@@ -1213,8 +1223,10 @@ fn decode_thumb_frame_budgeted(
     if hwaccel {
         log_hardware_decode_device_once(bins);
     }
-    let mut output = run_with_timeout_cancellable_budgeted(
-        Command::new(bins.ffmpeg()).args(thumb_decode_args(timestamp_ms, path, hwaccel)),
+    let mut output = super::matrix::run_video(
+        bins,
+        path,
+        thumb_decode_args(timestamp_ms, path, hwaccel),
         std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
         cancel,
         "thumb",
@@ -1227,8 +1239,10 @@ fn decode_thumb_frame_budgeted(
             status = %output.status,
             "thumbnail fast seek failed; retrying accurate seek"
         );
-        output = run_with_timeout_cancellable_budgeted(
-            Command::new(bins.ffmpeg()).args(accurate_decode_args(timestamp_ms, path, hwaccel)),
+        output = super::matrix::run_video(
+            bins,
+            path,
+            accurate_decode_args(timestamp_ms, path, hwaccel),
             std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
             cancel,
             "thumb-accurate-seek",
@@ -1261,8 +1275,10 @@ fn decode_thumb_frame_budgeted(
             retry_timestamp_ms,
             "thumbnail accurate seek empty; retrying near end"
         );
-        output = run_with_timeout_cancellable_budgeted(
-            Command::new(bins.ffmpeg()).args(accurate_decode_args(retry_timestamp_ms, path, false)),
+        output = super::matrix::run_video(
+            bins,
+            path,
+            accurate_decode_args(retry_timestamp_ms, path, false),
             std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
             cancel,
             "thumb-before-reported-end",
@@ -1443,8 +1459,10 @@ fn decode_window_batch_inner(
     if hwaccel {
         log_hardware_decode_device_once(bins);
     }
-    let batch_result = run_with_timeout_cancellable_budgeted(
-        Command::new(bins.ffmpeg()).args(batch_window_decode_args(window_pts_ms, path, hwaccel)),
+    let batch_result = super::matrix::run_video(
+        bins,
+        path,
+        batch_window_decode_args(window_pts_ms, path, hwaccel),
         std::time::Duration::from_secs(BATCH_DECODE_TIMEOUT_SECS),
         cancel,
         "stream",

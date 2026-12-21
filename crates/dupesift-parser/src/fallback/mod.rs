@@ -1,4 +1,6 @@
 mod binary;
+mod matrix;
+pub use matrix::ReservedMatrix;
 pub mod concurrency;
 mod decode;
 mod probe;

@@ -42,6 +42,37 @@ fn encode_tagged(bins: &FfmpegBinaries, dir: &Path, name: &str, tags: &str) -> P
 }
 
 #[test]
+fn reserved_matrix_decodes_like_an_unspecified_matrix() {
+    let Some(bins) = binaries_or_skip("reserved_matrix") else {
+        return;
+    };
+    let dir = TempDir::new().unwrap();
+    let reserved = encode_tagged(&bins, dir.path(), "reserved.mpg", "matrix_coefficients=3");
+    let valid = encode_tagged(&bins, dir.path(), "unknown.mpg", "matrix_coefficients=2");
+    let thumb = decode_thumb_frame_at(&bins, &reserved, 2000, 320, 180, false);
+    let gray = common::collect_frames(&bins, &reserved, 4);
+    assert!(
+        thumb.is_ok() && gray.is_ok(),
+        "thumb={:?} gray={:?}",
+        thumb.as_ref().err(),
+        gray.as_ref().err()
+    );
+    assert_eq!(
+        thumb.unwrap().pixels,
+        decode_thumb_frame_at(&bins, &valid, 2000, 320, 180, false)
+            .unwrap()
+            .pixels
+    );
+    let expected = common::collect_frames(&bins, &valid, 4).unwrap();
+    let frames = gray.unwrap().frames;
+    assert!(!frames.is_empty());
+    assert_eq!(frames.len(), expected.frames.len());
+    for (a, b) in frames.iter().zip(expected.frames) {
+        assert_eq!(a.pixels, b.pixels);
+    }
+}
+
+#[test]
 fn reserved_primaries_and_transfer_decode_like_valid_tags_on_every_gray_route() {
     let Some(bins) = binaries_or_skip(
         "reserved_primaries_and_transfer_decode_like_valid_tags_on_every_gray_route",

@@ -974,7 +974,10 @@ impl PartialClipIndex {
     ) -> Result<()> {
         let reconciled = self.provenance_reconciled(db)?;
         if reconciled {
+            let start = std::time::Instant::now();
             let prior = SimilarityEdgesRepo::new(db.conn()).list_by_trust(TrustLevel::Possible)?;
+            let edges_ms = ms(start.elapsed());
+            let counts = std::time::Instant::now();
             // One scan of the scene counts instead of a query per edge endpoint; only endpoints are kept.
             let endpoints: BTreeSet<FileId> = prior
                 .iter()
@@ -989,6 +992,8 @@ impl PartialClipIndex {
                     .filter(|(id, _)| endpoints.contains(id))
                     .collect()
             };
+            let counts_ms = ms(counts.elapsed());
+            let reconstruct = std::time::Instant::now();
             for edge in &prior {
                 let m = super::reconstruct_prev_match(edge, &scene_count);
                 if scene_count.contains_key(&m.clip)
@@ -997,11 +1002,22 @@ impl PartialClipIndex {
                     self.matches.insert((m.clip, m.alignment.source), m);
                 }
             }
+            let reconstruct_ms = ms(reconstruct.elapsed());
+            let delta = std::time::Instant::now();
             let mut resume = changed.clone();
             for (a, b) in PartialMihRepo::new(db.conn()).shared_credits()? {
                 resume.extend([a, b]);
             }
             self.apply_delta_db(db, &resume)?;
+            tracing::info!(
+                edges = prior.len(),
+                edges_ms,
+                counts_ms,
+                reconstruct_ms,
+                resume = resume.len(),
+                delta_ms = ms(delta.elapsed()),
+                "partial bootstrap timings"
+            );
         } else {
             if SystemMetadataRepo::new(db.conn()).contains(RECONCILED_KEY)? {
                 tracing::info!(
@@ -1214,6 +1230,7 @@ impl PartialClipIndex {
         db: &mut Database,
         now_unix_s: i64,
     ) -> Result<PartialRebuildOutcome> {
+        let write_start = std::time::Instant::now();
         let min_scenes = self.params.min_scenes();
         let results_need_full_rebuild = self.results_need_full_rebuild;
         let params_fp = self.params_fingerprint();
@@ -1301,6 +1318,8 @@ impl PartialClipIndex {
         // 재생 시간은 파일 표 전체를 읽으므로 쓰기 트랜잭션 밖에서 읽는다.
         let started = std::time::Instant::now();
         let durations = load_active_durations(&FilesRepo::new(db.conn()))?;
+        let audio_ms = ms(started.duration_since(write_start));
+        let opening_load = std::time::Instant::now();
         // Shared openings are judged across every current match; a new or removed episode can change
         // the stored match and tag of edges between files this write does not otherwise touch.
         // The index keeps scenes only while it searches (a cold build reads blobs page by page), so
@@ -1325,6 +1344,7 @@ impl PartialClipIndex {
                 "partial opening start"
             );
         }
+        let load_ms = ms(opening_load.elapsed());
         let (mut matches, shared_opening) = mask_shared_openings(
             &matches,
             &durations,
@@ -1443,8 +1463,11 @@ impl PartialClipIndex {
         })?;
         let commit_ms = closure_done.map_or(0, |t| ms(t.elapsed()));
 
-        tracing::debug!(
+        tracing::info!(
             stage = "partial_write",
+            audio_ms,
+            load_ms,
+            full_ms = ms(write_start.elapsed()),
             files = pending_remove.len() + pending_persist.len(),
             durations_ms,
             scene_count_ms = stage_ms[0],

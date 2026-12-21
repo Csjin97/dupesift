@@ -134,10 +134,13 @@ describe("WCAG 2.1 색상 대비 자동 검증 (DESIGN.md 불변식)", () => {
     }
   });
 
-  it("보조 글자(--color-muted, --color-muted-soft)도 다크 카드 표면 위에서 4.5:1 AA를 충족한다", () => {
-    // axe found #8a8a8a at 4.3:1 on active tabs and chip buttons (2026-11-12).
-    expect(contrastRatio(vars.get("--color-muted")!, darkCard)).toBeGreaterThanOrEqual(4.5);
-    expect(contrastRatio(vars.get("--color-muted-soft")!, darkCard)).toBeGreaterThanOrEqual(4.5);
+  it("보조 글자(--color-muted, --color-muted-soft)도 다크 카드·상승·호버 표면 위에서 4.5:1 AA를 충족한다", () => {
+    const darkElevated = vars.get("--color-canvas-elevated")!;
+    const darkHover = vars.get("--color-surface-hover")!;
+    for (const surface of [darkCard, darkElevated, darkHover]) {
+      expect(contrastRatio(vars.get("--color-muted")!, surface)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(vars.get("--color-muted-soft")!, surface)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it("라이트 모드 배경 위의 본문 텍스트(--color-body-on-light)는 4.5:1 AA를 충족한다", () => {

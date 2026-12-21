@@ -2768,7 +2768,7 @@
     border-color: var(--color-hairline-strong);
   }
   .bulk-bar__count {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     font-weight: var(--font-weight-strong);
   }
@@ -2869,6 +2869,14 @@
   .empty__hint {
     color: var(--color-muted);
     font-size: var(--type-body-sm-size);
+  }
+  .empty__hint a {
+    color: var(--color-info-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .empty__hint a:hover {
+    color: var(--color-ink);
   }
   .empty__status {
     color: var(--color-success-text);

@@ -322,7 +322,7 @@
     overflow: hidden;
   }
   .failures__attempts {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     color: var(--color-muted);
     white-space: nowrap;
@@ -368,7 +368,7 @@
     font-size: var(--type-body-sm-size);
   }
   .failures__page-info {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--type-caption-size);
     color: var(--color-muted);

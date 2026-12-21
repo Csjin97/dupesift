@@ -93,7 +93,7 @@ test("조회·재스캔·재시도·종료의 접수와 실패를 구분한다",
   await page.getByRole("button", { name: "새로 고침", exact: true }).click();
   await expect(page.getByText("갱신 실패 — 이전 데이터를 표시 중입니다.", { exact: false })).toBeVisible();
   // Shutdown moved from the sidebar to Options; it opens the native confirmation modal.
-  await page.goto("/options");
+  await page.goto("/options#general");
   const shutdownTrigger = page.getByRole("button", { name: "dupesift 서버 종료…", exact: true });
   await shutdownTrigger.click();
   const shutdownDialog = page.locator("dialog.shutdown-modal");

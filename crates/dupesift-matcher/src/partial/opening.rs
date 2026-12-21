@@ -462,7 +462,7 @@ pub fn mask_shared_openings<'s, F, R>(
     rematch: R,
 ) -> (Vec<ClipMatch>, HashSet<(FileId, FileId)>)
 where
-    F: Fn(FileId) -> Option<&'s [SceneHash]>,
+    F: Fn(FileId) -> Option<&'s [SceneHash]> + Sync,
     R: Fn(&ClipMatch, &OpeningMasks) -> Option<ClipMatch> + Sync,
 {
     let started = std::time::Instant::now();
@@ -473,7 +473,9 @@ where
     // Every span of every match tagged so far, per file; `masks` is built from these.
     let mut tagged_spans: HashMap<FileId, Vec<(u64, u64)>> = HashMap::new();
     let (mut rounds, mut rematched, mut found_other) = (0usize, 0usize, 0usize);
+    let mut judge_ms = 0u128;
     for _ in 0..OPENING_MASK_ROUNDS {
+        let judge = std::time::Instant::now();
         let live: Vec<usize> = (0..current.len()).filter(|&i| !opening_only[i]).collect();
         let live_matches: Vec<ClipMatch> = live.iter().map(|&i| current[i]).collect();
         let tagged: Vec<usize> = shared_opening_matches(&live_matches, durations, &scenes)
@@ -481,6 +483,7 @@ where
             .zip(&live)
             .filter_map(|(t, &i)| t.then_some(i))
             .collect();
+        judge_ms += judge.elapsed().as_millis();
         let mut touched = BTreeSet::new();
         for &i in &tagged {
             let (c, s) = sides(&current[i]);
@@ -517,6 +520,7 @@ where
             }
         }
     }
+    let last = std::time::Instant::now();
     let live: Vec<usize> = (0..current.len()).filter(|&i| !opening_only[i]).collect();
     let live_matches: Vec<ClipMatch> = live.iter().map(|&i| current[i]).collect();
     let still: HashSet<usize> = shared_opening_matches(&live_matches, durations, &scenes)
@@ -533,6 +537,8 @@ where
     if rounds > 0 {
         tracing::info!(
             stage = "shared_opening_mask",
+            judge_ms,
+            last_ms = last.elapsed().as_millis(),
             matches = matches.len(),
             rounds,
             rematched,
@@ -546,8 +552,15 @@ where
     (current, tagged)
 }
 
+/// One side's segment at one edge: the input of [`Families::enough_families`].
+type FamilyKey = (FileId, u64, u64, Edge);
+
 /// Which of `matches` share only a series opening or closing (see the module docs). Files without a
 /// known duration are never judged.
+///
+/// Each distinct segment is judged once, in parallel: [`Families::enough_families`] only reads the
+/// match set, durations and scenes, so the verdicts do not depend on order. The source side is judged
+/// only for the matches whose clip verdict does not settle the pair, as before.
 #[must_use]
 pub fn shared_opening_matches<'s, F>(
     matches: &[ClipMatch],
@@ -555,44 +568,73 @@ pub fn shared_opening_matches<'s, F>(
     scenes: F,
 ) -> Vec<bool>
 where
-    F: Fn(FileId) -> Option<&'s [SceneHash]>,
+    F: Fn(FileId) -> Option<&'s [SceneHash]> + Sync,
 {
-    let families = Families::new(matches, durations, scenes);
-    let mut family_cache = HashMap::new();
-    matches
+    // Per match: both keys and whether both spans cover half their files, or None when the pair is
+    // not at the same edge of both files (never shared).
+    let candidates: Vec<Option<(FamilyKey, FamilyKey, bool)>> = matches
         .iter()
-        .enumerate()
-        .map(|(processed, m)| {
-            if matches.len() >= 10_000 && processed % 10_000 == 0 {
-                tracing::info!(
-                    processed,
-                    total = matches.len(),
-                    cached = family_cache.len(),
-                    "partial opening progress"
-                );
-            }
+        .map(|m| {
             let (c, s) = sides(m);
-            let (Some(&dc), Some(&ds)) = (durations.get(&c.file), durations.get(&s.file)) else {
-                return false;
-            };
-            let (Some(ec), Some(es)) = (edge_of(c, dc), edge_of(s, ds)) else {
-                return false;
-            };
-            if ec != es {
-                return false;
+            let (&dc, &ds) = (durations.get(&c.file)?, durations.get(&s.file)?);
+            let (ec, es) = (edge_of(c, dc)?, edge_of(s, ds)?);
+            (ec == es).then(|| {
+                let strong_overlap = (c.end - c.start) * 2 >= dc && (s.end - s.start) * 2 >= ds;
+                (
+                    (c.file, c.start, c.end, ec),
+                    (s.file, s.start, s.end, es),
+                    strong_overlap,
+                )
+            })
+        })
+        .collect();
+    let families = Families::new(matches, durations, scenes);
+    let judge = |keys: Vec<FamilyKey>| -> HashMap<FamilyKey, bool> {
+        keys.into_par_iter()
+            .map(|key| {
+                let (file, start, end, edge) = key;
+                (key, families.enough_families(file, (start, end), edge))
+            })
+            .collect()
+    };
+    let unique = |keys: &mut Vec<FamilyKey>| {
+        keys.sort_unstable_by_key(|&(file, start, end, edge)| {
+            (file, start, end, edge == Edge::Tail)
+        });
+        keys.dedup();
+    };
+    let mut clip_keys: Vec<FamilyKey> = candidates.iter().flatten().map(|c| c.0).collect();
+    unique(&mut clip_keys);
+    let mut verdicts = judge(clip_keys);
+    let mut source_keys: Vec<FamilyKey> = candidates
+        .iter()
+        .flatten()
+        .filter(|(clip, _, strong)| verdicts[clip] == *strong)
+        .map(|c| c.1)
+        .filter(|key| !verdicts.contains_key(key))
+        .collect();
+    unique(&mut source_keys);
+    let source_verdicts = judge(source_keys);
+    verdicts.extend(source_verdicts);
+    if matches.len() >= 10_000 {
+        tracing::info!(
+            total = matches.len(),
+            judged = verdicts.len(),
+            "partial opening judged"
+        );
+    }
+    candidates
+        .iter()
+        .map(|candidate| match candidate {
+            None => false,
+            Some((clip, source, strong)) => {
+                let clip_shared = verdicts[clip];
+                if clip_shared == *strong {
+                    verdicts[source]
+                } else {
+                    clip_shared
+                }
             }
-            let clip_key = (c.file, c.start, c.end, ec);
-            let clip_shared = *family_cache
-                .entry(clip_key)
-                .or_insert_with(|| families.enough_families(c.file, (c.start, c.end), ec));
-            let strong_overlap = (c.end - c.start) * 2 >= dc && (s.end - s.start) * 2 >= ds;
-            if clip_shared != strong_overlap {
-                return clip_shared;
-            }
-            let source_key = (s.file, s.start, s.end, es);
-            *family_cache
-                .entry(source_key)
-                .or_insert_with(|| families.enough_families(s.file, (s.start, s.end), es))
         })
         .collect()
 }

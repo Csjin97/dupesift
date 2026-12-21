@@ -1016,8 +1016,8 @@
   .evidence figure :global(.thumb) { max-height: 148px; }
   .evidence figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-xxxs) var(--space-xs); margin-top: 6px; color: var(--color-muted-soft); font-size: var(--type-caption-size); min-width: 0; }
   .evidence__filename { min-width: 0; flex: 1 1 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .evidence__alignment, .evidence__time { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-  .evidence__time { white-space: nowrap; }
+  .evidence__alignment { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
+  .evidence__time { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .member__preview-label { margin: var(--space-xxxs) 0 0; color: var(--color-muted-soft); font-size: var(--type-caption-size); }
   .compare {
     display: flex;
@@ -1246,12 +1246,13 @@
   }
   .member__name {
     font-size: var(--type-title-sm-size);
-    font-weight: var(--font-weight-display);
+    font-weight: var(--font-weight-strong);
     user-select: text;
     -webkit-user-select: text;
   }
   .member__path {
     margin: 0;
+    font-family: var(--font-mono);
     color: var(--color-muted);
     font-size: var(--type-caption-size);
     overflow: hidden;
@@ -1457,7 +1458,7 @@
     padding: 4px var(--space-xxs);
     font-size: var(--type-caption-size);
   }
-  @media (pointer: coarse) {
+  @media (pointer: coarse), (max-width: 720px) {
     .compare__step-btn,
     .compare__diff-toggle,
     .member__keep-only {

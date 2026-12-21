@@ -1702,6 +1702,31 @@ async fn rescan_action_directory_diff() {
 }
 
 #[tokio::test]
+async fn force_rescan_retries_an_unchanged_decode_failure() {
+    let base = tempfile::tempdir().unwrap();
+    let file = base.path().join("reserved.mp4");
+    std::fs::write(&file, []).unwrap();
+    let path = normalized_test_path(&file);
+    let h = spawn_seeded(|db| {
+        enqueue_failed(db, "scan", &path, "Unsupported input (-129)");
+    });
+    let mut client = InProcessClient::new(h.handler.clone());
+    let response = client
+        .request(&Request::Action(Action::ForceRescan { path }))
+        .await
+        .unwrap();
+    match response {
+        Response::Action(result) => assert!(
+            result.accepted && result.detail.contains("1 task"),
+            "{}",
+            result.detail
+        ),
+        other => panic!("expected Action, got {other:?}"),
+    }
+    h.shutdown.trigger();
+}
+
+#[tokio::test]
 async fn force_rescan_action_reenqueues_every_present_file() {
     let base = tempfile::tempdir().expect("tempdir");
     let base_path = base.path();

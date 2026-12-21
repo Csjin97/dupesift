@@ -80,7 +80,7 @@
 <!-- 5. SECURITY -->
 <section class="opt-card" id="security">
   <div id="privacy"></div>
-  <h2>{t("options.privacy_title")}</h2>
+  <h2 tabindex="-1">{t("options.privacy_title")}</h2>
   <p class="opt-empty">{t("options.privacy_sub_desc")}</p>
 
   <label class="opt-toggle" class:opt-toggle--disabled={!lockStore.hasPassword}>
@@ -190,7 +190,7 @@
   <p class="opt-disclaimer">{t("options.privacy_notice")}</p>
 
   <div class="opt-subcard" id="auth">
-    <h3 class="opt-subcard__title">{t("options.auth_title")}</h3>
+    <h3 class="opt-subcard__title" tabindex="-1">{t("options.auth_title")}</h3>
     <p class="opt-empty">{t("options.auth_desc")}</p>
     <div class="opt-row">
       <button

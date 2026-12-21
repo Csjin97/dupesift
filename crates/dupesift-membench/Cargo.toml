@@ -27,7 +27,7 @@ dupesift-matcher = { path = "../dupesift-matcher" }
 dupesift-parser = { path = "../dupesift-parser" }
 dupesift-synth = { path = "../dupesift-synth" }
 # dupesift-db와 같은 버전(새 의존성이 아니라 이미 쓰는 crate를 측정 도구에서 직접 이름 붙여 쓴다).
-rusqlite = { version = "0.41", features = ["bundled", "backup"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 # dupesift-daemon과 같은 버전(새 의존성이 아니라 이미 쓰는 crate를 오프라인 평가 도구에서 직접 사용).
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "tracing", "api-23"] }
 serde = { version = "1", features = ["derive"] }

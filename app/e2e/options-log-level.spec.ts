@@ -102,7 +102,7 @@ test("options log level persists via set_settings across reload, shows operator 
     }
   });
 
-  await page.goto("/options");
+  await page.goto("/options#diagnostics");
   const select = page.getByTestId("log-level");
   const filterStatus = page.getByTestId("log-filter-status");
   const checkResponsive = async () => {
@@ -136,7 +136,7 @@ test("options log level persists via set_settings across reload, shows operator 
   await freshSession.route("**/api/bootstrap/state", route => route.fulfill({ json: {
     phase: "running", plan_id: null, operation_id: null, allowed_choices: [], retry_available: false,
   } }));
-  await freshSession.goto("/options");
+  await freshSession.goto("/options#diagnostics");
   await expect(freshSession.getByTestId("log-level")).toHaveValue("debug");
   await freshSession.close();
 

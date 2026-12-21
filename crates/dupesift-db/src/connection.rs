@@ -812,22 +812,13 @@ mod tests {
         matcher.end_matching_snapshot();
     }
 
-    fn sqlite_failure(code: rusqlite::ErrorCode) -> rusqlite::Error {
-        rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error {
-                code,
-                extended_code: 0,
-            },
-            None,
-        )
+    fn sqlite_failure(code: i32) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(code), None)
     }
 
     #[test]
     fn map_err_classifies_busy_and_locked_as_retryable_busy() {
-        for code in [
-            rusqlite::ErrorCode::DatabaseBusy,
-            rusqlite::ErrorCode::DatabaseLocked,
-        ] {
+        for code in [rusqlite::ffi::SQLITE_BUSY, rusqlite::ffi::SQLITE_LOCKED] {
             let mapped = map_err(sqlite_failure(code));
             assert!(
                 matches!(mapped, Error::Busy(BusyKind::DatabaseLocked)),
@@ -838,7 +829,7 @@ mod tests {
 
     #[test]
     fn map_err_leaves_other_sqlite_failures_as_database_errors() {
-        let mapped = map_err(sqlite_failure(rusqlite::ErrorCode::ConstraintViolation));
+        let mapped = map_err(sqlite_failure(rusqlite::ffi::SQLITE_CONSTRAINT));
         assert!(
             matches!(mapped, Error::Database(_)),
             "non-busy/locked failures must stay Error::Database, got {mapped:?}"

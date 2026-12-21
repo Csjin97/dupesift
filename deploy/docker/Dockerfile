@@ -21,7 +21,7 @@ COPY vendor/ffmpeg/MANIFEST.toml /src/vendor/ffmpeg/MANIFEST.toml
 RUN bash /tmp/stage-docker-ffmpeg.sh /src/vendor/ffmpeg/MANIFEST.toml /out
 
 # Stage 2: Build Web UI
-FROM node:24.14.1-bookworm-slim@sha256:b506e7321f176aae77317f99d67a24b272c1f09f1d10f1761f2773447d8da26c AS frontend
+FROM node:24.15.0-bookworm-slim@sha256:4e6b70dd6cbfc88c8157ba19aa3d9f9cce6ba4703576d55459e45efcbc9c5f5d AS frontend
 WORKDIR /app
 COPY app/package*.json ./
 RUN npm ci
