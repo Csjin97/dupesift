@@ -12,7 +12,7 @@ license = "LGPL"                 # windows: lgpl-shared, linux: lgpl static CLI 
 # 자산 SHA-256은 2026-10-07에 업스트림 checksums.sha256과 로컬 재해시로 확인했고, Windows DLL
 # 이름·구성과 Linux 실행 파일이 extract 목록과 같음을 확인했다. 디코드 지문 동일성(golden bit,
 # native/fallback)은 2026-10-08에 이 핀으로 T3와 fallback 동일성 테스트를 통과했다.
-# mirror_url은 같은 바이트를 dupesift 저장소 Release(비공개)에 보관한 사본이다. 업스트림 url이 실패할 때만
+# mirror_url은 같은 바이트를 dupesift 저장소 Release(public)에 보관한 사본이다. 업스트림 url이 실패할 때만
 # fetch-ffmpeg.ps1이 gh 인증(로컬 gh auth 또는 CI의 GH_TOKEN)으로 받으며 SHA-256 검사는 같다.
 
 [ffmpeg.platforms.windows-x86_64]
