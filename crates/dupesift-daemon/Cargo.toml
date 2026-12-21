@@ -32,7 +32,7 @@ dupesift-fingerprint = { path = "../dupesift-fingerprint" }
 dupesift-matcher = { path = "../dupesift-matcher" }
 dupesift-parser = { path = "../dupesift-parser" }
 dupesift-thumb = { path = "../dupesift-thumb" }
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
 blake3 = "1"
 getrandom = "0.3"
