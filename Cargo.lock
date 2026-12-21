@@ -471,7 +471,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-cli"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "axum",
  "dupesift-ipc",
@@ -481,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-core"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "postcard",
  "serde",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-daemon"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "blake3",
  "dupesift-core",
@@ -527,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-db"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "blake3",
  "dupesift-core",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-fingerprint"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "blake3",
  "criterion",
@@ -555,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-ipc"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "dupesift-core",
  "postcard",
@@ -564,7 +564,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-matcher"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "blake3",
  "criterion",
@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-membench"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "dupesift-core",
  "dupesift-daemon",
@@ -603,7 +603,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-parser"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "dupesift-core",
  "dupesift-fingerprint",
@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-scanner"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "dupesift-core",
  "filetime",
@@ -626,7 +626,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-server"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "axum",
  "blake3",
@@ -650,7 +650,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-synth"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "dupesift-core",
  "dupesift-parser",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "dupesift-thumb"
-version = "0.6.6"
+version = "0.6.7"
 dependencies = [
  "dupesift-core",
  "image",
