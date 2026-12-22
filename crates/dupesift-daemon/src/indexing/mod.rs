@@ -9,7 +9,9 @@ use dupesift_db::repo::{
 };
 use dupesift_fingerprint::format::FORMAT_VERSION;
 #[cfg(test)]
-use dupesift_fingerprint::format::{encode_tier1, encode_tier2};
+use dupesift_fingerprint::format::encode_tier1_with_crops;
+#[cfg(test)]
+use dupesift_fingerprint::format::encode_tier2;
 use dupesift_fingerprint::{
     BorderTracker, DEFAULT_BAR_LIMIT, FrameHashes, GrayFrame, Region, Tier1Builder, Tier2Builder,
     Tier2Fingerprint, TimedFrame, hash_file_cancellable_observed, region_views,
@@ -111,9 +113,7 @@ fn gate_hold_is_excessive(held_ms: u64, warn_ms: u64) -> bool {
     held_ms > warn_ms
 }
 
-fn elapsed_ms(start: std::time::Instant) -> u64 {
-    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
-}
+use dupesift_core::elapsed_ms;
 
 pub const PARTIAL_MAX_DURATION_MS: u64 = 4 * 60 * 60 * 1000;
 

@@ -97,13 +97,7 @@ pub fn config_with_control(
     }
 }
 
-pub fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
+pub use dupesift_core::splitmix64;
 
 pub fn source_seq(seed: u64, n: usize) -> dupesift_fingerprint::tier2::Tier2Fingerprint {
     let mut state = seed;
@@ -144,7 +138,7 @@ pub fn seed_indexed_file(db: &Database, path: &str, hash_byte: u8) -> dupesift_c
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id: id,
-            tier1_global: format::encode_tier1(&t1).expect("encode tier1"),
+            tier1_global: format::encode_tier1_with_crops(&t1, None).expect("encode tier1"),
             tier2_temporal: Some(vec![0u8; 8]),
             format_version: u32::from(FORMAT_VERSION),
             created_at: FAKE_NOW,

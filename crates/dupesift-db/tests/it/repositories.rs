@@ -1325,47 +1325,6 @@ mod fingerprints {
              soft-deleted marked file are excluded",
         );
     }
-
-    fn seed_file_codec(db: &Database, path: &str, codec: Option<Codec>) -> FileId {
-        let mut f = sample_file(path);
-        f.codec = codec;
-        FilesRepo::new(db.conn())
-            .insert(&f)
-            .expect("seed file with codec")
-    }
-
-    #[test]
-    fn list_partial_migration_fast_path_selects_fast_path_and_null_codec() {
-        let db = fresh_db();
-        let h264 = seed_file_codec(&db, "/m/h264.mp4", Some(Codec::H264));
-        let hevc = seed_file_codec(&db, "/m/hevc.mp4", Some(Codec::H265));
-        let null_codec = seed_file_codec(&db, "/m/null.mp4", None);
-        let av1 = seed_file_codec(&db, "/m/av1.mp4", Some(Codec::Av1));
-        let no_blob = seed_file_codec(&db, "/m/h264_noblob.mp4", Some(Codec::H264));
-        let deleted = seed_file_codec(&db, "/m/h264_deleted.mp4", Some(Codec::H264));
-        let repo = FingerprintsRepo::new(db.conn());
-        for id in [h264, hevc, null_codec, av1, no_blob, deleted] {
-            repo.upsert(&fp(id)).expect("upsert");
-        }
-        for id in [h264, hevc, null_codec, av1, deleted] {
-            repo.set_partial(id, &[1u8, 2, 3]).expect("set partial");
-        }
-        FilesRepo::new(db.conn())
-            .mark_deleted(deleted, now() + 1)
-            .expect("soft delete");
-
-        let rows = repo
-            .list_partial_migration_fast_path()
-            .expect("fast-path enum");
-        let ids: Vec<FileId> = rows.iter().map(|(id, _)| *id).collect();
-        assert_eq!(
-            ids,
-            vec![h264, hevc, null_codec],
-            "fast-path + NULL codec carrying a blob, id ASC; AV1, blob-less, and \
-             soft-deleted rows excluded",
-        );
-        assert_eq!(rows[0].1, NormalizedPath::new("/m/h264.mp4"));
-    }
 }
 
 mod duplicate_groups {
@@ -2979,10 +2938,16 @@ fn size_peers_and_conditional_peer_hash_update() {
     files.insert(&at("/m/b.mp4", 100, 2)).unwrap();
     files.insert(&at("/m/c.mp4", 101, 3)).unwrap();
 
-    let peers = files
-        .list_active_size_peers(100, &NormalizedPath::new("/m/b.mp4"))
-        .unwrap();
-    assert_eq!(peers.iter().map(|r| r.id).collect::<Vec<_>>(), vec![a]);
+    assert!(
+        files
+            .has_active_size_peer(100, &NormalizedPath::new("/m/b.mp4"))
+            .unwrap()
+    );
+    assert!(
+        !files
+            .has_active_size_peer(101, &NormalizedPath::new("/m/c.mp4"))
+            .unwrap()
+    );
 
     let q = Blake3Hash::from_bytes([1; 32]);
     let full = Blake3Hash::from_bytes([2; 32]);
@@ -3024,10 +2989,9 @@ fn set_peer_hashes_skips_changed_rows() {
         .unwrap();
     files.mark_deleted(a, 5).unwrap();
     assert!(
-        files
-            .list_active_size_peers(100, &NormalizedPath::new("/m/x.mp4"))
-            .unwrap()
-            .is_empty(),
+        !files
+            .has_active_size_peer(100, &NormalizedPath::new("/m/x.mp4"))
+            .unwrap(),
         "지워진 행은 peer가 아니다"
     );
     let update = PeerHashUpdate {

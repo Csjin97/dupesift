@@ -38,7 +38,6 @@ name = "real_video_layer"
 required-features = ["heavy-tests"]
 
 [dev-dependencies]
-dupesift-db = { path = "../dupesift-db" }
 dupesift-parser = { path = "../dupesift-parser" }
 dupesift-synth = { path = "../dupesift-synth" }
 tempfile = "3"

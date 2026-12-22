@@ -55,36 +55,6 @@ fn active_bounds(
     (x0, y0, x1, y1)
 }
 
-#[allow(clippy::cast_possible_truncation)]
-#[must_use]
-pub fn trim_uniform_borders(
-    width: u32,
-    height: u32,
-    pixels: &[u8],
-    limit: u8,
-) -> (u32, u32, Vec<u8>) {
-    let w = width as usize;
-    let h = height as usize;
-    let (x0, y0, x1, y1) = active_bounds(w, h, pixels, limit);
-    let nw = x1 - x0;
-    let nh = y1 - y0;
-    if nw == 0 || nh == 0 || (nw == w && nh == h) {
-        return (
-            width,
-            height,
-            pixels.get(..w * h).unwrap_or(pixels).to_vec(),
-        );
-    }
-    let mut out = Vec::with_capacity(nw * nh);
-    for y in y0..y1 {
-        let base = y * w;
-        for x in x0..x1 {
-            out.push(pixels.get(base + x).copied().unwrap_or(0));
-        }
-    }
-    (nw as u32, nh as u32, out)
-}
-
 /// 한 파일 안에서 막대(레터박스·필러박스) 범위를 프레임마다 따로 정하지 않고, 지금까지 본 프레임의 활성
 /// 영역 합집합으로 정한다. 어두운 장면은 가장자리 행·열의 평균이 낮아 프레임 단위 판정이 실제 화면을 막대로
 /// 잘라 냈다(합성 코퍼스의 어두운 영화에서 프레임 62%가 잘리고 10%는 화면 16%만 남음). 막대는 파일 내내
@@ -359,7 +329,7 @@ mod tests {
         let w = 10;
         let h = 4;
         let px = frame(w, h, |x, _| if (3..7).contains(&x) { 200 } else { 0 });
-        let (nw, nh, out) = trim_uniform_borders(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
+        let (nw, nh, out) = BorderTracker::new().trim(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
         assert_eq!((nw, nh), (4, 4), "kept only the 4-wide content band");
         assert!(
             out.iter().all(|&p| p == 200),
@@ -377,13 +347,6 @@ mod tests {
                 |_, y| if (bar..h - bar).contains(&y) { 32 } else { 0 },
             );
             let expected = (w as u32, (h - 2 * bar) as u32);
-            let (width, height, _) =
-                trim_uniform_borders(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
-            assert_eq!(
-                (width, height),
-                expected,
-                "bar={bar}: active rows must not be diluted by the bars"
-            );
             let mut tracker = BorderTracker::new();
             let (width, height, _) = tracker.trim(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
             assert_eq!(
@@ -452,7 +415,7 @@ mod tests {
         let w = 4;
         let h = 4;
         let px = frame(w, h, |_, y| if (1..3).contains(&y) { 180 } else { 10 });
-        let (nw, nh, _) = trim_uniform_borders(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
+        let (nw, nh, _) = BorderTracker::new().trim(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
         assert_eq!((nw, nh), (4, 2));
     }
 
@@ -461,7 +424,7 @@ mod tests {
         let w = 5;
         let h = 5;
         let px = frame(w, h, |x, y| (x + y) as u8 + 50);
-        let (nw, nh, out) = trim_uniform_borders(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
+        let (nw, nh, out) = BorderTracker::new().trim(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
         assert_eq!((nw, nh), (5, 5));
         assert_eq!(out, px);
     }
@@ -471,7 +434,7 @@ mod tests {
         let w = 4;
         let h = 4;
         let px = vec![0u8; w * h];
-        let (nw, nh, _) = trim_uniform_borders(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
+        let (nw, nh, _) = BorderTracker::new().trim(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
         assert_eq!((nw, nh), (4, 4), "no content anchor → keep the frame");
     }
 
@@ -480,14 +443,14 @@ mod tests {
         let w = 8;
         let h = 4;
         let px = frame(w, h, |x, _| if (2..6).contains(&x) { 120 } else { 5 });
-        let a = trim_uniform_borders(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
-        let b = trim_uniform_borders(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
+        let a = BorderTracker::new().trim(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
+        let b = BorderTracker::new().trim(w as u32, h as u32, &px, DEFAULT_BAR_LIMIT);
         assert_eq!(a, b);
     }
 
     #[test]
     fn zero_dimension_is_safe() {
-        let (nw, nh, out) = trim_uniform_borders(0, 5, &[], DEFAULT_BAR_LIMIT);
+        let (nw, nh, out) = BorderTracker::new().trim(0, 5, &[], DEFAULT_BAR_LIMIT);
         assert_eq!((nw, nh), (0, 5));
         assert!(out.is_empty());
     }

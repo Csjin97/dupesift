@@ -1,5 +1,5 @@
 use dupesift_core::types::{Codec, FileId};
-use dupesift_fingerprint::{GrayFrame, Tier2Fingerprint, TimedFrame, build_tier2};
+use dupesift_fingerprint::{GrayFrame, Tier2Builder, Tier2Fingerprint, TimedFrame};
 use dupesift_matcher::partial::{AnchorIndex, AnchorParams};
 use dupesift_synth::{FfmpegBinaries, Recipe, render_recipe, render_source};
 use std::path::Path;
@@ -63,7 +63,11 @@ fn decode_tier2(bins: &FfmpegBinaries, path: &Path, duration_ms: u64) -> Tier2Fi
             },
         })
         .collect();
-    build_tier2(&timed)
+    let mut builder = Tier2Builder::new();
+    for tf in &timed {
+        builder.push(tf);
+    }
+    builder.finish()
 }
 
 #[test]

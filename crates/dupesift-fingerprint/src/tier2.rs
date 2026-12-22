@@ -11,8 +11,6 @@ use crate::tier1::{
 pub const TIER2_BUDGET_BYTES: usize = 192 * 1024;
 pub const SCENE_SELECTION_BUDGET_BYTES: usize = 96 * 1024;
 
-pub const SEQUENCE_STABILITY_THRESHOLD: f64 = 0.75;
-
 #[derive(Debug, Clone, Copy)]
 pub struct TimedFrame<'a> {
     pub timestamp_ms: u64,
@@ -202,44 +200,8 @@ impl Tier2Builder {
     }
 }
 
-#[must_use]
-pub fn build_tier2(frames: &[TimedFrame<'_>]) -> Tier2Fingerprint {
-    let mut builder = Tier2Builder::new();
-    for tf in frames {
-        builder.push(tf);
-    }
-    builder.finish()
-}
-
-#[must_use]
-#[allow(clippy::cast_precision_loss)]
-pub fn sequence_similarity(a: &Tier2Fingerprint, b: &Tier2Fingerprint) -> f64 {
-    let (la, lb) = (a.scenes.len(), b.scenes.len());
-    if la == 0 && lb == 0 {
-        return 1.0;
-    }
-    if la == 0 || lb == 0 {
-        return 0.0;
-    }
-    let overlap = la.min(lb);
-    let mut acc = 0.0_f64;
-    for (sa, sb) in a.scenes.iter().zip(&b.scenes).take(overlap) {
-        let hd = hamming_distance(sa.phash, sb.phash);
-        acc += f64::from(64 - hd) / 64.0;
-    }
-    let mean = acc / overlap as f64;
-    let length_ratio = overlap as f64 / la.max(lb) as f64;
-    mean * length_ratio
-}
-
 /// 연속 scene의 변화량이 얼마나 비슷한지 비교한다.
 /// 별도 메타를 저장하지 않고 기존 Tier-2 pHash에서 계산할 수 있다.
-#[must_use]
-#[allow(clippy::cast_precision_loss)]
-pub fn temporal_flow_similarity(a: &Tier2Fingerprint, b: &Tier2Fingerprint) -> f64 {
-    temporal_flow_similarity_scenes(&a.scenes, &b.scenes)
-}
-
 #[must_use]
 #[allow(clippy::cast_precision_loss)]
 pub fn temporal_flow_similarity_scenes(a: &[SceneHash], b: &[SceneHash]) -> f64 {
@@ -277,11 +239,6 @@ mod tests {
         }
     }
 
-    #[track_caller]
-    fn assert_score(got: f64, want: f64) {
-        assert!((got - want).abs() < 1e-12, "expected {want}, got {got}");
-    }
-
     #[test]
     fn temporal_flow_of_short_sequences_is_empty() {
         assert!(Tier2Fingerprint::default().temporal_flow().is_empty());
@@ -305,14 +262,6 @@ mod tests {
     }
 
     #[test]
-    fn identical_sequences_score_one() {
-        let fp = Tier2Fingerprint {
-            scenes: vec![scene(0, 0xDEAD), scene(1, 0xBEEF)],
-        };
-        assert_score(sequence_similarity(&fp, &fp), 1.0);
-    }
-
-    #[test]
     fn temporal_flow_similarity_separates_different_edit_rhythm() {
         let steady = Tier2Fingerprint {
             scenes: vec![scene(0, 0), scene(1, 3), scene(2, 12)],
@@ -323,54 +272,16 @@ mod tests {
         let different = Tier2Fingerprint {
             scenes: vec![scene(0, 0), scene(1, u64::MAX), scene(2, 0)],
         };
-        assert!((temporal_flow_similarity(&steady, &same_flow) - 1.0).abs() < f64::EPSILON);
-        assert!(temporal_flow_similarity(&steady, &different) < 0.1);
+        assert!(
+            (temporal_flow_similarity_scenes(&steady.scenes, &same_flow.scenes) - 1.0).abs()
+                < f64::EPSILON
+        );
+        assert!(temporal_flow_similarity_scenes(&steady.scenes, &different.scenes) < 0.1);
     }
 
     #[test]
-    fn fully_opposite_hashes_score_zero() {
-        let a = Tier2Fingerprint {
-            scenes: vec![scene(0, 0)],
-        };
-        let b = Tier2Fingerprint {
-            scenes: vec![scene(0, u64::MAX)],
-        };
-        assert_score(sequence_similarity(&a, &b), 0.0);
-    }
-
-    #[test]
-    fn prefix_overlap_scales_by_length_ratio() {
-        let full = Tier2Fingerprint {
-            scenes: vec![scene(0, 0xAA), scene(1, 0xBB), scene(2, 0xCC)],
-        };
-        let prefix = Tier2Fingerprint {
-            scenes: vec![scene(0, 0xAA), scene(1, 0xBB)],
-        };
-        let score = sequence_similarity(&full, &prefix);
-        assert!((score - 2.0 / 3.0).abs() < 1e-12);
-    }
-
-    #[test]
-    fn empty_pair_is_identical_but_empty_versus_nonempty_is_not() {
-        let empty = Tier2Fingerprint::default();
-        let nonempty = Tier2Fingerprint {
-            scenes: vec![scene(0, 1)],
-        };
-        assert_score(sequence_similarity(&empty, &empty), 1.0);
-        assert_score(sequence_similarity(&empty, &nonempty), 0.0);
-    }
-
-    #[test]
-    fn tier2_builder_is_byte_identical_to_build_tier2() {
-        use crate::format::encode_tier2;
-
-        fn splitmix64(state: &mut u64) -> u64 {
-            *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-            let mut z = *state;
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^ (z >> 31)
-        }
+    fn tier2_builder_keeps_distinct_and_drops_duplicates_and_empty() {
+        use dupesift_core::splitmix64;
 
         let mut state = 0x1234_5678_9ABC_DEF0_u64;
         let (width, height) = (64_u32, 64_u32);
@@ -428,24 +339,13 @@ mod tests {
             },
         ];
 
-        let batch = build_tier2(&frames);
         let mut builder = Tier2Builder::new();
         for tf in &frames {
             builder.push(tf);
         }
         let streamed = builder.finish();
 
-        assert_eq!(
-            batch, streamed,
-            "incremental fold diverged from build_tier2"
-        );
-        assert_eq!(
-            encode_tier2(&batch).expect("encode batch"),
-            encode_tier2(&streamed).expect("encode streamed"),
-            "encoded tier2 blob not byte-identical",
-        );
-
-        let kept: Vec<u64> = batch.scenes.iter().map(|s| s.timestamp_ms).collect();
+        let kept: Vec<u64> = streamed.scenes.iter().map(|s| s.timestamp_ms).collect();
         assert_eq!(
             kept,
             vec![0, 2, 4],

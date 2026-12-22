@@ -97,7 +97,7 @@ mod tests {
                     &[],
                     &[],
                 );
-                let mut blob = format::encode_tier1(&fp).unwrap();
+                let mut blob = format::encode_tier1_with_crops(&fp, None).unwrap();
                 if old_blob {
                     blob[4] = prev;
                 }
@@ -138,7 +138,7 @@ mod tests {
             &[],
             &[],
         );
-        let mut blob = format::encode_tier1(&tier1).unwrap();
+        let mut blob = format::encode_tier1_with_crops(&tier1, None).unwrap();
         let repo = FingerprintsRepo::new(db.conn());
         let upsert = |blob: &[u8]| {
             repo.upsert(&Fingerprint {

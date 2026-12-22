@@ -2709,13 +2709,14 @@ fn encode_fp(
     global_phash: u64,
     scenes: Vec<dupesift_fingerprint::tier2::SceneHash>,
 ) -> (Vec<u8>, Vec<u8>) {
-    let t1 = dupesift_fingerprint::format::encode_tier1(
+    let t1 = dupesift_fingerprint::format::encode_tier1_with_crops(
         &dupesift_fingerprint::tier1::Tier1Fingerprint {
             global_phash,
             duration_ms: scenes.last().map_or(0, |scene| scene.timestamp_ms),
             codec: dupesift_core::types::Codec::H264,
             gop: dupesift_fingerprint::tier1::GopSignature::from_durations(&[]),
         },
+        None,
     )
     .expect("encode tier1");
     let t2 = dupesift_fingerprint::format::encode_tier2(
@@ -3428,12 +3429,15 @@ fn seed_near_bridge_video(
             ..NewFile::default()
         })
         .expect("insert file");
-    let t1 = format::encode_tier1(&Tier1Fingerprint {
-        duration_ms: 60_000,
-        codec: Codec::H264,
-        gop: GopSignature::from_durations(&[]),
-        global_phash,
-    })
+    let t1 = format::encode_tier1_with_crops(
+        &Tier1Fingerprint {
+            duration_ms: 60_000,
+            codec: Codec::H264,
+            gop: GopSignature::from_durations(&[]),
+            global_phash,
+        },
+        None,
+    )
     .expect("encode t1");
     let intro = [0x1111_2222_3333_4444u64, 0x2222_3333_4444_5555];
     let outro = [0x3333_4444_5555_6666u64, 0x4444_5555_6666_7777];

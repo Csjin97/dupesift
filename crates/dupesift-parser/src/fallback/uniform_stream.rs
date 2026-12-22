@@ -976,14 +976,7 @@ fn parse_time_base(line: &str) -> Option<(u64, u64)> {
     (num > 0 && den > 0).then_some((num, den))
 }
 
-fn pts_to_ms(pts: i64, tb_num: u64, tb_den: u64) -> u64 {
-    if pts <= 0 || tb_den == 0 {
-        return 0;
-    }
-    let num = u128::from(pts.unsigned_abs()) * u128::from(tb_num) * 1000;
-    let den = u128::from(tb_den);
-    u64::try_from((num + den / 2) / den).unwrap_or(u64::MAX)
-}
+use dupesift_core::pts_to_ms;
 
 fn parse_pts_raw(line: &str) -> Option<i64> {
     let rest = line.split("pts:").nth(1)?;

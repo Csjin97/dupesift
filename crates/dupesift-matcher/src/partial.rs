@@ -1,12 +1,18 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(any(test, feature = "test-support"))]
+use std::collections::BTreeSet;
+use std::collections::{BTreeMap, HashMap};
 
 use dupesift_core::types::FileId;
 use dupesift_core::{Error, Result};
+#[cfg(any(test, feature = "test-support"))]
 use dupesift_db::Database;
+#[cfg(any(test, feature = "test-support"))]
+use dupesift_db::repo::FingerprintsRepo;
 use dupesift_db::repo::{
-    DuplicateGroupsRepo, FilesRepo, FingerprintsRepo, PartialEdgeSpan, SimilarityEdge,
-    SimilarityEdgesRepo, TrustLevel,
+    DuplicateGroupsRepo, FilesRepo, PartialEdgeSpan, SimilarityEdge, SimilarityEdgesRepo,
+    TrustLevel,
 };
+#[cfg(any(test, feature = "test-support"))]
 use dupesift_fingerprint::format;
 #[cfg(test)]
 use dupesift_fingerprint::hamming_distance;
@@ -1223,6 +1229,7 @@ where
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[must_use]
 pub fn plan_partial_clips_scoped(
     corpus: &[(FileId, Tier2Fingerprint)],
@@ -1242,6 +1249,7 @@ pub fn plan_partial_clips_scoped(
     plan_partial_clips(corpus.iter().cloned(), params)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[must_use]
 pub fn plan_partial_clips_incremental(
     corpus: &[(FileId, Tier2Fingerprint)],
@@ -1358,6 +1366,7 @@ pub(crate) fn load_active_durations(files: &FilesRepo<'_>) -> Result<BTreeMap<Fi
         .collect())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn rebuild_partial_clip_groups(
     db: &mut Database,
     params: AnchorParams,
@@ -1391,6 +1400,7 @@ pub fn rebuild_partial_clip_groups(
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn rebuild_partial_clip_groups_incremental(
     db: &mut Database,
     params: AnchorParams,
@@ -1477,6 +1487,7 @@ pub(crate) fn reconstruct_prev_match(
 }
 
 /// Each file's scenes, for the shared-opening continuation check.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn corpus_scenes(
     corpus: &[(FileId, Tier2Fingerprint)],
 ) -> HashMap<FileId, &[SceneHash]> {
@@ -1488,6 +1499,7 @@ pub(crate) fn corpus_scenes(
 
 /// Matches `m`'s pair again with `masks` blanked out of both files, through the in-memory search
 /// (`plan_partial_clips`). A file without scenes keeps the original match.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn rematch_masked(
     m: &ClipMatch,
     masks: &opening::OpeningMasks,
@@ -1523,6 +1535,7 @@ pub(crate) fn rematch_masked(
 
 /// [`opening::mask_shared_openings`] over `plan`'s matches with the in-memory re-match; returns the
 /// pairs left tagged.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn mask_plan_openings(
     plan: &mut PartialClipPlan,
     durations: &BTreeMap<FileId, u64>,
@@ -1712,13 +1725,7 @@ mod hollow_tests {
 mod tests {
     use super::*;
 
-    fn splitmix64(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
+    use dupesift_core::splitmix64;
 
     fn flip_low_bits(h: u64, n: u32) -> u64 {
         if n == 0 {

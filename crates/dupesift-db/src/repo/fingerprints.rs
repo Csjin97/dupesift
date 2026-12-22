@@ -1,5 +1,5 @@
 use dupesift_core::Result;
-use dupesift_core::types::{FileId, NormalizedPath};
+use dupesift_core::types::FileId;
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
 use crate::connection::map_err;
@@ -402,30 +402,6 @@ impl<'a> FingerprintsRepo<'a> {
             .map_err(map_err)?
             .execute(params![file_id.0])
             .map_err(map_err)
-    }
-
-    pub fn list_partial_migration_fast_path(&self) -> Result<Vec<(FileId, NormalizedPath)>> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT fp.file_id, fi.path FROM fingerprints fp \
-                 INNER JOIN files fi ON fi.id = fp.file_id \
-                 WHERE fi.deleted_at IS NULL AND fp.partial_temporal IS NOT NULL \
-                 AND (fi.codec IN ('h264', 'hevc', 'h265') OR fi.codec IS NULL) \
-                 ORDER BY fp.file_id ASC",
-            )
-            .map_err(map_err)?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((
-                    FileId(row.get::<_, i64>(0)?),
-                    NormalizedPath::from_storage(row.get::<_, String>(1)?),
-                ))
-            })
-            .map_err(map_err)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(map_err)?;
-        Ok(rows)
     }
 
     pub fn get(&self, file_id: FileId) -> Result<Option<Fingerprint>> {

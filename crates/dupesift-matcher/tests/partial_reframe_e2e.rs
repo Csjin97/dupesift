@@ -9,9 +9,7 @@ use dupesift_db::{Database, open_in_memory};
 use dupesift_fingerprint::format::encode_tier2;
 use dupesift_fingerprint::format::{self, FORMAT_VERSION};
 use dupesift_fingerprint::tier1::{GopSignature, Tier1Fingerprint};
-use dupesift_fingerprint::{
-    DEFAULT_BAR_LIMIT, GrayFrame, Tier2Builder, TimedFrame, build_tier2, trim_uniform_borders,
-};
+use dupesift_fingerprint::{BorderTracker, DEFAULT_BAR_LIMIT, GrayFrame, Tier2Builder, TimedFrame};
 use dupesift_matcher::partial::durable::rebuild_partial_clip_groups_from_fingerprints;
 use dupesift_matcher::partial::partial_clip_params;
 use dupesift_parser::Cancel;
@@ -88,25 +86,25 @@ fn fingerprint(bins: &FfmpegBinaries, path: &Path, trim: bool) -> Option<Vec<u8>
         .map(|f| {
             if trim {
                 let (w, h, px) =
-                    trim_uniform_borders(f.width, f.height, &f.pixels, DEFAULT_BAR_LIMIT);
+                    BorderTracker::new().trim(f.width, f.height, &f.pixels, DEFAULT_BAR_LIMIT);
                 (f.timestamp_ms, w, h, px)
             } else {
                 (f.timestamp_ms, f.width, f.height, f.pixels.clone())
             }
         })
         .collect();
-    let timed: Vec<TimedFrame<'_>> = prepared
-        .iter()
-        .map(|(ts, w, h, px)| TimedFrame {
+    let mut builder = Tier2Builder::new();
+    for (ts, w, h, px) in &prepared {
+        builder.push(&TimedFrame {
             timestamp_ms: *ts,
             frame: GrayFrame {
                 width: *w,
                 height: *h,
                 pixels: px,
             },
-        })
-        .collect();
-    let tier2 = build_tier2(&timed);
+        });
+    }
+    let tier2 = builder.finish();
     if tier2.is_empty() {
         return None;
     }
@@ -135,8 +133,12 @@ fn partial_fp_streaming(bins: &FfmpegBinaries, path: &Path) -> Option<Vec<u8>> {
         Cancel::default(),
         false,
         |frame| {
-            let (w, h, px) =
-                trim_uniform_borders(frame.width, frame.height, &frame.pixels, DEFAULT_BAR_LIMIT);
+            let (w, h, px) = BorderTracker::new().trim(
+                frame.width,
+                frame.height,
+                &frame.pixels,
+                DEFAULT_BAR_LIMIT,
+            );
             builder.push(&TimedFrame {
                 timestamp_ms: frame.timestamp_ms,
                 frame: GrayFrame {
@@ -304,7 +306,7 @@ fn seed_with_partial(db: &Database, path: &str, duration_ms: u64, blob: &[u8]) -
     let repo = FingerprintsRepo::new(db.conn());
     repo.upsert(&Fingerprint {
         file_id: id,
-        tier1_global: format::encode_tier1(&t1).expect("encode tier1"),
+        tier1_global: format::encode_tier1_with_crops(&t1, None).expect("encode tier1"),
         tier2_temporal: None,
         format_version: u32::from(FORMAT_VERSION),
         created_at: T0,

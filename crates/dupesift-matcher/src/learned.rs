@@ -249,10 +249,28 @@ pub(crate) fn widen_into(src: &[i8], dst: &mut Vec<i16>) {
 }
 
 /// Dot products of one target window with four query windows (i16, same length, a multiple of 8).
-/// Products of int8 values fit i16 pairs, so `pmaddwd` (`i16x8::dot`) is exact.
+/// Products of int8 values fit i16 pairs, so `pmaddwd` (`i16x8::dot` / `_mm256_madd_epi16`) is exact.
 #[inline]
 pub(crate) fn dot4_i16(target: &[i16], q: [&[i16]; 4]) -> [i32; 4] {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") {
+        // SAFETY: the dispatch above proves AVX2 support before entering this target-feature kernel.
+        #[allow(unsafe_code)]
+        unsafe {
+            return dot4_i16_avx2_impl(target, q);
+        }
+    }
+    dot4_i16_portable(target, q)
+}
+
+#[inline]
+fn dot4_i16_portable(target: &[i16], q: [&[i16]; 4]) -> [i32; 4] {
     use wide::{i16x8, i32x4};
+    let len = target.len();
+    assert!(
+        q[0].len() == len && q[1].len() == len && q[2].len() == len && q[3].len() == len,
+        "dot4_i16 dimension mismatch"
+    );
     let mut acc = [i32x4::ZERO; 4];
     for (k, chunk) in target.chunks_exact(8).enumerate() {
         let t = i16x8::from_slice_unaligned(chunk);
@@ -262,6 +280,69 @@ pub(crate) fn dot4_i16(target: &[i16], q: [&[i16]; 4]) -> [i32; 4] {
         }
     }
     acc.map(i32x4::reduce_add)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[allow(unsafe_code, clippy::cast_ptr_alignment)]
+unsafe fn dot4_i16_avx2_impl(target: &[i16], q: [&[i16]; 4]) -> [i32; 4] {
+    use std::arch::x86_64::{
+        __m128i, __m256i, _mm_add_epi32, _mm_storeu_si128, _mm256_add_epi32,
+        _mm256_castsi256_si128, _mm256_extracti128_si256, _mm256_hadd_epi32, _mm256_loadu_si256,
+        _mm256_madd_epi16, _mm256_setzero_si256,
+    };
+
+    let len = target.len();
+    assert!(
+        q[0].len() == len && q[1].len() == len && q[2].len() == len && q[3].len() == len,
+        "dot4_i16 dimension mismatch"
+    );
+    let mut acc0 = _mm256_setzero_si256();
+    let mut acc1 = _mm256_setzero_si256();
+    let mut acc2 = _mm256_setzero_si256();
+    let mut acc3 = _mm256_setzero_si256();
+    let tp = target.as_ptr();
+    let q0p = q[0].as_ptr();
+    let q1p = q[1].as_ptr();
+    let q2p = q[2].as_ptr();
+    let q3p = q[3].as_ptr();
+    let mut offset = 0usize;
+    while offset + 16 <= len {
+        // SAFETY: `offset + 16 <= len` and all five slices have length `len`, so reading 16 i16s
+        // (32 bytes) unaligned from each pointer at `offset` is in bounds.
+        unsafe {
+            let t = _mm256_loadu_si256(tp.add(offset).cast::<__m256i>());
+            let v0 = _mm256_loadu_si256(q0p.add(offset).cast::<__m256i>());
+            let v1 = _mm256_loadu_si256(q1p.add(offset).cast::<__m256i>());
+            let v2 = _mm256_loadu_si256(q2p.add(offset).cast::<__m256i>());
+            let v3 = _mm256_loadu_si256(q3p.add(offset).cast::<__m256i>());
+            acc0 = _mm256_add_epi32(acc0, _mm256_madd_epi16(v0, t));
+            acc1 = _mm256_add_epi32(acc1, _mm256_madd_epi16(v1, t));
+            acc2 = _mm256_add_epi32(acc2, _mm256_madd_epi16(v2, t));
+            acc3 = _mm256_add_epi32(acc3, _mm256_madd_epi16(v3, t));
+        }
+        offset += 16;
+    }
+    let h01 = _mm256_hadd_epi32(acc0, acc1);
+    let h23 = _mm256_hadd_epi32(acc2, acc3);
+    let h0123 = _mm256_hadd_epi32(h01, h23);
+    let sum = _mm_add_epi32(
+        _mm256_castsi256_si128(h0123),
+        _mm256_extracti128_si256::<1>(h0123),
+    );
+    let mut out = [0i32; 4];
+    // SAFETY: `out` is 16 bytes (128 bits), matching `_mm_storeu_si128`.
+    unsafe { _mm_storeu_si128(out.as_mut_ptr().cast::<__m128i>(), sum) };
+    if offset < len {
+        for k in offset..len {
+            let t = i32::from(target[k]);
+            out[0] += i32::from(q[0][k]) * t;
+            out[1] += i32::from(q[1][k]) * t;
+            out[2] += i32::from(q[2][k]) * t;
+            out[3] += i32::from(q[3][k]) * t;
+        }
+    }
+    out
 }
 
 /// Cosine estimate of two quantized windows.
@@ -669,6 +750,38 @@ mod tests {
         // Extreme values stay exact (127 * 127 * 2 fits a pmaddwd lane).
         let ext = vec![-127i16; D];
         assert_eq!(dot4_i16(&ext, [&ext, &ext, &ext, &ext])[0], 127 * 127 * 512);
+    }
+
+    #[test]
+    fn dot4_i16_matches_scalar_and_portable_across_lengths_and_edges() {
+        let make = |seed: usize, len: usize| -> Vec<i16> {
+            (0..len)
+                .map(|i| match (i * (seed + 13) + seed * 7) % 11 {
+                    0 => i16::from(i8::MIN),
+                    1 => i16::from(i8::MAX),
+                    2 => -1,
+                    3 => 1,
+                    4 => 0,
+                    _ => i16::try_from(((i * 37 + seed * 53) % 255) as isize - 127).unwrap(),
+                })
+                .collect()
+        };
+        for len in [8, 16, 24, 32, 40, 128, 512] {
+            let t = make(1, len);
+            let q0 = make(2, len);
+            let q1 = make(3, len);
+            let q2 = make(4, len);
+            let q3 = make(5, len);
+            let qs = [&q0[..], &q1[..], &q2[..], &q3[..]];
+            let scalar: [i32; 4] = qs.map(|q| {
+                t.iter()
+                    .zip(q)
+                    .map(|(&x, &y)| i32::from(x) * i32::from(y))
+                    .sum()
+            });
+            assert_eq!(dot4_i16_portable(&t, qs), scalar, "portable len={len}");
+            assert_eq!(dot4_i16(&t, qs), scalar, "dispatched len={len}");
+        }
     }
 
     #[test]

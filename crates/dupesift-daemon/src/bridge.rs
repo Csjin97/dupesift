@@ -2336,9 +2336,7 @@ pub(crate) fn file_matches_on_disk_revision(record: &FileRecord) -> bool {
 
 const SLOW_CALL_THRESHOLD_MS: u64 = 50;
 
-fn duration_ms(elapsed: std::time::Duration) -> u64 {
-    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-}
+use dupesift_core::duration_ms;
 
 fn record_db_access(lane: &'static str, wait_ms: u64, hold_ms: u64) {
     if wait_ms > SLOW_CALL_THRESHOLD_MS || hold_ms > SLOW_CALL_THRESHOLD_MS {

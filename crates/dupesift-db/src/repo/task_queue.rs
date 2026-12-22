@@ -632,6 +632,7 @@ impl<'a> TaskQueueRepo<'a> {
         Ok(u64::try_from(count).unwrap_or(0))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn count_distinct_files_by_state(&self, state: TaskState) -> Result<u64> {
         let count: i64 = self
             .conn

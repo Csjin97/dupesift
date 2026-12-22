@@ -22,10 +22,11 @@ use super::opening::{OpeningMasks, mask_shared_openings, masked_scenes, opening_
 use super::{
     AnchorParams, ClipAlignment, ClipMatch, NearMissCounts, POSTING_STRIDE, PartialClipPlan,
     PartialRebuildOutcome, Posting, VERIFY_MIN_VOTES, VOTE_BUCKET_MS, accept_pair_matched,
-    is_uninformative_phash, load_active_durations, mask_plan_openings, ms_to_i64,
-    partial_edge_tagged, plan_partial_clips, spanned_buckets, verify_alignment, view_scenes,
-    write_partial_plan,
+    is_uninformative_phash, load_active_durations, ms_to_i64, partial_edge_tagged, spanned_buckets,
+    verify_alignment, view_scenes, write_partial_plan,
 };
+#[cfg(any(test, feature = "test-support"))]
+use super::{mask_plan_openings, plan_partial_clips};
 
 /// Per other file: (clip id, clip scenes, source scenes, alignments with the offset each was verified at).
 type PairAlignments<'a> = (
@@ -1483,9 +1484,7 @@ impl PartialClipIndex {
     }
 }
 
-fn ms(duration: std::time::Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-}
+use dupesift_core::duration_ms as ms;
 
 /// A file's scenes with its crop and mirror hashes, as discovery reads them.
 type ViewedScenes = (Vec<SceneHash>, Vec<CropHashes>, Vec<MirrorHashes>);
@@ -1567,6 +1566,7 @@ pub fn rebuild_partial_clip_groups_durable(
     index.write_to_db(db, now_unix_s)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn rebuild_partial_clip_groups_from_fingerprints(
     db: &mut Database,
     params: AnchorParams,
@@ -1647,13 +1647,7 @@ mod tests {
         assert_eq!(parse_cold_checkpoint("3:x"), None);
     }
 
-    fn splitmix64(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
+    use dupesift_core::splitmix64;
 
     fn flip_low_bits(h: u64, n: u32) -> u64 {
         if n == 0 {
@@ -2450,7 +2444,7 @@ mod tests {
             FingerprintsRepo::new(db.conn())
                 .upsert(&Fingerprint {
                     file_id: id,
-                    tier1_global: format::encode_tier1(&t1).expect("encode t1"),
+                    tier1_global: format::encode_tier1_with_crops(&t1, None).expect("encode t1"),
                     tier2_temporal: Some(format::encode_tier2(fp).expect("encode t2")),
                     format_version: u32::from(FORMAT_VERSION),
                     created_at: 0,
@@ -2674,7 +2668,7 @@ mod tests {
             fp_repo
                 .upsert(&Fingerprint {
                     file_id: id,
-                    tier1_global: format::encode_tier1(&t1).expect("encode t1"),
+                    tier1_global: format::encode_tier1_with_crops(&t1, None).expect("encode t1"),
                     tier2_temporal: Some(format::encode_tier2(&dummy_tier2).expect("encode t2")),
                     format_version: u32::from(FORMAT_VERSION),
                     created_at: 0,

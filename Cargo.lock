@@ -541,7 +541,6 @@ dependencies = [
  "blake3",
  "criterion",
  "dupesift-core",
- "dupesift-db",
  "dupesift-parser",
  "dupesift-synth",
  "proptest",
@@ -569,6 +568,7 @@ dependencies = [
  "dupesift-db",
  "dupesift-fingerprint",
  "dupesift-ipc",
+ "dupesift-matcher",
  "dupesift-parser",
  "dupesift-synth",
  "proptest",
@@ -604,6 +604,7 @@ version = "0.6.7"
 dependencies = [
  "dupesift-core",
  "dupesift-fingerprint",
+ "dupesift-parser",
  "matroska-demuxer",
  "mp4parse",
  "serde_json",

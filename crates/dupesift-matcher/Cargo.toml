@@ -34,6 +34,7 @@ wide = "0.7"
 # 기본 `cargo test`에서 빠지는 무거운 테스트. scripts/test-stages.json의 T9 단계가 켠다.
 [features]
 heavy-tests = []
+test-support = []
 
 [[test]]
 name = "clip_recall"
@@ -60,6 +61,7 @@ name = "whole_falsification"
 required-features = ["heavy-tests"]
 
 [dev-dependencies]
+dupesift-matcher = { path = ".", features = ["test-support"] }
 dupesift-parser = { path = "../dupesift-parser" }
 dupesift-synth = { path = "../dupesift-synth" }
 proptest = { workspace = true }

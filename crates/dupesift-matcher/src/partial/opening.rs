@@ -474,6 +474,7 @@ where
     let mut tagged_spans: HashMap<FileId, Vec<(u64, u64)>> = HashMap::new();
     let (mut rounds, mut rematched, mut found_other) = (0usize, 0usize, 0usize);
     let mut judge_ms = 0u128;
+    let mut final_tagged: Option<Vec<usize>> = None;
     for _ in 0..OPENING_MASK_ROUNDS {
         let judge = std::time::Instant::now();
         let live: Vec<usize> = (0..current.len()).filter(|&i| !opening_only[i]).collect();
@@ -501,6 +502,7 @@ where
             changed |= masks.insert(file, new.clone()).is_none_or(|old| old != new);
         }
         if !changed {
+            final_tagged = Some(tagged);
             break;
         }
         // Each re-match reads only its own pair, so a series with many episodes re-matches in parallel.
@@ -521,13 +523,17 @@ where
         }
     }
     let last = std::time::Instant::now();
-    let live: Vec<usize> = (0..current.len()).filter(|&i| !opening_only[i]).collect();
-    let live_matches: Vec<ClipMatch> = live.iter().map(|&i| current[i]).collect();
-    let still: HashSet<usize> = shared_opening_matches(&live_matches, durations, &scenes)
-        .into_iter()
-        .zip(&live)
-        .filter_map(|(t, &i)| t.then_some(i))
-        .collect();
+    let still: HashSet<usize> = if let Some(tagged) = final_tagged {
+        tagged.into_iter().collect()
+    } else {
+        let live: Vec<usize> = (0..current.len()).filter(|&i| !opening_only[i]).collect();
+        let live_matches: Vec<ClipMatch> = live.iter().map(|&i| current[i]).collect();
+        shared_opening_matches(&live_matches, durations, &scenes)
+            .into_iter()
+            .zip(&live)
+            .filter_map(|(t, &i)| t.then_some(i))
+            .collect()
+    };
     let tagged: HashSet<(FileId, FileId)> = current
         .iter()
         .enumerate()
@@ -1099,6 +1105,42 @@ mod tests {
         );
         assert_eq!(out, ms);
         assert_eq!(tagged, tagged_set(&[(1, 2), (1, 3), (2, 3), (4, 1)]));
+    }
+
+    #[test]
+    fn mask_shared_openings_reuses_last_judgment_on_early_break() {
+        // When rematch returns the same opening match unchanged, round 1 produces the same tagged
+        // spans so `!changed` triggers with a non-empty `tagged` set. Reusing it must keep every
+        // pair tagged and match the fresh judgment without running a third pass.
+        let l = lib(&[
+            (1, &[("op", 60), ("b1", 40)]),
+            (2, &[("op", 60), ("b2", 90)]),
+            (3, &[("op", 60), ("b3", 150)]),
+        ]);
+        let ms = triangle((0, 60));
+        let scene_calls = std::sync::atomic::AtomicUsize::new(0);
+        let (out, tagged) = mask_shared_openings(
+            &ms,
+            &l.durations,
+            |f| {
+                scene_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                l.scenes.get(&f).map(Vec::as_slice)
+            },
+            |m, _| Some(*m),
+        );
+        assert_eq!(out, ms);
+        assert_eq!(tagged, tagged_set(&[(1, 2), (1, 3), (2, 3)]));
+
+        // One standalone `shared_opening_matches` call queries scenes K times; two rounds with
+        // early break (no post-loop re-judge) must query scenes exactly 2*K times, not 3*K.
+        let single_calls = std::sync::atomic::AtomicUsize::new(0);
+        let _ = shared_opening_matches(&ms, &l.durations, |f| {
+            single_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            l.scenes.get(&f).map(Vec::as_slice)
+        });
+        let single = single_calls.into_inner();
+        assert!(single > 0);
+        assert_eq!(scene_calls.into_inner(), 2 * single);
     }
 
     #[test]

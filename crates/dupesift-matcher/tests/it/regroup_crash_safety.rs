@@ -25,7 +25,7 @@ fn index_file(db: &mut Database, path: &str, phash: u64) -> Result<FileId> {
         gop: GopSignature::from_durations(&[]),
         global_phash: phash,
     };
-    let blob = format::encode_tier1(&fp)?;
+    let blob = format::encode_tier1_with_crops(&fp, None)?;
     db.transaction(|conn| {
         let id = FilesRepo::new(conn).insert(&NewFile {
             path: NormalizedPath::new(path),

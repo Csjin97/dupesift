@@ -43,6 +43,7 @@ name = "hwaccel_fingerprint_parity"
 required-features = ["gpu-tests"]
 
 [dev-dependencies]
+dupesift-parser = { path = ".", features = ["test-support"] }
 dupesift-fingerprint = { path = "../dupesift-fingerprint" }
 tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["registry"] }

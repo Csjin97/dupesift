@@ -53,18 +53,67 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("refreshes redownloads when the shared progress revision changes", async () => {
+it("refreshes redownloads when the shared progress revision changes and respects the minimum interval", async () => {
+  let now = 1_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
   const interval = vi.spyOn(window, "setInterval");
   await publish(1);
   render(Dashboard);
   expect(interval).not.toHaveBeenCalled();
   await waitFor(() => expect(mocks.listRedownloads).toHaveBeenCalledTimes(1));
+
+  // Same revision does not refetch.
+  now += 2_000;
   await publish(1);
   expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+
+  // Revision change within the minimum interval is throttled until the interval elapses.
+  now += 3_000;
   mocks.listRedownloads.mockResolvedValueOnce([{}]);
+  await publish(2);
+  expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+
+  now += 5_000;
   await publish(2);
   await waitFor(() => expect(screen.getByTestId("redownload-notice")).toHaveTextContent("1개의"));
   expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+
+  // Same revision does not refetch even after the minimum interval passes.
+  now += 15_000;
+  await publish(2);
+  expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+});
+
+it("U-02: does not retry listRedownloads on every poll when the same revision keeps failing", async () => {
+  let now = 2_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    mocks.listRedownloads.mockRejectedValue(new Error("redownload lookup unavailable"));
+    await publish(1);
+    render(Dashboard);
+    await waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+    expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+
+    // Repeated polls on the same revision (even past the throttle interval) must not retry.
+    now += 15_000;
+    await publish(1);
+    now += 15_000;
+    await publish(1);
+    expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+
+    // Advancing to a new revision after the throttle interval tries once, and stops again on failure.
+    now += 15_000;
+    await publish(2);
+    await waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+    expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+
+    now += 15_000;
+    await publish(2);
+    expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 it("logs redownload lookup failures instead of silently discarding them", async () => {

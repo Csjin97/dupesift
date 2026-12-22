@@ -112,6 +112,7 @@
   let redownloadRevision: number | null | undefined;
   let lastFolderStatsMs = 0;
   let lastReclaimableMs = 0;
+  let lastRedownloadsMs = 0;
   let prevRevision: number | null = null;
   let previousFailedCount: number | null = null;
   let lastProcessedSnapshot: ProgressSnapshot | null = null;
@@ -336,16 +337,19 @@
     finally { retryingFailures = false; }
   }
 
-  async function refreshRedownloads(): Promise<void> {
+  async function refreshRedownloads(
+    revision: number | null = snapshot?.groupsRevision ?? null,
+    timestampMs: number = Date.now(),
+  ): Promise<void> {
     const requestId = ++redownloadRequestId;
-    redownloadRevision = snapshot?.groupsRevision ?? null;
+    redownloadRevision = revision;
+    lastRedownloadsMs = timestampMs;
     try {
       const items = await dataSource.listRedownloads();
       if (requestId === redownloadRequestId) redownloadCount = items.length;
     } catch (err) {
       if (requestId === redownloadRequestId) {
         warnCode("redownload count refresh failed", err);
-        redownloadRevision = undefined;
       }
     }
   }
@@ -400,7 +404,12 @@
     }
 
     const revision = next.groupsRevision ?? null;
-    if (revision !== redownloadRevision) void refreshRedownloads();
+    if (
+      revision !== redownloadRevision &&
+      nowMs - lastRedownloadsMs >= AUXILIARY_STATS_MIN_INTERVAL_MS
+    ) {
+      void refreshRedownloads(revision, nowMs);
+    }
     if (revision !== prevRevision && nowMs - lastReclaimableMs >= AUXILIARY_STATS_MIN_INTERVAL_MS) {
       lastReclaimableMs = nowMs;
       const requestId = ++reclaimableRequestId;

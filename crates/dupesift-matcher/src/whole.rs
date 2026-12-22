@@ -563,40 +563,55 @@ fn whole_postings_within_budget(postings: Vec<WholeBandPosting>) -> (Vec<WholeBa
 
 /// 증분 후보 키: 전체 장면 → 전체·view 키(상대가 이 파일을 잘라 낸 원본이거나 같은 영상),
 /// 가운데 영역 view 장면 → 전체 키(이 파일이 상대를 잘라 낸 원본).
-fn whole_query_keys(
+fn for_each_whole_query_key(
     scenes: &[SceneHash],
     crops: &[CropHashes],
     max_distance: u32,
-) -> Vec<WholeQueryKey> {
+    mut f: impl FnMut(usize, u8, u64),
+) {
     let _ = max_distance;
     let with_crops = crops.len() == scenes.len();
-    let mut keys = Vec::with_capacity(scenes.len().saturating_mul(SAMPLED_KEY_MASKS.len()));
     for (query_scene_index, scene) in scenes.iter().enumerate() {
         if scene.phash == 0 {
             continue;
         }
-        let mut push = |band, band_value| {
-            keys.push(WholeQueryKey {
-                query_scene_index,
-                band,
-                band_value,
-            });
-        };
         for_each_sampled_key(scene.phash, |band, band_value| {
-            push(band, band_value);
+            f(query_scene_index, band, band_value);
             // 상대가 이 파일의 원본이면 상대의 view 키에 맞는다. 이 파일에 view 해시가 없어도 묻는다.
             for view in 0..CROP_PERCENTS.len() {
-                push(crop_band(view, band), band_value);
+                f(query_scene_index, crop_band(view, band), band_value);
             }
         });
         if with_crops {
             for &hash in &crops[query_scene_index] {
                 if hash != 0 {
-                    for_each_sampled_key(hash, &mut push);
+                    for_each_sampled_key(hash, |band, band_value| {
+                        f(query_scene_index, band, band_value);
+                    });
                 }
             }
         }
     }
+}
+
+fn whole_query_keys(
+    scenes: &[SceneHash],
+    crops: &[CropHashes],
+    max_distance: u32,
+) -> Vec<WholeQueryKey> {
+    let mut keys = Vec::with_capacity(scenes.len().saturating_mul(SAMPLED_KEY_MASKS.len()));
+    for_each_whole_query_key(
+        scenes,
+        crops,
+        max_distance,
+        |query_scene_index, band, band_value| {
+            keys.push(WholeQueryKey {
+                query_scene_index,
+                band,
+                band_value,
+            });
+        },
+    );
     keys
 }
 
@@ -959,6 +974,19 @@ fn decode_whole_views(blob: &[u8]) -> Result<(Tier2Fingerprint, WholeViews)> {
             mirror_crops,
         },
     ))
+}
+
+fn for_each_whole_oriented_query_key(
+    scenes: &[SceneHash],
+    views: Option<&WholeViews>,
+    distance: u32,
+    mut f: impl FnMut(usize, u8, u64),
+) {
+    let crops = views.map_or(&[][..], |v| v.crops.as_slice());
+    for_each_whole_query_key(scenes, crops, distance, &mut f);
+    if let Some(v) = views {
+        for_each_whole_query_key(&v.mirrored, &v.mirror_crops, distance, &mut f);
+    }
 }
 
 fn whole_oriented_query_keys(
@@ -1571,42 +1599,48 @@ fn sampled_candidate_pairs(
     params: WholeFileParams,
     queries: Option<&BTreeSet<FileId>>,
 ) -> BTreeSet<(FileId, FileId)> {
-    let mut keyed: Vec<((u8, u64), u32, u32)> = files
+    // 키(band 8비트 + 표본 값 24비트)를 32비트로 묶으면 정렬 순서가 같고 엔트리가 12B로 줄어든다.
+    let pack = |band: u8, value: u64| -> u32 {
+        (u32::from(band) << 24) | u32::try_from(value & 0x00FF_FFFF).unwrap_or(0)
+    };
+    let mut keyed: Vec<(u32, u32, u32)> = files
         .iter()
         .enumerate()
         .flat_map(|(fi, (_, _, postings))| {
             postings.iter().map(move |p| {
                 (
-                    (p.band, p.band_value),
+                    pack(p.band, p.band_value),
                     u32::try_from(fi).unwrap_or(u32::MAX),
                     u32::try_from(p.scene_index).unwrap_or(u32::MAX),
                 )
             })
         })
         .collect();
+    if keyed.is_empty() {
+        return BTreeSet::new();
+    }
     keyed.par_sort_unstable();
-    // 키(band 8비트 + 표본 값 24비트)를 32비트로 묶으면 정렬 순서가 같다. 키마다 구간을 HashMap에 넣는 대신
-    // 접두어의 누적 개수만 두고, 조회는 배열 한 칸과 그 접두어 안의 이분 탐색으로 한다.
-    let pack = |(band, value): (u8, u64)| {
-        (u32::from(band) << 24) | u32::try_from(value & 0x00FF_FFFF).unwrap_or(0)
-    };
+    // 키마다 구간을 HashMap에 넣는 대신 접두어의 누적 개수만 두고, 조회는 배열 한 칸과 그 접두어 안의
+    // 이분 탐색으로 한다.
     let log = keyed.len().next_power_of_two().trailing_zeros();
     let bits = (log + 3).clamp(8, 24);
     let shift = 32 - bits;
     let mut starts = vec![0u32; (1usize << bits) + 1];
-    for e in &keyed {
-        starts[(pack(e.0) >> shift) as usize + 1] += 1;
+    for &(k, _, _) in &keyed {
+        starts[(k >> shift) as usize + 1] += 1;
     }
     for i in 1..starts.len() {
         starts[i] += starts[i - 1];
     }
-    let range = |key: (u8, u64)| {
-        let k = pack(key);
+    let range = |k: u32| {
         let p = (k >> shift) as usize;
         let (base, end) = (starts[p] as usize, starts[p + 1] as usize);
+        if base == end {
+            return None;
+        }
         let bucket = &keyed[base..end];
-        let lo = bucket.partition_point(|e| pack(e.0) < k);
-        let hi = lo + bucket[lo..].partition_point(|e| pack(e.0) == k);
+        let lo = bucket.partition_point(|&(ek, _, _)| ek < k);
+        let hi = lo + bucket[lo..].partition_point(|&(ek, _, _)| ek == k);
         (lo < hi).then_some((base + lo, base + hi))
     };
     let file_index: HashMap<FileId, usize> =
@@ -1616,33 +1650,35 @@ fn sampled_candidate_pairs(
         .par_iter()
         .filter(|(query, _)| queries.is_none_or(|q| q.contains(query)))
         .map(|(query, fp)| {
-            let mut keys: Vec<(usize, u8, u64)> =
-                whole_oriented_query_keys(&fp.scenes, crops.get(query), params.max_distance)
-                    .into_iter()
-                    .map(|k| (k.query_scene_index, k.band, k.band_value))
-                    .collect();
-            keys.sort_unstable();
-            keys.dedup();
             let query_scenes = informative_count(&fp.scenes);
             let own = file_index.get(query).copied();
             // 상대 파일 → (센 장면 쌍 수, 필요 수, 센 장면 쌍). 필요 수에 이르면 장면 쌍을 버린다.
+            // count_pair의 HashSet이 (query_scene, scene) 중복을 거르므로 질의 키 정렬·중복 제거가 필요 없다.
             let mut hits: HashMap<u32, PartnerHits> = HashMap::new();
-            for (query_scene, band, value) in keys {
-                let Some((lo, hi)) = range((band, value)) else {
-                    continue;
-                };
-                for &(_, file, scene) in &keyed[lo..hi] {
-                    if Some(file as usize) == own {
-                        continue;
+            for_each_whole_oriented_query_key(
+                &fp.scenes,
+                crops.get(query),
+                params.max_distance,
+                |query_scene, band, value| {
+                    let Some((lo, hi)) = range(pack(band, value)) else {
+                        return;
+                    };
+                    for &(_, file, scene) in &keyed[lo..hi] {
+                        if Some(file as usize) == own {
+                            continue;
+                        }
+                        let slot = hits.entry(file).or_insert_with(|| {
+                            let required = required_pairs(
+                                query_scenes,
+                                files[file as usize].1,
+                                min_density_x1000,
+                            );
+                            (0, required, HashSet::new())
+                        });
+                        count_pair(slot, (query_scene, scene));
                     }
-                    let slot = hits.entry(file).or_insert_with(|| {
-                        let required =
-                            required_pairs(query_scenes, files[file as usize].1, min_density_x1000);
-                        (0, required, HashSet::new())
-                    });
-                    count_pair(slot, (query_scene, scene));
-                }
-            }
+                },
+            );
             let found = hits
                 .into_iter()
                 .filter(|(_, (count, required, _))| count >= required)
@@ -2282,13 +2318,7 @@ mod tests {
         Ok(())
     }
 
-    fn splitmix64(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
+    use dupesift_core::splitmix64;
 
     fn scene(ts: u64, phash: u64) -> SceneHash {
         SceneHash {
@@ -2925,6 +2955,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// 중복 질의 키(원본·크롭·미러 해시가 같은 장면)를 정렬·중복 제거 없이 흘려도 `count_pair`가
+    /// 장면 쌍을 두 번 세지 않아 거짓 후보를 만들지 않는다.
+    #[test]
+    fn sampled_candidate_pairs_does_not_double_count_duplicate_query_keys() {
+        let shared = 0x55AA_55AA_55AA_55AA_u64;
+        let mut st_a = 0x1000_0001_u64;
+        let mut st_b = 0x9000_0007_u64;
+        let a_scenes: Vec<SceneHash> = (0..10)
+            .map(|i| {
+                let h = if i == 0 {
+                    shared
+                } else {
+                    splitmix64(&mut st_a) | 1
+                };
+                scene(i * 1000, h)
+            })
+            .collect();
+        let b_scenes: Vec<SceneHash> = (0..10)
+            .map(|i| {
+                let h = if i == 0 {
+                    shared
+                } else {
+                    splitmix64(&mut st_b) | 1
+                };
+                scene(i * 1000, h)
+            })
+            .collect();
+        let corpus = vec![(FileId(1), fp(a_scenes.clone())), (FileId(2), fp(b_scenes))];
+        // File 1's crops and mirrored views repeat the exact same hashes as its primary scenes,
+        // producing duplicate (query_scene, band, value) keys on every scene.
+        let mut crops = CropCorpus::new();
+        crops.insert(
+            FileId(1),
+            WholeViews {
+                crops: a_scenes.iter().map(|s| [s.phash, s.phash]).collect(),
+                mirrored: a_scenes.clone(),
+                mirror_crops: a_scenes.iter().map(|s| [s.phash, s.phash]).collect(),
+            },
+        );
+        let params = WholeFileParams::default();
+        assert!(required_pairs(10, 10, min_density_x1000(params)) >= 2);
+        let (files, _) = whole_index_files(&corpus, &crops, params);
+        // Only 1 of 10 scenes matches (< MIN_SHARED_POSTINGS), so repeated views must not inflate count.
+        let pairs = sampled_candidate_pairs(&corpus, &crops, &files, params, None);
+        assert!(
+            pairs.is_empty(),
+            "duplicate keys must not inflate hits: {pairs:?}"
+        );
     }
 
     /// 바뀐 파일의 키 표에 라이브러리 posting을 흘려 맞춘 후보는, 정렬 색인에서 그 파일만 질의한 후보와 같다.

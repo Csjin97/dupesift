@@ -63,10 +63,6 @@ pub enum Fingerprint {
     Tier2(Tier2Fingerprint),
 }
 
-pub fn encode_tier1(fp: &Tier1Fingerprint) -> Result<Vec<u8>> {
-    encode_tier1_with_crops(fp, None)
-}
-
 pub fn encode_tier1_with_crops(
     fp: &Tier1Fingerprint,
     crops: Option<CropHashes>,
@@ -79,15 +75,10 @@ pub fn encode_tier1_with_crops(
 }
 
 pub fn encode_tier2(fp: &Tier2Fingerprint) -> Result<Vec<u8>> {
-    encode_tier2_with_scene_count(fp).map(|(bytes, _)| bytes)
+    encode_tier2_with_crops(fp, &[]).map(|(bytes, _)| bytes)
 }
 
-/// Tier-2 blob을 메타 예산 안에 직렬화하고 실제 저장된 scene 수를 돌려준다.
-pub fn encode_tier2_with_scene_count(fp: &Tier2Fingerprint) -> Result<(Vec<u8>, usize)> {
-    encode_tier2_with_crops(fp, &[])
-}
-
-/// `encode_tier2_with_scene_count`에 장면별 가운데 영역 해시를 더한다. `crops`는 비어 있거나 장면 수와
+/// Tier-2 blob을 메타 예산 안에 직렬화하고 장면별 가운데 영역 해시를 더한다. `crops`는 비어 있거나 장면 수와
 /// 같아야 하고, 예산 때문에 장면을 줄이면 같은 장면의 해시만 남긴다.
 pub fn encode_tier2_with_crops(
     fp: &Tier2Fingerprint,
@@ -489,7 +480,7 @@ mod tests {
             },
             global_phash: 0x1234_5678_9ABC_DEF0,
         };
-        let encoded = encode_tier1(&fp).unwrap();
+        let encoded = encode_tier1_with_crops(&fp, None).unwrap();
 
         let header = peek_header(&encoded).unwrap();
         assert_eq!(header.version, FORMAT_VERSION);
@@ -547,7 +538,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let (encoded, stored_scenes) = encode_tier2_with_scene_count(&fp).unwrap();
+        let (encoded, stored_scenes) = encode_tier2_with_crops(&fp, &[]).unwrap();
         assert!(encoded.len() <= SCENE_SELECTION_BUDGET_BYTES);
         assert!(stored_scenes < fp.len());
         let decoded = decode_tier2(&encoded).unwrap();
@@ -581,7 +572,7 @@ mod tests {
         assert_eq!(decode_tier2(&encoded).unwrap(), decoded);
         assert!(encode_tier2_with_crops(&fp, &crops[1..]).is_err());
 
-        let (plain, _) = encode_tier2_with_scene_count(&decoded).unwrap();
+        let (plain, _) = encode_tier2_with_crops(&decoded, &[]).unwrap();
         assert!(decode_tier2_with_crops(&plain).unwrap().1.is_empty());
     }
 
@@ -612,7 +603,7 @@ mod tests {
             (fp.clone(), Some([1, 2]), mirrors)
         );
         assert_eq!(decode_tier1(&reflected).unwrap(), fp);
-        let plain = encode_tier1(&fp).unwrap();
+        let plain = encode_tier1_with_crops(&fp, None).unwrap();
         assert_eq!(decode_tier1_with_crops(&plain).unwrap(), (fp, None));
     }
 

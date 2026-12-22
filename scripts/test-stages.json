@@ -18,7 +18,7 @@
   {"id": "t1-ipc", "tier": "T1", "kind": "cargo", "description": "ipc 프로토콜·설정 형식", "args": ["test", "--no-fail-fast", "-p", "dupesift-ipc"], "timeoutMin": 30},
   {"id": "t1-scanner", "tier": "T1", "kind": "cargo", "description": "scanner 단위·통합", "args": ["test", "--no-fail-fast", "-p", "dupesift-scanner"], "timeoutMin": 30},
   {"id": "t1-db", "tier": "T1", "kind": "cargo", "description": "db 단위·통합(마이그레이션 포함)", "args": ["test", "--no-fail-fast", "-p", "dupesift-db"], "timeoutMin": 40},
-  {"id": "t2-fingerprint", "tier": "T2", "kind": "cargo", "description": "지문 단위·합성 입력 통합", "args": ["test", "--no-fail-fast", "-p", "dupesift-fingerprint", "--lib", "--test", "cache", "--test", "format", "--test", "properties", "--test", "streaming", "--test", "tier1", "--test", "tier2"], "timeoutMin": 40},
+  {"id": "t2-fingerprint", "tier": "T2", "kind": "cargo", "description": "지문 단위·합성 입력 통합", "args": ["test", "--no-fail-fast", "-p", "dupesift-fingerprint", "--lib", "--test", "format", "--test", "properties", "--test", "streaming", "--test", "tier1", "--test", "tier2"], "timeoutMin": 40},
   {"id": "t2-matcher", "tier": "T2", "kind": "cargo", "description": "매칭 단위·그룹 통합", "args": ["test", "--no-fail-fast", "-p", "dupesift-matcher", "--lib", "--test", "it"], "timeoutMin": 60},
   {"id": "t2-synth", "tier": "T2", "kind": "cargo", "description": "합성 코퍼스 계획·golden(렌더 없음)", "args": ["test", "--no-fail-fast", "-p", "dupesift-synth", "--lib", "--test", "plan_golden", "--test", "regression_golden"], "timeoutMin": 30},
   {"id": "t2-membench", "tier": "T2", "kind": "cargo", "description": "평가 지표·생성 오디오 스트림 검증", "requires": ["ffmpeg"], "args": ["test", "--no-fail-fast", "-p", "dupesift-membench", "--lib", "--bin", "eval_corpus"], "timeoutMin": 40},

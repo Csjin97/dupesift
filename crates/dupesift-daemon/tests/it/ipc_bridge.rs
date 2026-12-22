@@ -328,7 +328,7 @@ fn mark_indexed(db: &Database, id: FileId) {
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id: id,
-            tier1_global: fp_format::encode_tier1(&t1).expect("encode tier1"),
+            tier1_global: fp_format::encode_tier1_with_crops(&t1, None).expect("encode tier1"),
             tier2_temporal: None,
             format_version: u32::from(fp_format::FORMAT_VERSION),
             created_at: T0,
@@ -3851,7 +3851,7 @@ fn seed_partial_fp(db: &Database, path: &str, fp: &Tier2Fingerprint) -> FileId {
         global_phash: fp.scenes.first().map_or(0, |s| s.phash),
     };
     let tier2_blob = fp_format::encode_tier2(fp).expect("encode tier2");
-    let tier1_blob = fp_format::encode_tier1(&t1).expect("encode tier1");
+    let tier1_blob = fp_format::encode_tier1_with_crops(&t1, None).expect("encode tier1");
     let id = FilesRepo::new(db.conn())
         .insert(&NewFile {
             path: NormalizedPath::new(path),

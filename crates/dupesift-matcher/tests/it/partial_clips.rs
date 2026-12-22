@@ -36,7 +36,7 @@ fn seed_with_tier2_hash(
         gop: GopSignature::from_durations(&[]),
         global_phash: tier2.scenes.first().map_or(0, |s| s.phash),
     };
-    let tier1_global = format::encode_tier1(&t1).expect("encode tier1");
+    let tier1_global = format::encode_tier1_with_crops(&t1, None).expect("encode tier1");
     let tier2_temporal = format::encode_tier2(tier2).expect("encode tier2");
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
@@ -209,7 +209,7 @@ fn videos_without_tier2_are_ignored() -> Result<()> {
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id: id,
-            tier1_global: format::encode_tier1(&t1).expect("encode tier1"),
+            tier1_global: format::encode_tier1_with_crops(&t1, None).expect("encode tier1"),
             tier2_temporal: None,
             format_version: u32::from(FORMAT_VERSION),
             created_at: T0,

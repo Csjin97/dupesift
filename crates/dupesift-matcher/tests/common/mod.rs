@@ -8,13 +8,7 @@ use dupesift_db::Database;
 use dupesift_db::repo::{DuplicateGroupsRepo, FilesRepo, NewFile, SimilarityEdgesRepo, TrustLevel};
 use dupesift_fingerprint::tier2::{SceneHash, Tier2Fingerprint};
 
-pub fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
+pub use dupesift_core::splitmix64;
 
 pub fn fresh_db() -> Database {
     dupesift_db::open_in_memory().expect("open in-memory db")

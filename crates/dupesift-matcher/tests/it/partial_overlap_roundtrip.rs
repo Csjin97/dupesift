@@ -24,7 +24,7 @@ fn seed_with_partial(db: &Database, path: &str, fp: &Tier2Fingerprint) -> FileId
         global_phash: fp.scenes.first().map_or(0, |s| s.phash),
     };
     let tier2_blob = format::encode_tier2(fp).expect("encode tier2");
-    let tier1_blob = format::encode_tier1(&t1).expect("encode tier1");
+    let tier1_blob = format::encode_tier1_with_crops(&t1, None).expect("encode tier1");
     let new_file = NewFile {
         path: NormalizedPath::new(path),
         size_bytes: 1024,

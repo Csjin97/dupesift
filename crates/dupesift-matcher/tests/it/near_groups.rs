@@ -25,7 +25,7 @@ fn seed_with_phash(db: &Database, path: &str, phash: u64) -> FileId {
         gop: GopSignature::from_durations(&[]),
         global_phash: phash,
     };
-    let blob = format::encode_tier1(&fp).expect("encode tier1 envelope");
+    let blob = format::encode_tier1_with_crops(&fp, None).expect("encode tier1 envelope");
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id: id,
@@ -205,7 +205,7 @@ fn seed_with_phash_for(db: &Database, file_id: FileId, phash: u64) {
         gop: GopSignature::from_durations(&[]),
         global_phash: phash,
     };
-    let blob = format::encode_tier1(&fp).expect("encode tier1 envelope");
+    let blob = format::encode_tier1_with_crops(&fp, None).expect("encode tier1 envelope");
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id,
@@ -239,13 +239,7 @@ fn members_snapshot(db: &Database) -> Vec<Vec<i64>> {
     snapshots
 }
 
-fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
+use dupesift_core::splitmix64;
 
 fn distinct_hashes(seed: u64, count: usize) -> Vec<u64> {
     let mut st = seed;

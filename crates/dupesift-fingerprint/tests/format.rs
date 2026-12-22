@@ -34,7 +34,7 @@ fn dupesift_format_6_rejects_other_magic_and_future_versions() {
     assert_eq!(MAGIC, *b"DPSF");
     assert_eq!(FORMAT_VERSION, 6);
     let tier1 = sample_tier1();
-    let bytes = format::encode_tier1(&tier1).unwrap();
+    let bytes = format::encode_tier1_with_crops(&tier1, None).unwrap();
     assert_eq!(&bytes[HEADER_LEN..], tier1.to_bytes().unwrap());
     // Older DPSF envelopes (v1..=v5) remain decodable for offline tools while active libraries go
     // through the explicit rebuild gate.
@@ -58,7 +58,7 @@ fn dupesift_format_6_rejects_other_magic_and_future_versions() {
 #[test]
 fn tier1_round_trips_through_envelope() {
     let fp = sample_tier1();
-    let bytes = format::encode_tier1(&fp).unwrap();
+    let bytes = format::encode_tier1_with_crops(&fp, None).unwrap();
     let decoded = format::decode_tier1(&bytes).unwrap();
     assert_eq!(fp, decoded);
 }
@@ -73,7 +73,7 @@ fn tier2_round_trips_through_envelope() {
 
 #[test]
 fn header_carries_magic_version_and_kind() {
-    let bytes = format::encode_tier1(&sample_tier1()).unwrap();
+    let bytes = format::encode_tier1_with_crops(&sample_tier1(), None).unwrap();
     assert!(bytes.len() >= HEADER_LEN);
     assert_eq!(&bytes[0..4], &MAGIC);
     assert_eq!(bytes[4], FORMAT_VERSION);
@@ -87,7 +87,7 @@ fn header_carries_magic_version_and_kind() {
 fn envelope_overhead_is_exactly_the_header() {
     let fp = sample_tier1();
     let payload = fp.to_bytes().unwrap();
-    let enveloped = format::encode_tier1(&fp).unwrap();
+    let enveloped = format::encode_tier1_with_crops(&fp, None).unwrap();
     assert_eq!(enveloped.len(), HEADER_LEN + payload.len());
     assert_eq!(&enveloped[HEADER_LEN..], payload.as_slice());
 }
@@ -102,7 +102,7 @@ fn peek_header_reports_kind_and_version_without_decoding() {
 
 #[test]
 fn generic_decode_dispatches_to_the_right_variant() {
-    let t1 = format::encode_tier1(&sample_tier1()).unwrap();
+    let t1 = format::encode_tier1_with_crops(&sample_tier1(), None).unwrap();
     let t2 = format::encode_tier2(&sample_tier2()).unwrap();
 
     match format::decode(&t1).unwrap() {
@@ -120,13 +120,13 @@ fn typed_decode_rejects_the_other_kind() {
     let t2 = format::encode_tier2(&sample_tier2()).unwrap();
     assert!(format::decode_tier1(&t2).is_err());
 
-    let t1 = format::encode_tier1(&sample_tier1()).unwrap();
+    let t1 = format::encode_tier1_with_crops(&sample_tier1(), None).unwrap();
     assert!(format::decode_tier2(&t1).is_err());
 }
 
 #[test]
 fn rejects_bad_magic() {
-    let mut bytes = format::encode_tier1(&sample_tier1()).unwrap();
+    let mut bytes = format::encode_tier1_with_crops(&sample_tier1(), None).unwrap();
     bytes[0] ^= 0xFF;
     assert!(format::decode(&bytes).is_err());
     assert!(format::peek_header(&bytes).is_err());
@@ -146,7 +146,7 @@ fn rejects_blob_shorter_than_header() {
 
 #[test]
 fn rejects_future_format_version() {
-    let mut bytes = format::encode_tier1(&sample_tier1()).unwrap();
+    let mut bytes = format::encode_tier1_with_crops(&sample_tier1(), None).unwrap();
     bytes[4] = FORMAT_VERSION + 1;
     let err = format::decode(&bytes).expect_err("future version must be rejected");
     let msg = err.to_string();
@@ -159,14 +159,14 @@ fn rejects_future_format_version() {
 
 #[test]
 fn rejects_zero_version() {
-    let mut bytes = format::encode_tier1(&sample_tier1()).unwrap();
+    let mut bytes = format::encode_tier1_with_crops(&sample_tier1(), None).unwrap();
     bytes[4] = 0;
     assert!(format::decode(&bytes).is_err());
 }
 
 #[test]
 fn rejects_unknown_payload_kind() {
-    let mut bytes = format::encode_tier1(&sample_tier1()).unwrap();
+    let mut bytes = format::encode_tier1_with_crops(&sample_tier1(), None).unwrap();
     bytes[5] = 0xEE;
     assert!(format::decode(&bytes).is_err());
     assert!(format::peek_header(&bytes).is_err());
@@ -225,7 +225,7 @@ fn golden_motion_v6_bounded_and_truncation_rejected() {
 #[test]
 fn golden_empty_tier1_bytes() {
     let fp = build_tier1(VideoDuration::from_millis(0), Codec::H264, &[], &[]);
-    let bytes = format::encode_tier1(&fp).unwrap();
+    let bytes = format::encode_tier1_with_crops(&fp, None).unwrap();
     let expected = [
         0x44, 0x50, 0x53, 0x46, 0x06, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
@@ -284,7 +284,7 @@ fn hex(bytes: &[u8]) -> String {
 #[test]
 fn golden_nonempty_tier1_and_tier2_bytes() {
     use dupesift_fingerprint::tier1::GrayFrame;
-    use dupesift_fingerprint::tier2::{TimedFrame, build_tier2};
+    use dupesift_fingerprint::tier2::{Tier2Builder, TimedFrame};
 
     let pixels = golden_frame_pixels();
     let frames: Vec<GrayFrame<'_>> = pixels
@@ -301,17 +301,16 @@ fn golden_nonempty_tier1_and_tier2_bytes() {
         &[2_500, 2_500, 2_500, 2_500],
         &frames,
     );
-    let timed: Vec<TimedFrame<'_>> = frames
-        .iter()
-        .zip([0_u64, 2_500, 5_000, 7_500])
-        .map(|(frame, timestamp_ms)| TimedFrame {
+    let mut builder = Tier2Builder::new();
+    for (frame, timestamp_ms) in frames.iter().zip([0_u64, 2_500, 5_000, 7_500]) {
+        builder.push(&TimedFrame {
             timestamp_ms,
             frame: *frame,
-        })
-        .collect();
-    let tier2 = build_tier2(&timed);
+        });
+    }
+    let tier2 = builder.finish();
 
-    let tier1_bytes = format::encode_tier1(&tier1).unwrap();
+    let tier1_bytes = format::encode_tier1_with_crops(&tier1, None).unwrap();
     let tier2_bytes = format::encode_tier2(&tier2).unwrap();
     assert_eq!(
         hex(&tier1_bytes),
