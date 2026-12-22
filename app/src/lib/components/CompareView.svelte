@@ -2,6 +2,7 @@
   import DeleteDialog from "./DeleteDialog.svelte";
   import Icon from "./Icon.svelte";
   import IntroOutroToggleBar from "./IntroOutroToggleBar.svelte";
+  import ModalDialog from "./ModalDialog.svelte";
   import OverlapTimeline from "./OverlapTimeline.svelte";
   import Thumbnail from "./Thumbnail.svelte";
   import TrustBadge from "./TrustBadge.svelte";
@@ -34,8 +35,7 @@
   import { untrack, onMount } from "svelte";
   import { revealInFolder } from "#lib/ipc/rpc.ts";
   import { createCopyFeedback } from "#lib/model/copyFeedback.svelte.ts";
-  import { BEST_COPY_MODE_OPTIONS, updateSettings, type Settings } from "#lib/data/settings.ts";
-  import { errorStore } from "#lib/stores/errorStore.svelte.ts";
+  import { BEST_COPY_MODE_OPTIONS, type Settings } from "#lib/data/settings.ts";
   import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
   import { t } from "#lib/i18n/index.ts";
   import { warnCode } from "#lib/errors/logCode.ts";
@@ -63,6 +63,7 @@
     onnextgroup,
     hasPrevGroup = false,
     hasNextGroup = false,
+    bulkSelectionCount = 0,
     singlePane = undefined,
     resolveThumbnailUrl,
     fetchThumbnail,
@@ -84,6 +85,7 @@
     onnextgroup?: () => void;
     hasPrevGroup?: boolean;
     hasNextGroup?: boolean;
+    bulkSelectionCount?: number;
     singlePane?: boolean;
     resolveThumbnailUrl?: (fileId: number, revision?: string, timestampMs?: number) => string | null;
     fetchThumbnail?: (fileId: number, signal?: AbortSignal, revision?: string, timestampMs?: number) => Promise<string | null>;
@@ -207,6 +209,13 @@
     } as ReadonlyMap<number, string>;
   });
 
+  let previewMode = $state<Settings["bestCopyMode"] | null>(null);
+  let manualSelectionDirty = $state(false);
+  let manualSelectionKeptNotice = $state(false);
+  let lightboxOpen = $state(false);
+  let lightboxView = $state<"side-by-side" | "single">("side-by-side");
+  let lightboxSide = $state<"left" | "right">("left");
+
   let selected = $state(untrack(() => initialSelection()));
   let diffOnly = $state(false);
   let mode = $state<DeleteMode>("trash");
@@ -261,9 +270,12 @@
   $effect.pre(() => {
     if (group.groupId !== openGroupId) {
       openGroupId = group.groupId;
+      previewMode = null;
+      manualSelectionDirty = false;
+      manualSelectionKeptNotice = false;
+      lightboxOpen = false;
       selected = initialSelection();
       mode = "trash";
-      modeSavedNotice = false;
       revealRequest++;
       revealError = null;
       deleteError = null;
@@ -324,7 +336,12 @@
     };
   });
 
-  const activeMode = $derived(settingsStore.current.bestCopyMode ?? "archival");
+  const defaultMode = $derived(settingsStore.current.bestCopyMode ?? "archival");
+  const defaultModeLabel = $derived.by(() => {
+    const opt = BEST_COPY_MODE_OPTIONS.find((o) => o.value === defaultMode);
+    return opt ? t(opt.labelKey) : defaultMode;
+  });
+  const activeMode = $derived(previewMode ?? defaultMode);
   const modeBestIds = $derived(resolveAllModeBestIds(group, activeMode));
   const bestId = $derived(modeBestIds[activeMode]);
   const ordered = $derived(membersByQuality(group, activeMode));
@@ -432,6 +449,8 @@
   let evidenceImageFailed = $state(false);
   let evidenceRetry = $state(0);
   const exactGroup = $derived(group.trust === "EXACT" && (!cluster || cluster.members.every((member) => member.trust === "EXACT" && member.groupId === cluster.members[0]?.groupId)));
+  const hasOverlapPerspective = $derived(perspective !== null);
+  const canSwitchSceneTarget = $derived(!exactGroup && !hasOverlapPerspective && group.members.length > 2);
   const isPossibleOnly = $derived(group.trust === "POSSIBLE" && (!cluster || cluster.members.every((member) => member.trust === "POSSIBLE")));
   const memberPaths = $derived(group.members.map((m) => m.path));
   const evidenceLoading = delayedFlag(() => evidencePending);
@@ -491,35 +510,67 @@
   );
 
 
-  let modeChangeRequestId = 0;
-  let confirmedBestCopyMode: Settings["bestCopyMode"] | null = null;
-  /** The criterion here is the library-wide setting and reselects the files to delete; say both. */
-  let modeSavedNotice = $state(false);
-
-  async function handleModeChange(newMode: Settings["bestCopyMode"]): Promise<void> {
-    const requestId = ++modeChangeRequestId;
-    if (confirmedBestCopyMode === null) {
-      confirmedBestCopyMode = settingsStore.current.bestCopyMode;
+  function handleModeChange(newMode: Settings["bestCopyMode"]): void {
+    previewMode = newMode === defaultMode ? null : newMode;
+    if (manualSelectionDirty) {
+      manualSelectionKeptNotice = true;
+    } else {
+      selected = initialSelection(newMode);
+      manualSelectionKeptNotice = false;
     }
-    settingsStore.update({ ...settingsStore.current, bestCopyMode: newMode });
-    selected = initialSelection(newMode);
-    try {
-      const saved = await updateSettings((fresh) => ({ ...fresh, bestCopyMode: newMode }));
-      confirmedBestCopyMode = saved.bestCopyMode;
-      if (requestId === modeChangeRequestId) {
-        settingsStore.update(saved);
-        confirmedBestCopyMode = null;
-        modeSavedNotice = true;
+  }
+
+  function reapplyPolicySelection(): void {
+    selected = initialSelection(activeMode);
+    manualSelectionDirty = false;
+    manualSelectionKeptNotice = false;
+  }
+
+  function openLightbox(side: "left" | "right"): void {
+    if (evidencePending) return;
+    lightboxSide = side;
+    lightboxView = "side-by-side";
+    lightboxOpen = true;
+  }
+
+  function flipLightboxSide(): void {
+    if (lightboxView === "side-by-side") {
+      lightboxView = "single";
+      lightboxSide = lightboxSide === "left" ? "right" : "left";
+    } else {
+      lightboxSide = lightboxSide === "left" ? "right" : "left";
+    }
+  }
+
+  function handleLightboxKeydown(event: KeyboardEvent): void {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      if (lightboxView === "single") {
+        lightboxSide = lightboxSide === "left" ? "right" : "left";
+      } else {
+        lightboxView = "single";
+        lightboxSide = "left";
       }
-    } catch (err) {
-      if (requestId === modeChangeRequestId) {
-        const rollbackMode = confirmedBestCopyMode ?? settingsStore.current.bestCopyMode;
-        confirmedBestCopyMode = null;
-        settingsStore.update({ ...settingsStore.current, bestCopyMode: rollbackMode });
-        selected = initialSelection(rollbackMode);
-        modeSavedNotice = false;
+      return;
+    }
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      if (lightboxView === "single") {
+        lightboxSide = lightboxSide === "right" ? "left" : "right";
+      } else {
+        lightboxView = "single";
+        lightboxSide = "right";
       }
-      errorStore.reportError(err);
+      return;
+    }
+    if (event.key === " ") {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("button") && !target.closest('[data-testid="lightbox-flip"]')) {
+        return;
+      }
+      event.preventDefault();
+      flipLightboxSide();
     }
   }
 
@@ -535,6 +586,8 @@
       next.add(fileId);
     }
     selected = next;
+    manualSelectionDirty = true;
+    manualSelectionKeptNotice = false;
   }
 
   /** Keep only `keepFileId` by selecting every other copy and opening the standard confirmation dialog. */
@@ -652,21 +705,34 @@
         <p class="relation__detail">{relation.detail}</p>
       </div>
       <div class="relation__mode">
-        <label class="relation__mode-label" for="compare-best-mode">{t("options.best_copy_policy_label")}</label>
+        <label class="relation__mode-label" for="compare-best-mode">{t("compare.policy_preview_label")}</label>
         <select
           id="compare-best-mode"
           class="input relation__mode-select"
           value={activeMode}
-          onchange={(e) => void handleModeChange(e.currentTarget.value as Settings["bestCopyMode"])}
+          onchange={(e) => handleModeChange(e.currentTarget.value as Settings["bestCopyMode"])}
         >
           {#each BEST_COPY_MODE_OPTIONS as opt (opt.value)}
             <option value={opt.value}>{t(opt.labelKey)}</option>
           {/each}
         </select>
-        {#if modeSavedNotice}
-          <p class="relation__mode-note" role="status" data-testid="best-mode-saved">
-            {t("compare.best_mode_saved")}
+        {#if previewMode !== null}
+          <p class="relation__mode-note" role="status" data-testid="best-mode-preview-hint">
+            {t("compare.policy_preview_hint", { defaultLabel: defaultModeLabel })}
           </p>
+        {/if}
+        {#if manualSelectionKeptNotice}
+          <div class="relation__mode-manual" role="status" data-testid="policy-manual-notice">
+            <span>{t("compare.policy_manual_kept")}</span>
+            <button
+              type="button"
+              class="chip-btn"
+              data-testid="policy-reapply-selection"
+              onclick={reapplyPolicySelection}
+            >
+              {t("compare.policy_reapply_btn")}
+            </button>
+          </div>
         {/if}
       </div>
     </div>
@@ -677,12 +743,14 @@
             class="btn btn--outline"
             type="button"
             title={d.title()}
-            aria-keyshortcuts={d.key}
+            aria-keyshortcuts={bulkSelectionCount > 0 ? undefined : d.key}
             disabled={deciding}
             onclick={() => decide(d.value)}
           >
             {d.value === "keep_both" && group.members.length === 2 ? t("compare.decide_keep_both_two") : d.label()}
-            <kbd class="decide__key" aria-hidden="true">{d.key}</kbd>
+            {#if bulkSelectionCount === 0}
+              <kbd class="decide__key" aria-hidden="true">{d.key}</kbd>
+            {/if}
           </button>
         {/each}
         {#if cluster?.reviewStatus && cluster.reviewStatus !== "UNREVIEWED"}
@@ -691,6 +759,11 @@
           </button>
         {/if}
       </div>
+      {#if bulkSelectionCount > 0}
+        <p class="compare__shortcut-scope" data-testid="compare-shortcut-scope">
+          {t("compare.shortcut_scope_bulk", { count: formatNumber(bulkSelectionCount) })}
+        </p>
+      {/if}
     {/if}
   </div>
 
@@ -731,19 +804,28 @@
         <p class="evidence__alignment">{t("compare.alignment_scenes", { matched: evidence.alignment.matchedScenes, total: evidence.alignment.clipScenes })}</p>
       {/if}
       <div class="evidence__frames">
-        {#each [{ member: bestMember, side: evidence?.left, name: "left" }, { member: comparisonMember, side: evidence?.right, name: "right" }] as item (item.name)}
+        {#each [{ member: bestMember, side: evidence?.left, name: "left" as const }, { member: comparisonMember, side: evidence?.right, name: "right" as const }] as item (item.name)}
           <figure data-testid={`comparison-frame-${item.name}`}>
             {#if evidencePending}
               <div class="evidence__placeholder" aria-hidden="true"></div>
             {:else}
-            {#key `${evidenceRetry}:${item.member.fileId}:${item.side?.thumbnailRevision ?? item.member.thumbnailRevision}:${item.side?.timestampMs ?? "representative"}`}
-            <Thumbnail src={item.side ? null : item.member.thumbnailUrl} fileId={item.member.fileId}
-              revision={item.side?.thumbnailRevision ?? item.member.thumbnailRevision}
-              timestampMs={item.side?.timestampMs} {resolveThumbnailUrl} {fetchThumbnail}
-              failureText={item.side ? t("compare.evidence_image_error") : undefined}
-              onfail={() => (evidenceImageFailed = true)}
-              alt={t("compare.thumb_alt", { fileId: item.member.fileId })} />
-            {/key}
+            <button
+              type="button"
+              class="evidence__frame-btn"
+              data-testid={`evidence-zoom-${item.name}`}
+              title={t("compare.evidence_zoom_title")}
+              aria-label={t("compare.evidence_zoom_aria", { name: fileName(item.member.path) })}
+              onclick={() => openLightbox(item.name)}
+            >
+              {#key `${evidenceRetry}:${item.member.fileId}:${item.side?.thumbnailRevision ?? item.member.thumbnailRevision}:${item.side?.timestampMs ?? "representative"}`}
+              <Thumbnail src={item.side ? null : item.member.thumbnailUrl} fileId={item.member.fileId}
+                revision={item.side?.thumbnailRevision ?? item.member.thumbnailRevision}
+                timestampMs={item.side?.timestampMs} {resolveThumbnailUrl} {fetchThumbnail}
+                failureText={item.side ? t("compare.evidence_image_error") : undefined}
+                onfail={() => (evidenceImageFailed = true)}
+                alt={t("compare.thumb_alt", { fileId: item.member.fileId })} />
+              {/key}
+            </button>
             {/if}
             <figcaption>
               <span class="evidence__filename" translate="no" title={item.member.path}>{fileName(item.member.path)}</span>
@@ -783,8 +865,11 @@
     {#each pagedMembers as member (member.fileId)}
       {@const isBest = !isPossibleOnly && member.fileId === bestId}
       {@const altBadges = isPossibleOnly ? [] : getAltBadges(member.fileId)}
-      {@const isFocused = member.fileId === selectedMemberId}
+      {@const isFocused = hasOverlapPerspective && member.fileId === selectedMemberId}
       {@const isComparingRight = !exactGroup && comparisonMember?.fileId === member.fileId}
+      {@const canFocusOverlap = hasOverlapPerspective}
+      {@const canSwitchCompare = canSwitchSceneTarget && member.fileId !== bestId}
+      {@const isInteractiveMedia = canFocusOverlap || canSwitchCompare}
       {@const fileConflict = conflictsByFileId.get(member.fileId)}
       {@const ownGroupId = cluster ? (clusterGroupByFileId.get(member.fileId) ?? group.groupId) : group.groupId}
       {@const extraSimilarCount = extraSimilarByFileId.get(member.fileId) ?? 0}
@@ -796,15 +881,19 @@
         class:member--best={isBest}
         class:member--focused={isFocused}
       >
-        
+        {#if isInteractiveMedia}
         <button
           type="button"
           class="member__focus"
-          aria-pressed={isFocused}
-          title={t("compare.focus_title")}
+          aria-pressed={canFocusOverlap ? isFocused : isComparingRight}
+          title={canFocusOverlap ? t("compare.focus_title") : t("compare.compare_scene_title")}
           onclick={() => selectMember(member.fileId)}
         >
-          <span class="sr-only">{t("compare.focus_aria", { name: fileName(member.path) })}</span>
+          <span class="sr-only">
+            {canFocusOverlap
+              ? t("compare.focus_aria", { name: fileName(member.path) })
+              : t("compare.compare_scene_aria", { name: fileName(member.path) })}
+          </span>
           <span class="member__thumb">
             <Thumbnail
               src={member.thumbnailUrl}
@@ -828,6 +917,32 @@
             {/if}
           </span>
         </button>
+        {:else}
+        <div class="member__media">
+          <span class="member__thumb">
+            <Thumbnail
+              src={member.thumbnailUrl}
+              fileId={member.fileId}
+              revision={member.thumbnailRevision}
+              {resolveThumbnailUrl}
+              {fetchThumbnail}
+              alt={t("compare.thumb_alt", { fileId: member.fileId })}
+            />
+            {#if isBest}
+              <span class="member__bestflag">{t("compare.best_badge")}</span>
+            {:else if altBadges.length > 0}
+              <span class="member__altbadges">
+                {#each altBadges as badge (badge)}
+                  <span class="member__altbestflag">{badge}</span>
+                {/each}
+              </span>
+            {/if}
+            {#if isComparingRight}
+              <span class="member__comparing-flag" data-testid="member-comparing-badge">{t("compare.comparing_badge")}</span>
+            {/if}
+          </span>
+        </div>
+        {/if}
 
         <p class="member__preview-label" data-testid="representative-thumbnail-label">{t("compare.representative_image")}</p>
         <h3 class="member__name filename-ellipsis" translate="no" title={member.path}><span class="filename-ellipsis__stem">{memberNameParts.stem}</span>{memberNameParts.ext}</h3>
@@ -980,7 +1095,7 @@
         class="btn compare__delete-btn {mode === 'permanent' ? 'btn--danger' : 'btn--caution'}"
         type="button"
         data-testid="compare-delete-trigger"
-        aria-keyshortcuts="Delete"
+        aria-keyshortcuts={bulkSelectionCount > 0 ? undefined : "Delete"}
         disabled={busy || !assessment.canProceed}
         title={mode === "permanent" ? t("compare.btn_permanent") : mode === "hard_link" || mode === "symbolic_link" ? t("compare.btn_link") : t("compare.btn_trash")}
         aria-label={deleteModeActionLabel(mode)}
@@ -991,6 +1106,109 @@
       </button>
     </div>
   </footer>
+
+  {#if bestMember && comparisonMember && !exactGroup}
+    {@const leftFrame = { member: bestMember, side: evidence?.left, name: "left" as const }}
+    {@const rightFrame = { member: comparisonMember, side: evidence?.right, name: "right" as const }}
+    {@const visibleLightboxFrames =
+      lightboxView === "side-by-side"
+        ? [leftFrame, rightFrame]
+        : [lightboxSide === "left" ? leftFrame : rightFrame]}
+    <ModalDialog
+      bind:open={lightboxOpen}
+      titleId="evidence-lightbox-title"
+      class="evidence-lightbox"
+      testId="evidence-lightbox"
+      onkeydown={handleLightboxKeydown}
+    >
+      <div class="lightbox__head">
+        <h2 id="evidence-lightbox-title" class="lightbox__title">{t("compare.evidence_heading")}</h2>
+        <div class="lightbox__controls">
+          <div class="lightbox__modes" role="group" aria-label={t("compare.evidence_heading")}>
+            <button
+              type="button"
+              class="btn btn--outline lightbox__mode-btn"
+              class:lightbox__mode-btn--active={lightboxView === "side-by-side"}
+              aria-pressed={lightboxView === "side-by-side"}
+              data-testid="lightbox-mode-side"
+              onclick={() => (lightboxView = "side-by-side")}
+            >
+              {t("compare.lightbox_side_by_side")}
+            </button>
+            <button
+              type="button"
+              class="btn btn--outline lightbox__mode-btn"
+              class:lightbox__mode-btn--active={lightboxView === "single"}
+              aria-pressed={lightboxView === "single"}
+              data-testid="lightbox-mode-single"
+              onclick={() => (lightboxView = "single")}
+            >
+              {t("compare.lightbox_single")}
+            </button>
+          </div>
+          <button
+            type="button"
+            class="btn btn--outline lightbox__flip-btn"
+            data-initial-focus
+            data-testid="lightbox-flip"
+            onclick={flipLightboxSide}
+          >
+            <Icon name="chevron-left" />
+            <span>{t("compare.lightbox_flip")}</span>
+            <Icon name="chevron-right" />
+          </button>
+          <button
+            type="button"
+            class="btn btn--ghost"
+            data-testid="lightbox-close"
+            onclick={() => (lightboxOpen = false)}
+          >
+            {t("compare.close_btn")}
+          </button>
+        </div>
+      </div>
+
+      <div
+        class="lightbox__stage"
+        class:lightbox__stage--single={lightboxView === "single"}
+        data-testid="lightbox-stage"
+      >
+        {#each visibleLightboxFrames as item (item.name)}
+          <figure class="lightbox__figure" data-testid={`lightbox-frame-${item.name}`}>
+            {#key `lb:${evidenceRetry}:${item.member.fileId}:${item.side?.thumbnailRevision ?? item.member.thumbnailRevision}:${item.side?.timestampMs ?? "representative"}`}
+            <Thumbnail
+              src={item.side ? null : item.member.thumbnailUrl}
+              fileId={item.member.fileId}
+              revision={item.side?.thumbnailRevision ?? item.member.thumbnailRevision}
+              timestampMs={item.side?.timestampMs}
+              {resolveThumbnailUrl}
+              {fetchThumbnail}
+              failureText={item.side ? t("compare.evidence_image_error") : undefined}
+              alt={t("compare.thumb_alt", { fileId: item.member.fileId })}
+            />
+            {/key}
+            <figcaption class="lightbox__caption">
+              <span class="lightbox__badge">
+                {item.name === "left" ? t("compare.lightbox_prev") : t("compare.lightbox_next")}
+              </span>
+              <span class="lightbox__filename" translate="no" title={item.member.path}>
+                {fileName(item.member.path)}
+              </span>
+              {#if item.side}
+                <span class="evidence__time">
+                  {sceneTime(item.side.timestampMs)}{#if evidence?.alignment}–{sceneTime(item.name === "left" ? evidence.alignment.leftEndMs : evidence.alignment.rightEndMs)}{/if}
+                </span>
+              {:else}
+                <span>{t("compare.representative_image")}</span>
+              {/if}
+            </figcaption>
+          </figure>
+        {/each}
+      </div>
+
+      <p class="lightbox__hint">{t("compare.lightbox_hint")}</p>
+    </ModalDialog>
+  {/if}
 
   <DeleteDialog
     bind:open={dialogOpen}
@@ -1013,7 +1231,124 @@
   .evidence__alignment { margin: 4px 0 8px; color: var(--color-info-text); font-size: var(--type-caption-size); }
   .evidence__frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; }
   .evidence figure { margin: 0; min-width: 0; }
+  .evidence__frame-btn {
+    display: block;
+    width: 100%;
+    padding: 0;
+    margin: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-lg);
+    background: none;
+    cursor: zoom-in;
+    transition: border-color 150ms ease-out;
+  }
+  .evidence__frame-btn:hover {
+    border-color: var(--color-hairline-strong);
+  }
   .evidence figure :global(.thumb) { max-height: 148px; }
+  :global(dialog.evidence-lightbox) {
+    width: min(1120px, calc(100% - var(--space-md) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    max-height: calc(100dvh - var(--space-md) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    padding: clamp(var(--space-xs), 2.5vw, var(--space-sm));
+    gap: var(--space-xs);
+  }
+  .lightbox__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-xxs) var(--space-xs);
+  }
+  .lightbox__title {
+    margin: 0;
+    font-size: var(--type-title-md-size);
+    font-weight: var(--font-weight-strong);
+  }
+  .lightbox__controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xxs);
+  }
+  .lightbox__modes {
+    display: inline-flex;
+    gap: var(--space-xxxs);
+  }
+  .lightbox__mode-btn,
+  .lightbox__flip-btn {
+    min-height: 32px;
+    padding: 4px 10px;
+    font-size: var(--type-caption-size);
+  }
+  .lightbox__mode-btn--active {
+    background: var(--color-canvas-elevated);
+    box-shadow: inset 0 0 0 2px var(--color-selection-ring);
+    border-color: transparent;
+  }
+  .lightbox__stage {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-xs);
+    min-width: 0;
+  }
+  .lightbox__stage--single {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lightbox__figure {
+    margin: 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xxs);
+  }
+  .lightbox__figure :global(.thumb) {
+    max-height: 66dvh;
+    background: var(--color-canvas);
+  }
+  .lightbox__figure :global(.thumb__img) {
+    object-fit: contain;
+  }
+  .lightbox__caption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xxs);
+    font-size: var(--type-body-sm-size);
+    color: var(--color-body);
+  }
+  .lightbox__badge {
+    padding: 1px 6px;
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--color-hairline-strong);
+    background: var(--color-canvas-soft);
+    color: var(--color-ink);
+    font-size: var(--type-caption-size);
+    font-weight: var(--font-weight-strong);
+    white-space: nowrap;
+  }
+  .lightbox__filename {
+    flex: 1 1 160px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-ink);
+  }
+  .lightbox__hint {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: var(--type-caption-size);
+    text-align: center;
+  }
+  @media (max-width: 720px) {
+    .lightbox__stage {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .lightbox__mode-btn,
+    .lightbox__flip-btn {
+      min-block-size: 44px;
+    }
+  }
   .evidence figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-xxxs) var(--space-xs); margin-top: 6px; color: var(--color-muted-soft); font-size: var(--type-caption-size); min-width: 0; }
   .evidence__filename { min-width: 0; flex: 1 1 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .evidence__alignment { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
@@ -1175,6 +1510,11 @@
   }
   
 
+  .member__media {
+    display: block;
+    width: 100%;
+    border-radius: var(--radius-lg);
+  }
   .member__focus {
     display: block;
     width: 100%;
@@ -1357,6 +1697,20 @@
     margin: 0;
     font-size: var(--type-caption-size);
     color: var(--color-muted);
+  }
+  .relation__mode-manual {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-xxs);
+    font-size: var(--type-caption-size);
+    color: var(--color-info-text);
+  }
+  .compare__shortcut-scope {
+    margin: var(--space-xxxs) 0 0;
+    font-size: var(--type-caption-size);
+    color: var(--color-info-text);
   }
   .relation__mode-select {
     padding: var(--space-xxxs) var(--space-xs);

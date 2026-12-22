@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CommandPalette from "./CommandPalette.svelte";
 import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
 import { progressStore } from "#lib/stores/progressStore.svelte.ts";
+import { errorStore } from "#lib/stores/errorStore.svelte.ts";
 import * as settingsModule from "#lib/data/settings.ts";
 import * as rpcModule from "#lib/ipc/rpc.ts";
 
@@ -28,6 +29,7 @@ describe("CommandPalette", () => {
     mockGoto.mockResolvedValue(undefined);
     settingsStore.reset();
     progressStore.clearSnapshot();
+    errorStore.dismissAll();
   });
 
   afterEach(() => {
@@ -58,10 +60,10 @@ describe("CommandPalette", () => {
     expect(searchCmd).toHaveTextContent("#102");
 
     await fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(mockGoto).toHaveBeenCalledWith("/?q=%23102"));
+    await waitFor(() => expect(mockGoto).toHaveBeenCalledWith("/?q=%23102&review=ALL"));
   });
 
-  it("switches keep policy and persists via updateSettings", async () => {
+  it("switches keep policy, persists via updateSettings, and shows a success toast", async () => {
     const updateSpy = vi
       .spyOn(settingsModule, "updateSettings")
       .mockImplementation(async (updater) => updater(settingsStore.current));
@@ -71,9 +73,12 @@ describe("CommandPalette", () => {
 
     await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
     expect(settingsStore.current.bestCopyMode).toBe("max_quality");
+    expect(errorStore.notices).toHaveLength(1);
+    expect(errorStore.notices[0].severity).toBe("success");
+    expect(errorStore.notices[0].message).toContain("최고 화질 우선");
   });
 
-  it("invokes rescanDirectory for registered folders", async () => {
+  it("invokes rescanDirectory for registered folders and shows a success toast", async () => {
     settingsStore.update({
       ...settingsStore.current,
       scanFolders: ["/synthetic/a", "/synthetic/b"],
@@ -88,9 +93,11 @@ describe("CommandPalette", () => {
     expect(rescanSpy).toHaveBeenNthCalledWith(1, "/synthetic/a");
     expect(rescanSpy).toHaveBeenNthCalledWith(2, "/synthetic/b");
     expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(errorStore.notices).toHaveLength(1);
+    expect(errorStore.notices[0].message).toContain("2개 폴더");
   });
 
-  it("triggers indexing start/pause command", async () => {
+  it("triggers indexing start/pause command and shows a success toast", async () => {
     const runSpy = vi.spyOn(rpcModule, "runCommand").mockResolvedValue("ok");
     const refreshSpy = vi.spyOn(progressStore, "refreshAfterControl").mockResolvedValue(undefined);
 
@@ -99,5 +106,7 @@ describe("CommandPalette", () => {
 
     await waitFor(() => expect(runSpy).toHaveBeenCalledWith("start"));
     expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(errorStore.notices).toHaveLength(1);
+    expect(errorStore.notices[0].severity).toBe("success");
   });
 });

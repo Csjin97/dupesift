@@ -36,6 +36,7 @@
   import { normalizeError } from "#lib/errors/normalizeError.ts";
   import { formatNumber } from "#lib/model/format.ts";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
+  import Icon from "#lib/components/Icon.svelte";
   import "#lib/components/options/options-shared.css";
   import OptionsSecuritySection from "#lib/components/options/OptionsSecuritySection.svelte";
   import OptionsInfoSection from "#lib/components/options/OptionsInfoSection.svelte";
@@ -68,9 +69,11 @@
   let loadFailed = $state(false);
   // 빠른 조회에 "불러오는 중"이 깜빡이지 않게 늦게 띄운다(DESIGN.md "상태 화면").
   const showLoading = delayedFlag(() => !loaded && !loadFailed);
+  const SAVE_STATUS_DISMISS_MS = 3500;
   let saveState = $state<"idle" | "saving" | "saved" | "error">("idle");
   let saveNotice = $state("");
   let saveError = $state("");
+  let saveDismissTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingSaveCount = $state(0);
   const saving = $derived(pendingSaveCount > 0);
   let saveGeneration = 0;
@@ -224,12 +227,14 @@
       const next = await loadSettings();
       if (!mounted || gen !== settingsLoadGen) return;
       apply(next);
+      clearSaveDismissTimer();
       saveState = "idle";
       saveNotice = "";
       saveError = "";
     } catch (err) {
       if (!mounted || gen !== settingsLoadGen) return;
       loadFailed = true;
+      clearSaveDismissTimer();
       saveState = "error";
       saveNotice = "";
       saveError = t("options.load_error", { error: normalizeError(err).message });
@@ -249,10 +254,30 @@
     return () => {
       mounted = false;
       settingsLoadGen += 1;
+      clearSaveDismissTimer();
     };
   });
 
+  function clearSaveDismissTimer(): void {
+    if (saveDismissTimer !== null) {
+      clearTimeout(saveDismissTimer);
+      saveDismissTimer = null;
+    }
+  }
+
+  function scheduleSaveDismiss(): void {
+    clearSaveDismissTimer();
+    saveDismissTimer = setTimeout(() => {
+      saveDismissTimer = null;
+      if (saveState === "saved" && pendingSaveCount === 0) {
+        saveState = "idle";
+        saveNotice = "";
+      }
+    }, SAVE_STATUS_DISMISS_MS);
+  }
+
   function beginSave(): number {
+    clearSaveDismissTimer();
     pendingSaveCount += 1;
     saveState = "saving";
     saveNotice = "";
@@ -264,10 +289,12 @@
     pendingSaveCount = Math.max(0, pendingSaveCount - 1);
     if (pendingSaveCount === 0 && gen === saveGeneration) {
       saveState = "saved";
+      scheduleSaveDismiss();
     }
   }
 
   function finishSaveError(gen: number, message: string): void {
+    clearSaveDismissTimer();
     pendingSaveCount = Math.max(0, pendingSaveCount - 1);
     saveState = "error";
     saveError = message;
@@ -465,6 +492,7 @@
     saveState = "saved";
     saveError = "";
     saveNotice = message;
+    scheduleSaveDismiss();
   }
 
   const DEFAULT_SECTION = "library";
@@ -513,10 +541,28 @@
 
   let activeSection = $state<SettingsSectionId>(initialSectionFromLocation());
   let isHorizontalTabs = $state(false);
+  let tabsCanScrollStart = $state(false);
+  let tabsCanScrollEnd = $state(false);
   let optionsScrollEl: HTMLDivElement | null = $state(null);
   let tablistEl: HTMLDivElement | null = $state(null);
   let cardsEl: HTMLDivElement | null = $state(null);
   let pendingSelfHash: string | null = null;
+
+  function syncTabsScrollHints(): void {
+    if (!tablistEl || !isHorizontalTabs) {
+      tabsCanScrollStart = false;
+      tabsCanScrollEnd = false;
+      return;
+    }
+    const maxScroll = tablistEl.scrollWidth - tablistEl.clientWidth;
+    if (maxScroll <= 1) {
+      tabsCanScrollStart = false;
+      tabsCanScrollEnd = false;
+      return;
+    }
+    tabsCanScrollStart = tablistEl.scrollLeft > 2;
+    tabsCanScrollEnd = tablistEl.scrollLeft < maxScroll - 2;
+  }
 
   const activeSectionMeta = $derived(
     SETTINGS_SECTIONS.find((s) => s.id === activeSection) ?? SETTINGS_SECTIONS[0],
@@ -708,13 +754,15 @@
       } else if (typeof window.matchMedia === "function") {
         isHorizontalTabs = window.matchMedia("(max-width: 720px)").matches;
       }
+      syncTabsScrollHints();
     };
     syncOrientation();
 
     let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined" && optionsScrollEl) {
+    if (typeof ResizeObserver !== "undefined") {
       resizeObserver = new ResizeObserver(syncOrientation);
-      resizeObserver.observe(optionsScrollEl);
+      if (optionsScrollEl) resizeObserver.observe(optionsScrollEl);
+      if (tablistEl) resizeObserver.observe(tablistEl);
     }
 
     if (window.location.hash) {
@@ -723,12 +771,14 @@
     window.addEventListener("hashchange", onHashChange);
     window.addEventListener("popstate", onPopState);
     cardsEl?.addEventListener("beforematch", onBeforeMatch);
+    tablistEl?.addEventListener("scroll", syncTabsScrollHints, { passive: true });
 
     return () => {
       resizeObserver?.disconnect();
       window.removeEventListener("hashchange", onHashChange);
       window.removeEventListener("popstate", onPopState);
       cardsEl?.removeEventListener("beforematch", onBeforeMatch);
+      tablistEl?.removeEventListener("scroll", syncTabsScrollHints);
     };
   });
 </script>
@@ -763,25 +813,29 @@
   </div>
 
   <div class="settings-layout">
-    <div
-      class="settings-nav"
-      role="tablist"
-      aria-label={t("options.nav_label")}
-      aria-orientation={isHorizontalTabs ? "horizontal" : "vertical"}
-      bind:this={tablistEl}
-    >
-      {#each SETTINGS_SECTIONS as sec, idx (sec.id)}
-        <button
-          type="button"
-          role="tab"
-          id="tab-{sec.id}"
-          class="settings-nav__tab"
-          aria-selected={activeSection === sec.id}
-          tabindex={activeSection === sec.id ? 0 : -1}
-          onclick={() => selectSection(sec.id, { updateHistory: "push" })}
-          onkeydown={(e) => onTabKeydown(e, idx)}
-        >{t(sec.key)}</button>
-      {/each}
+    <div class="settings-nav-wrap">
+      <div
+        class="settings-nav"
+        class:settings-nav--more-start={isHorizontalTabs && tabsCanScrollStart}
+        class:settings-nav--more-end={isHorizontalTabs && tabsCanScrollEnd}
+        role="tablist"
+        aria-label={t("options.nav_label")}
+        aria-orientation={isHorizontalTabs ? "horizontal" : "vertical"}
+        bind:this={tablistEl}
+      >
+        {#each SETTINGS_SECTIONS as sec, idx (sec.id)}
+          <button
+            type="button"
+            role="tab"
+            id="tab-{sec.id}"
+            class="settings-nav__tab"
+            aria-selected={activeSection === sec.id}
+            tabindex={activeSection === sec.id ? 0 : -1}
+            onclick={() => selectSection(sec.id, { updateHistory: "push" })}
+            onkeydown={(e) => onTabKeydown(e, idx)}
+          >{t(sec.key)}</button>
+        {/each}
+      </div>
     </div>
     <div class="options__content" aria-busy={!loaded}>
       {#if loadFailed}
@@ -841,8 +895,8 @@
                   <div class="opt-list__actions">
                     <button class="btn btn--ghost" type="button" disabled={rescanBusy || saving || resettingLibrary} onclick={() => void requestRescan([folder], false)}>{t("options.rescan_btn")}</button>
                     <button class="btn btn--ghost" type="button" disabled={rescanBusy || saving || resettingLibrary} onclick={() => void requestRescan([folder], true)}>{t("options.rescan_force_btn")}</button>
-                    <button class="btn btn--ghost" type="button" disabled={resettingLibrary}
-                      onclick={() => { removeTarget = folder; removeOpen = true; }}>{t("options.remove_folder")}</button>
+                    <button class="btn btn--ghost opt-btn-caution" type="button" disabled={resettingLibrary}
+                      onclick={() => { removeTarget = folder; removeOpen = true; }}><Icon name="close" />{t("options.remove_folder")}</button>
                   </div>
                 </li>
               {/each}
@@ -1251,13 +1305,14 @@
               <small>{t("options.bg_start_on_boot_hint")}</small>
             </span>
           </label>
-          <div class="opt-row">
+          <div class="opt-row opt-row--danger-zone">
             <button
-              class="btn btn--outline"
+              class="btn btn--caution"
               type="button"
               data-testid="options-shutdown-server"
               onclick={() => shutdownStore.request()}
             >
+              <Icon name="power" />
               {t("options.shutdown_server_btn")}
             </button>
           </div>
@@ -1327,6 +1382,14 @@
     margin-top: var(--space-xxs);
     padding-top: var(--space-xs);
     border-top: 1px solid var(--color-hairline);
+  }
+  .opt-btn-caution {
+    color: var(--color-warning-text);
+  }
+  .opt-btn-caution:not(:disabled):hover {
+    color: var(--color-warning-text);
+    background: var(--color-warning-bg);
+    border-color: var(--color-warning-border);
   }
   .opt-list__actions {
     display: flex;
@@ -1415,16 +1478,19 @@
     width: min(1120px, 100%);
     margin: 0 auto;
   }
-  .settings-nav {
+  .settings-nav-wrap {
     position: sticky;
     top: var(--space-sm);
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-xl);
+    background: var(--color-canvas-soft);
+    min-width: 0;
+  }
+  .settings-nav {
     display: flex;
     flex-direction: column;
     gap: var(--space-xxxs);
     padding: var(--space-xs);
-    border: 1px solid var(--color-hairline);
-    border-radius: var(--radius-xl);
-    background: var(--color-canvas-soft);
     min-width: 0;
   }
   .settings-nav__tab {
@@ -1703,23 +1769,52 @@
       grid-template-columns: minmax(0, 1fr);
       gap: var(--space-xs);
     }
-    .settings-nav {
+    .settings-nav-wrap {
       position: sticky;
       top: 0;
       z-index: 10;
+      border-radius: var(--radius-lg);
+      max-width: 100%;
+      overflow: hidden;
+    }
+    .settings-nav {
+      --tab-fade-start: 0px;
+      --tab-fade-end: 0px;
       flex-direction: row;
       flex-wrap: nowrap;
       align-items: center;
       gap: var(--space-xxxs);
       padding: 6px;
-      border-radius: var(--radius-lg);
       max-width: 100%;
       overflow-x: auto;
       overflow-y: hidden;
       overscroll-behavior-x: contain;
       scroll-snap-type: inline proximity;
-      scroll-padding-inline: var(--space-xs);
+      scroll-padding-inline: 2.25rem;
       scrollbar-width: none;
+    }
+    .settings-nav--more-start {
+      --tab-fade-start: 2.25rem;
+    }
+    .settings-nav--more-end {
+      --tab-fade-end: 2.25rem;
+    }
+    .settings-nav--more-start,
+    .settings-nav--more-end {
+      mask-image: linear-gradient(
+        to right,
+        transparent 0,
+        black var(--tab-fade-start),
+        black calc(100% - var(--tab-fade-end)),
+        transparent 100%
+      );
+      -webkit-mask-image: linear-gradient(
+        to right,
+        transparent 0,
+        black var(--tab-fade-start),
+        black calc(100% - var(--tab-fade-end)),
+        transparent 100%
+      );
     }
     .settings-nav::-webkit-scrollbar {
       display: none;
@@ -1749,8 +1844,6 @@
     .opt-advanced summary {
       padding-block: 10px;
     }
-  }
-  @media (pointer: coarse) {
     .settings-nav__tab {
       min-block-size: 44px;
     }

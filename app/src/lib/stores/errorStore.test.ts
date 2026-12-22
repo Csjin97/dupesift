@@ -113,4 +113,26 @@ describe("errorStore", () => {
     const [a, b] = errorStore.errors;
     expect(a.id).not.toBe(b.id);
   });
+
+  it("auto-dismisses status notices after duration and supports pause/resume", async () => {
+    const { vi } = await import("vitest");
+    vi.useFakeTimers();
+    try {
+      const id = errorStore.notify("완료되었습니다.", { severity: "success", durationMs: 2000 });
+      expect(errorStore.notices).toHaveLength(1);
+      expect(errorStore.notices[0]).toMatchObject({ id, message: "완료되었습니다.", severity: "success" });
+
+      errorStore.pauseNotice(id);
+      vi.advanceTimersByTime(5000);
+      expect(errorStore.notices).toHaveLength(1);
+
+      errorStore.resumeNotice(id);
+      vi.advanceTimersByTime(1999);
+      expect(errorStore.notices).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(errorStore.notices).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

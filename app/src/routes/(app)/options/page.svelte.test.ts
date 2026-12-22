@@ -1085,4 +1085,35 @@ describe("Options page log level persistence & filter status", () => {
     });
     expect(infoPanel).not.toHaveAttribute("hidden");
   });
+
+  it("auto-dismisses saved status indicator after timeout while keeping error status persistent, and styles caution triggers", async () => {
+    vi.useFakeTimers();
+    try {
+      const wire = makeWireSettings({ scan_folders: ["/synthetic/movies"] });
+      mocks.invokeSafe.mockImplementation(async (cmd: string) => {
+        if (cmd === "get_settings" || cmd === "set_settings") return wire;
+        return [];
+      });
+
+      const { container } = render(Page);
+      await vi.advanceTimersByTimeAsync(50);
+
+      // Folder remove button and general server shutdown button carry caution styling.
+      const removeBtn = screen.getByRole("button", { name: t("options.remove_folder") });
+      expect(removeBtn).toHaveClass("opt-btn-caution");
+      const shutdownBtn = screen.getByTestId("options-shutdown-server");
+      expect(shutdownBtn).toHaveClass("btn--caution");
+
+      // Trigger a settings save -> save-status appears, then auto-dismisses after 3.5s.
+      const autoToggle = container.querySelector<HTMLInputElement>("#panel-general input[type='checkbox']")!;
+      await fireEvent.click(autoToggle);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(screen.getByTestId("save-status")).toHaveTextContent(t("options.saved_default"));
+
+      await vi.advanceTimersByTimeAsync(3600);
+      expect(screen.queryByTestId("save-status")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

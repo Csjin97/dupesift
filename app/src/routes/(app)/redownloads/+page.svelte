@@ -385,7 +385,7 @@
           </div>
           <div class="details">
             <strong translate="no" title={item.path}>{fileName(item.path)}</strong>
-            <span class="path" translate="no" title={item.path}>{item.path}</span>
+            <span class="path" translate="no" title={item.path}>{parentDir(item.path)}</span>
             <div class="meta-line">
               <span class="size num-unit">{formatBytes(item.sizeBytes)}</span>
               {#if item.deletedAt > 0}
@@ -523,8 +523,8 @@
     .page { padding-bottom: var(--space-sm); }
     header a { min-block-size: 44px; }
     .toolbar { padding: var(--space-xs); }
-    .toolbar-actions { flex-basis: 100%; }
-    .toolbar-actions button { flex: 1 1 140px; }
+    .toolbar-actions { flex-basis: 100%; gap: var(--space-xxs); }
+    .toolbar-actions button { flex: 1 1 auto; white-space: nowrap; padding-inline: 12px; }
     li:not(.dlg__row) { align-items: start; flex-wrap: wrap; gap: var(--space-xs); }
     .details { flex: 1 1 160px; }
     .row-actions { flex-basis: 100%; justify-content: flex-end; }

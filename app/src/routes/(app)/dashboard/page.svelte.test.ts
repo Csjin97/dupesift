@@ -316,7 +316,7 @@ it("U-M-02: clamps failedTasksLimit when failed count shrinks below the current 
   render(Dashboard);
 
   // Open failed tasks accordion (page 1)
-  await fireEvent.click(screen.getByRole("button", { name: /150/ }));
+  await fireEvent.click(screen.getByRole("button", { name: /실패 150건/ }));
   await screen.findByText(/fail_1\.mp4/);
 
   // Advance to page 2 (limit 200)
@@ -418,7 +418,7 @@ it("U-L-05: stops sequential retryFailures loop when dashboard unmounts", async 
   await progressStore.refresh();
   const { unmount } = render(Dashboard);
 
-  await fireEvent.click(screen.getByRole("button", { name: /2/ }));
+  await fireEvent.click(screen.getByRole("button", { name: /실패 2건/ }));
   await screen.findByText(/a\.mp4/);
   await fireEvent.click(screen.getByRole("button", { name: "현재 페이지 전체 재시도" }));
 
@@ -430,4 +430,37 @@ it("U-L-05: stops sequential retryFailures loop when dashboard unmounts", async 
   await new Promise((r) => setTimeout(r, 10));
 
   expect(rescanSpy).toHaveBeenCalledTimes(1);
+});
+
+it("turns the failed tile into an interactive button when failed > 0 that expands FailureAccordion and scrolls to it", async () => {
+  await publish(1);
+  render(Dashboard);
+
+  // When failed === 0, tile is a non-interactive div.
+  const tileZero = screen.getByTestId("dashboard-tile-failed");
+  expect(tileZero.tagName).toBe("DIV");
+
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0, running: 0, done: 2, failed: 2,
+    groupsRevision: 2, runState: "idle",
+  } satisfies ProgressSnapshot);
+  mocks.failedTasks.mockResolvedValueOnce([
+    { taskId: 10, path: "/synthetic/err.mp4", reason: "decode failed", attempts: 1 },
+  ]);
+  await progressStore.refresh();
+
+  const tileBtn = await waitFor(() => {
+    const el = screen.getByTestId("dashboard-tile-failed");
+    expect(el.tagName).toBe("BUTTON");
+    return el;
+  });
+
+  const scrollSpy = vi.fn();
+  const failuresWrap = document.getElementById("dashboard-failures")!;
+  failuresWrap.scrollIntoView = scrollSpy;
+
+  await fireEvent.click(tileBtn);
+  await screen.findByText(/err\.mp4/);
+  expect(scrollSpy).toHaveBeenCalledTimes(1);
+  expect(tileBtn).toHaveAttribute("aria-expanded", "true");
 });

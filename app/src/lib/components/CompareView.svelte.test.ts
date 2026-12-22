@@ -23,7 +23,7 @@ import { errorStore } from "#lib/stores/errorStore.svelte.ts";
 import { introOutroVisibilityStore } from "#lib/stores/introOutroVisibilityStore.svelte.ts";
 import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
 import * as settingsModule from "#lib/data/settings.ts";
-import { defaultSettings, SETTINGS_STORAGE_KEY } from "#lib/data/settings.ts";
+import { defaultSettings } from "#lib/data/settings.ts";
 
 beforeEach(() => {
   introOutroVisibilityStore.set(false);
@@ -893,29 +893,141 @@ describe("CompareView 리뷰 판단", () => {
     expect(onnavigategroup).toHaveBeenCalledWith(77);
   });
 
-  it("updates best copy recommendation and preserves stored folders when switching bestCopyMode inline", async () => {
-    localStorage.setItem(
-      SETTINGS_STORAGE_KEY,
-      JSON.stringify({ ...defaultSettings(), scanFolders: ["/videos/lib1"] }),
-    );
+  it("previews bestCopyMode locally for the current group without overwriting global settings", async () => {
+    const updateSpy = vi.spyOn(settingsModule, "updateSettings");
+    settingsStore.update({ ...defaultSettings(), bestCopyMode: "archival", scanFolders: ["/videos/lib1"] });
+    try {
+      const view = render(CompareView, {
+        props: { group, onclose: noop, onexecute: okExecute },
+      });
+
+      const select = screen.getByLabelText("보존 정책 (미리보기)") as HTMLSelectElement;
+      expect(select.value).toBe("archival");
+
+      await fireEvent.change(select, { target: { value: "min_size" } });
+
+      expect(select.value).toBe("min_size");
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(settingsStore.current.bestCopyMode).toBe("archival");
+      expect(settingsStore.current.scanFolders).toEqual(["/videos/lib1"]);
+      expect(screen.getByTestId("keep-reason")).toHaveTextContent("최소 용량 우선");
+      expect(screen.getByTestId("best-mode-preview-hint")).toHaveTextContent("이 그룹에서만 미리 보고 있습니다");
+      // Default selection was not manually modified, so preview switches delete candidates to match min_size.
+      const checkboxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+      expect(checkboxes[0].checked).toBe(false); // 3.mp4 (smallest) is now first & kept
+      expect(checkboxes[1].checked).toBe(true);
+      expect(checkboxes[2].checked).toBe(true);
+
+      // Switching to another group resets preview mode back to global default.
+      await view.rerender({ group: { ...group, groupId: 99 }, onclose: noop, onexecute: okExecute });
+      expect(select.value).toBe("archival");
+      expect(screen.queryByTestId("best-mode-preview-hint")).toBeNull();
+    } finally {
+      updateSpy.mockRestore();
+    }
+  });
+
+  it("preserves manual checkbox selection on policy preview change and offers one-click reselect", async () => {
     render(CompareView, {
       props: { group, onclose: noop, onexecute: okExecute },
     });
 
-    const select = screen.getByLabelText("보존 정책") as HTMLSelectElement;
-    expect(select.value).toBe("archival");
+    // Manually toggle checkbox on file #2 (uncheck it so only file #3 is selected).
+    const checkboxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+    await fireEvent.click(checkboxes[1]);
+    expect(checkboxes[1].checked).toBe(false);
+    expect(screen.getByText(/1개 선택/)).toBeInTheDocument();
 
+    const select = screen.getByLabelText("보존 정책 (미리보기)") as HTMLSelectElement;
     await fireEvent.change(select, { target: { value: "min_size" } });
 
-    await waitFor(() => {
-      expect(settingsStore.current.bestCopyMode).toBe("min_size");
-      expect(settingsStore.current.scanFolders).toEqual(["/videos/lib1"]);
+    // Manual selection (only file #3 selected) is preserved instead of silently wiped.
+    expect(screen.getByTestId("policy-manual-notice")).toHaveTextContent("직접 고른 삭제 선택을 유지했습니다");
+    expect(screen.getByText(/1개 선택/)).toBeInTheDocument();
+
+    // Clicking reapply updates selection to match the preview policy (2 non-min-size copies selected).
+    await fireEvent.click(screen.getByTestId("policy-reapply-selection"));
+    expect(screen.queryByTestId("policy-manual-notice")).toBeNull();
+    expect(screen.getByText(/2개 선택/)).toBeInTheDocument();
+  });
+
+  it("omits overlap focus button, tooltip, and selection ring on EXACT and 2-member non-overlap groups", () => {
+    const exactGroup: DuplicateGroup = {
+      groupId: 88,
+      trust: "EXACT",
+      bestFileId: 1,
+      members: [file(1, 1920, 1080, 2_000_000), file(2, 1920, 1080, 2_000_000)],
+    };
+    const exactView = render(CompareView, {
+      props: { group: exactGroup, onclose: noop, onexecute: okExecute },
     });
-    expect(screen.getByTestId("keep-reason")).toHaveTextContent("최소 용량 우선");
-    // Changing it here is library-wide and reselects the files to delete; the panel says so.
-    expect(await screen.findByTestId("best-mode-saved")).toHaveTextContent(
-      "모든 그룹의 기본 기준으로 저장",
+    expect(exactView.container.querySelectorAll(".member__focus")).toHaveLength(0);
+    expect(exactView.container.querySelector(".member--focused")).toBeNull();
+    expect(exactView.container.querySelector('[title*="겹침 구간"]')).toBeNull();
+    exactView.unmount();
+
+    const twoCopyReencode: DuplicateGroup = {
+      groupId: 89,
+      trust: "VERY_LIKELY",
+      bestFileId: 1,
+      members: [file(1, 1920, 1080, 3_000_000), file(2, 1280, 720, 1_500_000)],
+    };
+    const twoView = render(CompareView, {
+      props: { group: twoCopyReencode, onclose: noop, onexecute: okExecute },
+    });
+    expect(twoView.container.querySelectorAll(".member__focus")).toHaveLength(0);
+    expect(twoView.container.querySelector(".member--focused")).toBeNull();
+    expect(twoView.container.querySelector('[title*="겹침 구간"]')).toBeNull();
+  });
+
+  it("opens evidence lightbox modal with side-by-side view, arrow/Space frame switching, and restores focus on Esc", async () => {
+    const fetchComparisonEvidence = vi.fn(async () => evidencePair());
+    const fetchThumbnail = vi.fn(
+      async (id: number, _signal?: AbortSignal, _revision?: string, timestamp?: number) =>
+        `/api/thumbnail/${id}?timestamp_ms=${timestamp}`,
     );
+    render(CompareView, {
+      props: { group, onclose: noop, onexecute: okExecute, fetchComparisonEvidence, fetchThumbnail },
+    });
+
+    const zoomLeft = await screen.findByTestId("evidence-zoom-left");
+    zoomLeft.focus();
+    await fireEvent.click(zoomLeft);
+
+    const modal = await screen.findByTestId("evidence-lightbox");
+    expect(modal).toHaveAttribute("open");
+    // Side-by-side renders both left and right frames.
+    expect(within(modal).getByTestId("lightbox-frame-left")).toBeInTheDocument();
+    expect(within(modal).getByTestId("lightbox-frame-right")).toBeInTheDocument();
+
+    // ArrowRight switches to single-frame right view; Space flips to left frame.
+    await fireEvent.keyDown(modal, { key: "ArrowRight" });
+    expect(within(modal).queryByTestId("lightbox-frame-left")).toBeNull();
+    expect(within(modal).getByTestId("lightbox-frame-right")).toBeInTheDocument();
+
+    await fireEvent.keyDown(modal, { key: " " });
+    expect(within(modal).getByTestId("lightbox-frame-left")).toBeInTheDocument();
+    expect(within(modal).queryByTestId("lightbox-frame-right")).toBeNull();
+
+    // Switching back to side-by-side restores both frames.
+    await fireEvent.click(within(modal).getByTestId("lightbox-mode-side"));
+    expect(within(modal).getByTestId("lightbox-frame-left")).toBeInTheDocument();
+    expect(within(modal).getByTestId("lightbox-frame-right")).toBeInTheDocument();
+
+    // Closing dialog restores focus to trigger button.
+    (modal as HTMLDialogElement).close();
+    modal.dispatchEvent(new Event("close"));
+    await waitFor(() => expect(document.activeElement).toBe(zoomLeft));
+  });
+
+  it("indicates bulk shortcut scope and hides single-group decision keycaps when bulkSelectionCount > 0", () => {
+    const ondecide = vi.fn(async () => {});
+    const { container } = render(CompareView, {
+      props: { group, onclose: noop, onexecute: okExecute, ondecide, bulkSelectionCount: 3 },
+    });
+    expect(screen.getByTestId("compare-shortcut-scope")).toHaveTextContent("3개");
+    expect(container.querySelectorAll(".decide__key")).toHaveLength(0);
+    expect(screen.getByTestId("compare-delete-trigger")).not.toHaveAttribute("aria-keyshortcuts");
   });
 });
 
@@ -1086,19 +1198,19 @@ describe("CompareView member paging", () => {
     const pager = screen.getByTestId("compare-member-pager");
     expect(pager).toHaveTextContent("전체 125개 중 1–60");
 
-    // Navigate to page 3 where smallest member 125.mp4 sits under archival mode and focus it.
+    // Navigate to page 3 where smallest member 125.mp4 sits under archival mode and select it for scene comparison.
     const nextBtn = within(pager).getByRole("button", { name: "다음 사본" });
     await fireEvent.click(nextBtn);
     await fireEvent.click(nextBtn);
     expect(pager).toHaveTextContent("전체 125개 중 121–125");
     await fireEvent.click(screen.getByRole("button", { name: /125\.mp4/ }));
-    expect(view.container.querySelector(".member--focused")).toHaveTextContent("125.mp4");
+    expect(view.container.querySelector(".member--focused")).toBeNull();
+    expect(screen.getByTestId("member-comparing-badge").closest("article")).toHaveTextContent("125.mp4");
 
-    // Switching keep-policy to min_size moves 125.mp4 to page 1 (index 0); pager must follow it.
-    const select = screen.getByLabelText("보존 정책") as HTMLSelectElement;
+    // Switching keep-policy preview to min_size moves 125.mp4 to page 1 (index 0); pager must follow it.
+    const select = screen.getByLabelText("보존 정책 (미리보기)") as HTMLSelectElement;
     await fireEvent.change(select, { target: { value: "min_size" } });
     await waitFor(() => expect(pager).toHaveTextContent("전체 125개 중 1–60"));
-    expect(view.container.querySelector(".member--focused")).toHaveTextContent("125.mp4");
 
     // Manual paging must still stay on the user-selected page after the policy change.
     await fireEvent.click(nextBtn);
@@ -1110,44 +1222,14 @@ describe("CompareView member paging", () => {
       props: { group, onclose: noop, onexecute: okExecute },
     });
     const focusButtons = container.querySelectorAll(".member__focus");
-    expect(focusButtons.length).toBeGreaterThan(0);
+    // In a 3-member VERY_LIKELY group without overlaps, non-best copies (2) have scene-compare buttons.
+    expect(focusButtons).toHaveLength(2);
     for (const btn of focusButtons) {
       expect(btn.querySelector("h3, p, dl")).toBeNull();
+      expect(btn.getAttribute("title")).toBe("이 사본과 일치 장면 비교");
     }
-    expect(container.querySelectorAll(".member h3.member__name").length).toBe(focusButtons.length);
-    expect(container.querySelectorAll(".member dl.member__specs").length).toBe(focusButtons.length);
-  });
-
-  it("rolls back to the last server-confirmed bestCopyMode when rapid consecutive saves fail", async () => {
-    const settingsMod = await import("#lib/data/settings.ts");
-    settingsStore.update({ ...defaultSettings(), bestCopyMode: "archival" });
-
-    let rejectFirst!: (err: Error) => void;
-    let rejectSecond!: (err: Error) => void;
-    const spy = vi
-      .spyOn(settingsMod, "updateSettings")
-      .mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject; }))
-      .mockImplementationOnce(() => new Promise((_, reject) => { rejectSecond = reject; }));
-
-    try {
-      render(CompareView, {
-        props: { group, onclose: noop, onexecute: okExecute },
-      });
-      const select = screen.getByLabelText("보존 정책") as HTMLSelectElement;
-      expect(select.value).toBe("archival");
-
-      await fireEvent.change(select, { target: { value: "min_size" } });
-      await fireEvent.change(select, { target: { value: "max_quality" } });
-      expect(select.value).toBe("max_quality");
-
-      rejectFirst(new Error("fail 1"));
-      rejectSecond(new Error("fail 2"));
-
-      await waitFor(() => expect(select.value).toBe("archival"));
-      expect(settingsStore.current.bestCopyMode).toBe("archival");
-    } finally {
-      spy.mockRestore();
-    }
+    expect(container.querySelectorAll(".member h3.member__name")).toHaveLength(group.members.length);
+    expect(container.querySelectorAll(".member dl.member__specs")).toHaveLength(group.members.length);
   });
 
   it("U-L-05: renders revealError inside .compare__foot (outside .compare__scroll) so it stays visible", async () => {
@@ -1270,54 +1352,8 @@ describe("CompareView member paging", () => {
     const rowBtn = container.querySelector(".timeline__list-btn") as HTMLButtonElement;
     expect(rowBtn).not.toBeNull();
     await fireEvent.click(rowBtn);
-    expect(screen.getByRole("button", { name: /2\.mp4/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /2\.mp4 기준으로/ })).toHaveAttribute("aria-pressed", "true");
     expect(container.querySelector(".timeline__source")).toHaveTextContent("2.mp4");
-  });
-
-  it("C5-11: patches only bestCopyMode in settingsStore without clobbering concurrent external updates", async () => {
-    const initial = { ...defaultSettings(), scanFolders: ["/synthetic/initial"], bestCopyMode: "archival" as const };
-    settingsStore.update(initial);
-
-    let rejectSave!: (err: Error) => void;
-    const updateSpy = vi
-      .spyOn(settingsModule, "updateSettings")
-      .mockImplementationOnce(() => new Promise((_, reject) => { rejectSave = reject; }));
-
-    try {
-      const { container } = render(CompareView, {
-        props: { group, onclose: noop, onexecute: okExecute },
-      });
-
-      // Another screen updates scanFolders after CompareView mounted
-      settingsStore.update({
-        ...settingsStore.current,
-        scanFolders: ["/synthetic/initial", "/synthetic/added"],
-      });
-
-      const select = container.querySelector<HTMLSelectElement>("#compare-best-mode")!;
-      await fireEvent.change(select, { target: { value: "min_size" } });
-
-      // Optimistic update must keep the newer scanFolders
-      expect(settingsStore.current.bestCopyMode).toBe("min_size");
-      expect(settingsStore.current.scanFolders).toEqual(["/synthetic/initial", "/synthetic/added"]);
-
-      // Another external update arrives while save is in flight
-      settingsStore.update({
-        ...settingsStore.current,
-        scanFolders: ["/synthetic/initial", "/synthetic/added", "/synthetic/third"],
-      });
-
-      // Rollback on failure must revert only bestCopyMode and keep the newest scanFolders
-      rejectSave(new Error("save rejected"));
-      await waitFor(() => expect(settingsStore.current.bestCopyMode).toBe("archival"));
-      expect(settingsStore.current.scanFolders).toEqual([
-        "/synthetic/initial",
-        "/synthetic/added",
-        "/synthetic/third",
-      ]);
-    } finally {
-      updateSpy.mockRestore();
-    }
   });
 
   it("renders a neutral extra-similar-others badge only on members with extraSimilarCount > 0", () => {

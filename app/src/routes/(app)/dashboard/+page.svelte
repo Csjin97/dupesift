@@ -1,7 +1,7 @@
 <script lang="ts">
   import { t } from "#lib/i18n/index.ts";
   import DataFreshness from "#lib/components/DataFreshness.svelte";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import FailureAccordion from "#lib/components/FailureAccordion.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import ProgressSparkline from "#lib/components/ProgressSparkline.svelte";
@@ -84,6 +84,7 @@
   let retryingFailures = $state(false);
   let retryMessage = $state("");
   let failuresOpen = $state(false);
+  let failuresWrapEl = $state<HTMLDivElement | null>(null);
   let refreshing = $state(false);
   let activeControl = $state<"start" | "pause" | "stop" | null>(null);
   const controlBusy = $derived(activeControl !== null);
@@ -279,6 +280,26 @@
     } else {
       failedTasksRefreshQueued = false;
     }
+  }
+
+  async function openFailuresAndScroll(): Promise<void> {
+    if (!failuresOpen) {
+      failuresOpen = true;
+      try {
+        await refreshFailedTasks();
+      } catch (err) {
+        errorStore.reportError(err);
+      }
+    }
+    await tick();
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    failuresWrapEl?.scrollIntoView?.({
+      behavior: reduced ? "auto" : "smooth",
+      block: "start",
+    });
   }
 
   async function loadMoreFailures(): Promise<void> {
@@ -589,36 +610,40 @@
         <p class="dash__caption dash__stop-hint">{t("dashboard.stop_hint")}</p>
       {/if}
       <div class="dash__tools">
-        <label class="dash__poll">
-          <span>{t("dashboard.poll_interval")}</span>
-          <select
-            value={pollMs === null ? "auto" : String(pollMs)}
-            onchange={onPollChange}
-            data-testid="dashboard-poll-select"
-          >
-            {#each DASHBOARD_POLL_OPTIONS as option (option.value ?? "auto")}
-              <option value={option.value === null ? "auto" : String(option.value)}>
-                {t(option.labelKey, option.labelParams)}
-              </option>
-            {/each}
-          </select>
-        </label>
-        <button class="btn btn--ghost" type="button" disabled={refreshing} aria-busy={refreshing} onclick={() => void manualRefresh()}>{t("dashboard.btn_refresh")}</button>
-        {#if view.runState === "running"}
-          <button class="btn btn--outline" type="button" disabled={controlBusy} aria-busy={activeControl === "pause"} onclick={() => void runControl("pause")}>{t("dashboard.btn_pause")}</button>
-        {:else}
-          {@const noFoldersToStart = scanFolderCount === 0 && view.total === 0 && view.runState === "idle"}
-          <button
-            class="btn btn--outline"
-            type="button"
-            disabled={snapshot === null || engineBlocked || controlBusy || view.runState === "stopping" || noFoldersToStart}
-            title={noFoldersToStart ? t("dashboard.start_no_folders_title") : undefined}
-            aria-busy={activeControl === "start"}
-            onclick={() => void runControl("start")}
-          >{view.runState === "paused" ? t("dashboard.btn_resume") : view.runState === "stopping" ? t("dashboard.btn_stopping") : t("dashboard.btn_start")}</button>
-          {#if noFoldersToStart}<span class="dash__caption">{t("dashboard.start_no_folders_title")}</span>{/if}
-        {/if}
-        <button class="btn btn--ghost" type="button" disabled={snapshot === null || controlBusy || view.runState === "idle" || view.runState === "stopping"} aria-busy={activeControl === "stop"} onclick={() => void runControl("stop")}>{t("dashboard.btn_stop_all")}</button>
+        <div class="dash__tools-poll">
+          <label class="dash__poll">
+            <span>{t("dashboard.poll_interval")}</span>
+            <select
+              value={pollMs === null ? "auto" : String(pollMs)}
+              onchange={onPollChange}
+              data-testid="dashboard-poll-select"
+            >
+              {#each DASHBOARD_POLL_OPTIONS as option (option.value ?? "auto")}
+                <option value={option.value === null ? "auto" : String(option.value)}>
+                  {t(option.labelKey, option.labelParams)}
+                </option>
+              {/each}
+            </select>
+          </label>
+          <button class="btn btn--ghost" type="button" disabled={refreshing} aria-busy={refreshing} onclick={() => void manualRefresh()}>{t("dashboard.btn_refresh")}</button>
+        </div>
+        <div class="dash__tools-run">
+          {#if view.runState === "running"}
+            <button class="btn btn--outline" type="button" disabled={controlBusy} aria-busy={activeControl === "pause"} onclick={() => void runControl("pause")}>{t("dashboard.btn_pause")}</button>
+          {:else}
+            {@const noFoldersToStart = scanFolderCount === 0 && view.total === 0 && view.runState === "idle"}
+            <button
+              class="btn btn--outline"
+              type="button"
+              disabled={snapshot === null || engineBlocked || controlBusy || view.runState === "stopping" || noFoldersToStart}
+              title={noFoldersToStart ? t("dashboard.start_no_folders_title") : undefined}
+              aria-busy={activeControl === "start"}
+              onclick={() => void runControl("start")}
+            >{view.runState === "paused" ? t("dashboard.btn_resume") : view.runState === "stopping" ? t("dashboard.btn_stopping") : t("dashboard.btn_start")}</button>
+            {#if noFoldersToStart}<span class="dash__caption dash__tools-note">{t("dashboard.start_no_folders_title")}</span>{/if}
+          {/if}
+          <button class="btn btn--ghost dash__stop-btn" type="button" disabled={snapshot === null || controlBusy || view.runState === "idle" || view.runState === "stopping"} aria-busy={activeControl === "stop"} onclick={() => void runControl("stop")}>{t("dashboard.btn_stop_all")}</button>
+        </div>
       </div>
     </div>
   </header>
@@ -627,14 +652,35 @@
     <h2 class="panel__title">{t("dashboard.panel_queue")}</h2>
     <div class="dash__tiles">
       {#each tiles as tile (tile.key)}
-        <div
-          class="tile tile--{tile.key}"
-          class:tile--alert={tile.alert}
-          class:tile--nonzero={tile.value > 0}
-          data-testid="dashboard-tile-{tile.key}"
-        >
-          <Icon name={tile.icon} class="tile__icon" /><span class="tile__label">{tile.label}</span><p class="tile__value">{formatNumber(tile.value)}</p>
-        </div>
+        {#if tile.key === "failed" && tile.value > 0}
+          <button
+            type="button"
+            class="tile tile--{tile.key} tile--action"
+            class:tile--alert={tile.alert}
+            class:tile--nonzero={tile.value > 0}
+            aria-controls="dashboard-failures"
+            aria-expanded={failuresOpen}
+            title={t("dashboard.tile_failed_jump_title")}
+            data-testid="dashboard-tile-{tile.key}"
+            onclick={() => void openFailuresAndScroll()}
+          >
+            <Icon name={tile.icon} class="tile__icon" />
+            <span class="tile__label">{tile.label}</span>
+            <span class="tile__value">{formatNumber(tile.value)}</span>
+            <span class="tile__jump">{t("dashboard.tile_failed_view_hint")}</span>
+          </button>
+        {:else}
+          <div
+            class="tile tile--{tile.key}"
+            class:tile--alert={tile.alert}
+            class:tile--nonzero={tile.value > 0}
+            data-testid="dashboard-tile-{tile.key}"
+          >
+            <Icon name={tile.icon} class="tile__icon" />
+            <span class="tile__label">{tile.label}</span>
+            <span class="tile__value">{formatNumber(tile.value)}</span>
+          </div>
+        {/if}
       {/each}
     </div>
     <div class="dash__queue-foot">
@@ -647,6 +693,7 @@
   </section>
   </div>
 
+  <div id="dashboard-failures" bind:this={failuresWrapEl}>
   <FailureAccordion
     tasks={failedTasks}
     loading={failuresLoading}
@@ -663,6 +710,7 @@
     open={failuresOpen}
     ontoggle={() => void toggleFailures()}
   />
+  </div>
 
   {#if folders.length > 0}
     <section class="panel folders" data-testid="dashboard-folders">
@@ -1014,7 +1062,10 @@
     word-break: keep-all;
   }
   .dash__tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; column-gap: var(--space-xxs); padding: 12px 14px; background: var(--color-canvas-soft); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); min-width: 0; }
+  .tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; column-gap: var(--space-xxs); padding: 12px 14px; background: var(--color-canvas-soft); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); min-width: 0; text-align: left; }
+  .tile--action { cursor: pointer; font: inherit; color: inherit; transition: border-color 150ms ease-out, background-color 150ms ease-out; }
+  .tile--action:hover { border-color: var(--color-warning-text); background: var(--color-surface-hover); }
+  .tile__jump { grid-column: 2; font-size: var(--type-caption-size); color: var(--color-warning-text); margin-top: 2px; }
   .tile--running.tile--nonzero .tile__value { color: var(--color-info-text); }
   .tile--done.tile--nonzero .tile__value { color: var(--color-success-text); }
   .tile--alert { background: var(--color-warning-bg); border-color: var(--color-warning-border); }
@@ -1106,6 +1157,14 @@
     flex-wrap: wrap;
     gap: 6px var(--space-xxs);
     margin-left: auto;
+    min-width: 0;
+  }
+  .dash__tools-poll,
+  .dash__tools-run {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px var(--space-xxs);
     min-width: 0;
   }
   .dash__tools :global(.btn) { min-height: 34px; }
@@ -1276,9 +1335,30 @@
       grid-row: 2;
     }
     .dash__tools {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--space-xxs);
       width: 100%;
       margin-left: 0;
-      justify-content: flex-start;
+    }
+    .dash__tools-poll {
+      display: flex;
+      justify-content: space-between;
+      width: 100%;
+    }
+    .dash__tools-run {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      width: 100%;
+      gap: var(--space-xxs);
+    }
+    .dash__tools-run .dash__stop-btn {
+      border-color: var(--color-hairline-strong);
+      background: var(--color-canvas-soft);
+    }
+    .dash__tools-note {
+      grid-column: 1 / -1;
+      order: 1;
     }
   }
   @media (max-width: 720px) {

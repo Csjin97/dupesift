@@ -4,6 +4,7 @@ import type { ReviewStatus, TrustLevel } from "./types";
 // Defaults are omitted, so the plain URL stays clean.
 
 export type TrustFilter = TrustLevel | "ALL";
+export type ReviewFilter = ReviewStatus | "ALL";
 export type SortMode =
   | "default"
   | "reclaimable"
@@ -14,7 +15,7 @@ export type SortMode =
 
 export interface ReviewView {
   trust: TrustFilter;
-  review: ReviewStatus;
+  review: ReviewFilter;
   query: string;
   sort: SortMode;
   onlyWithSelected?: boolean;
@@ -22,7 +23,7 @@ export interface ReviewView {
 }
 
 const TRUSTS: readonly TrustFilter[] = ["ALL", "EXACT", "VERY_LIKELY", "POSSIBLE"];
-const REVIEWS: readonly ReviewStatus[] = ["UNREVIEWED", "HOLD", "DONE"];
+const REVIEWS: readonly ReviewFilter[] = ["ALL", "UNREVIEWED", "HOLD", "DONE"];
 const SORTS: readonly SortMode[] = [
   "default",
   "reclaimable",

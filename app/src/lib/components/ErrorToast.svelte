@@ -15,9 +15,11 @@
     );
   }
 
+  const hasToasts = $derived(errorStore.errors.length > 0 || errorStore.notices.length > 0);
+
   $effect(() => {
     if (!stackEl) return;
-    if (lockStore.isLocked || errorStore.errors.length === 0) {
+    if (lockStore.isLocked || !hasToasts) {
       if (typeof stackEl.hidePopover === "function") {
         try {
           if (stackEl.matches(":popover-open")) {
@@ -40,13 +42,17 @@
     }
   });
 
-  async function dismissToast(id: number, index: number): Promise<void> {
+  async function dismissToast(id: number, index: number, kind: "error" | "notice"): Promise<void> {
     const activeInStack =
       typeof document !== "undefined" &&
       stackEl !== null &&
       document.activeElement instanceof HTMLElement &&
       stackEl.contains(document.activeElement);
-    errorStore.dismiss(id);
+    if (kind === "notice") {
+      errorStore.dismissNotice(id);
+    } else {
+      errorStore.dismiss(id);
+    }
     if (!activeInStack) return;
     await tick();
     if (!stackEl) return;
@@ -66,7 +72,33 @@
   aria-live="polite"
   aria-label={t("toast.aria_stack")}
 >
-  {#if !lockStore.isLocked && errorStore.errors.length > 0}
+  {#if !lockStore.isLocked && hasToasts}
+    {#each errorStore.notices as notice, index (notice.id)}
+      <div
+        class="toast"
+        class:toast--success={notice.severity === "success"}
+        class:toast--info={notice.severity === "info"}
+        role="group"
+        data-testid="status-toast"
+        onpointerenter={() => errorStore.pauseNotice(notice.id)}
+        onpointerleave={() => errorStore.resumeNotice(notice.id)}
+        onfocusin={() => errorStore.pauseNotice(notice.id)}
+        onfocusout={() => errorStore.resumeNotice(notice.id)}
+      >
+        <span class="toast__dot" class:toast__dot--success={notice.severity === "success"} class:toast__dot--info={notice.severity === "info"} aria-hidden="true"></span>
+        <span class="toast__msg">{notice.message}</span>
+        <div class="toast__actions">
+          <button
+            class="chip-btn toast__dismiss"
+            type="button"
+            aria-label={t("toast.dismiss_notice_aria")}
+            onclick={() => void dismissToast(notice.id, index, "notice")}
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+    {/each}
     {#each errorStore.errors as entry, index (entry.id)}
       <div
         class="toast"
@@ -93,7 +125,7 @@
             class="chip-btn toast__dismiss"
             type="button"
             aria-label={t("toast.dismiss_aria")}
-            onclick={() => void dismissToast(entry.id, index)}
+            onclick={() => void dismissToast(entry.id, errorStore.notices.length + index, "error")}
           >
             ✕
           </button>
@@ -142,6 +174,23 @@
   }
   .toast--info {
     border-color: var(--color-info-border);
+  }
+  .toast--success {
+    border-color: var(--color-success-border);
+  }
+  .toast__dot {
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    margin-top: 6px;
+    border-radius: var(--radius-full);
+    background: var(--color-muted);
+  }
+  .toast__dot--success {
+    background: var(--color-success-icon);
+  }
+  .toast__dot--info {
+    background: var(--color-info-icon);
   }
   .toast__msg {
     flex: 1 1 160px;

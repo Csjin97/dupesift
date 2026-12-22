@@ -581,7 +581,11 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     await fireEvent.keyDown(step, { key: "ArrowDown" });
     expect(card).toHaveAttribute("aria-pressed", "true");
     await fireEvent.keyDown(window, { key: "?" });
-    expect(await screen.findByText(t("review.shortcut_help"))).toBeVisible();
+    const shortcutDialog = await screen.findByTestId("shortcut-dialog");
+    expect(shortcutDialog).toBeVisible();
+    expect(shortcutDialog).toHaveTextContent("둘 다 보관");
+    expect(shortcutDialog).toHaveTextContent("Ctrl");
+    expect(shortcutDialog.querySelectorAll("kbd.shortcut-kbd").length).toBeGreaterThanOrEqual(8);
   });
 
   it("유사도 필터 그룹에 접근성 라벨과 aria-pressed를 제공하고 검색 영역에 search 랜드마크를 쓴다", async () => {
@@ -1919,5 +1923,56 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     await tick();
 
     expect(errorStore.errors).toHaveLength(0);
+  });
+
+  it("places policy bulk cleanup outside more-filters and closes more-filters on outside click and Escape before closing compare view", async () => {
+    const { container } = render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+
+    // Policy bulk cleanup button is directly visible outside <details class="review__more-filters">.
+    const policyBtn = screen.getByTestId("open-policy-bulk-cleanup");
+    expect(policyBtn).toBeVisible();
+    const details = container.querySelector<HTMLDetailsElement>("details.review__more-filters")!;
+    expect(details).not.toBeNull();
+    expect(details.contains(policyBtn)).toBe(false);
+
+    // Open CompareView and open the filters details menu.
+    await fireEvent.click(document.querySelector<HTMLButtonElement>('button.card[data-cluster-id="1"]')!);
+    await waitFor(() => expect(screen.getByTestId("compare-delete-trigger")).toBeInTheDocument());
+
+    const summary = details.querySelector("summary")!;
+    await fireEvent.click(summary);
+    expect(details.open).toBe(true);
+
+    // Escape closes the filters menu first while keeping CompareView open.
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(details.open).toBe(false);
+    expect(screen.getByTestId("compare-delete-trigger")).toBeInTheDocument();
+
+    // Outside pointerdown closes the filters menu.
+    await fireEvent.click(summary);
+    expect(details.open).toBe(true);
+    await fireEvent.pointerDown(document.body);
+    expect(details.open).toBe(false);
+  });
+
+  it("applies 1/2/3 and Delete consistently to bulk selection when both bulk checkboxes and CompareView are active", async () => {
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+
+    // Open CompareView on cluster 1 and check both clusters for bulk selection.
+    await fireEvent.click(document.querySelector<HTMLButtonElement>('button.card[data-cluster-id="1"]')!);
+    await waitFor(() => expect(screen.getByTestId("compare-delete-trigger")).toBeInTheDocument());
+    await fireEvent.click(screen.getByTestId("select-all-checkbox"));
+
+    expect(screen.getByTestId("bulk-shortcut-scope")).toBeInTheDocument();
+    expect(screen.getByTestId("compare-shortcut-scope")).toBeInTheDocument();
+
+    // Pressing '3' (Hold) must trigger bulkSetReviewDecision for BOTH checked clusters, not single setReviewDecision.
+    await fireEvent.keyDown(window, { key: "3" });
+    await waitFor(() => expect(mocks.bulkSetReviewDecision).toHaveBeenCalledTimes(1));
+    expect(mocks.setReviewDecision).not.toHaveBeenCalled();
+    expect(mocks.bulkSetReviewDecision.mock.calls[0][1]).toBe("hold");
+    expect(mocks.bulkSetReviewDecision.mock.calls[0][0]).toHaveLength(2);
   });
 });

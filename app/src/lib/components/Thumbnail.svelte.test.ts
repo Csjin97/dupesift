@@ -32,21 +32,23 @@ describe("Thumbnail lazy-fetch loading state", () => {
     });
 
     await waitFor(() => expect(screen.getByText("준비 중")).toBeInTheDocument());
-    expect(screen.queryByText("▶")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("thumb-placeholder")).not.toBeInTheDocument();
     expect(container.querySelector("img")).not.toBeInTheDocument();
   });
 
-  it("falls back to the bare placeholder once the fetch resolves with no thumbnail", async () => {
+  it("falls back to the non-play placeholder icon once the fetch resolves with no thumbnail", async () => {
     const { promise, resolve } = deferred<string | null>();
     const fetchThumbnail = vi.fn(() => promise);
-    render(Thumbnail, {
+    const { container } = render(Thumbnail, {
       props: { src: null, alt: "video.mp4", fileId: 1, fetchThumbnail },
     });
 
     await waitFor(() => expect(screen.getByText("준비 중")).toBeInTheDocument());
     resolve(null);
 
-    await waitFor(() => expect(screen.getByText("▶")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("thumb-placeholder")).toBeInTheDocument());
+    expect(screen.queryByText("▶")).not.toBeInTheDocument();
+    expect(container.querySelector(".thumb__placeholder svg")).not.toBeNull();
     expect(screen.queryByText("준비 중")).not.toBeInTheDocument();
   });
 
@@ -62,7 +64,7 @@ describe("Thumbnail lazy-fetch loading state", () => {
 
     await waitFor(() => expect(container.querySelector("img")).toBeInTheDocument());
     expect(screen.queryByText("준비 중")).not.toBeInTheDocument();
-    expect(screen.queryByText("▶")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("thumb-placeholder")).not.toBeInTheDocument();
     expect(container.querySelector(".thumb__placeholder")).not.toBeInTheDocument();
   });
 
@@ -74,7 +76,7 @@ describe("Thumbnail lazy-fetch loading state", () => {
     });
     await tick();
     expect(screen.queryByText("준비 중")).not.toBeInTheDocument();
-    expect(screen.queryByText("▶")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("thumb-placeholder")).not.toBeInTheDocument();
     resolve("data:image/svg+xml;utf8,<svg/>");
     await waitFor(() => expect(document.querySelector("img")).toBeInTheDocument());
     expect(screen.queryByText("준비 중")).not.toBeInTheDocument();
@@ -96,7 +98,8 @@ describe("Thumbnail lazy-fetch loading state", () => {
     });
     const img = container.querySelector("img")!;
     img.dispatchEvent(new Event("error"));
-    await waitFor(() => expect(screen.getByText("▶")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("thumb-placeholder")).toBeInTheDocument());
+    expect(screen.queryByText("▶")).not.toBeInTheDocument();
     expect(container.querySelector("img")).not.toBeInTheDocument();
   });
 
@@ -139,7 +142,7 @@ describe("Thumbnail lazy-fetch loading state", () => {
       },
     });
 
-    await waitFor(() => expect(screen.getByText("▶")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("thumb-placeholder")).toBeInTheDocument());
     expect(container.querySelector("img")).not.toBeInTheDocument();
   });
 
@@ -165,7 +168,7 @@ describe("Thumbnail lazy-fetch loading state", () => {
     await waitFor(() => expect(screen.getByText("준비 중")).toBeInTheDocument());
     await view.rerender({ src: null, alt: "video.mp4", fileId: null, fetchThumbnail });
 
-    await waitFor(() => expect(screen.getByText("▶")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("thumb-placeholder")).toBeInTheDocument());
     expect(screen.queryByText("준비 중")).not.toBeInTheDocument();
   });
 });

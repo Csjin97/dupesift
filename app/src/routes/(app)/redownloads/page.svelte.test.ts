@@ -598,3 +598,12 @@ it("A-3: invokes dataSource.fetchThumbnail with dataSource bound as this", async
     expect(receiver).toBe(mocks);
   }
 });
+
+it("displays only parentDir in .path below the filename while preserving full path in title", async () => {
+  const { container } = render(Redownloads);
+  await screen.findByRole("checkbox", { name: /a\.mp4/ });
+
+  const pathEl = container.querySelector(".details .path")!;
+  expect(pathEl.textContent?.trim()).toBe("/synthetic/library");
+  expect(pathEl.getAttribute("title")).toBe("/synthetic/library/a.mp4");
+});

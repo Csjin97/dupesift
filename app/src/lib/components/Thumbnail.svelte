@@ -16,6 +16,7 @@
 </script>
 
 <script lang="ts">
+  import Icon from "./Icon.svelte";
   import { t } from "#lib/i18n/index.ts";
   import { delayedFlag } from "#lib/model/delayed-flag.svelte.ts";
 
@@ -117,7 +118,9 @@
   {:else if failureText}
     <span class="thumb__placeholder thumb__placeholder--failure" role={alt ? "img" : undefined} aria-label={alt ? `${alt}: ${failureText}` : undefined}>{failureText}</span>
   {:else}
-    <span class="thumb__placeholder" role={alt ? "img" : undefined} aria-label={alt || undefined}>▶</span>
+    <span class="thumb__placeholder" role={alt ? "img" : undefined} aria-label={alt || undefined} data-testid="thumb-placeholder">
+      <Icon name="film" class="thumb__placeholder-icon" />
+    </span>
   {/if}
 </span>
 
@@ -142,8 +145,13 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--color-muted);
+    color: var(--color-muted-soft);
     font-size: var(--type-display-md-size);
+  }
+  :global(.thumb__placeholder-icon) {
+    width: 1.25em;
+    height: 1.25em;
+    opacity: 0.65;
   }
   
 

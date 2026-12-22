@@ -84,5 +84,8 @@
     <circle cx="9" cy="6" r="2" />
     <circle cx="15" cy="12" r="2" />
     <circle cx="11" cy="18" r="2" />
+  {:else if name === "film"}
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <path d="M7 5v14M17 5v14M3 9.5h4M17 9.5h4M3 14.5h4M17 14.5h4" />
   {/if}
 </svg>

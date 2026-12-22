@@ -321,20 +321,21 @@ export class RpcDataSource implements DataSource {
 
   async listClusters(query: GroupPageQuery): Promise<ContentCluster[]> {
     const { onView } = query;
+    const withView = Boolean(onView && query.review !== undefined);
     const raw = await invokeSafe("list_clusters", {
       ...clusterFilter(query),
       limit: query.limit,
       offset: query.offset,
-      ...(onView ? { with_view: true } : {}),
+      ...(withView ? { with_view: true } : {}),
     });
-    if (onView && !Array.isArray(raw)) {
+    if (withView && !Array.isArray(raw)) {
       const { items, ...view } = validateClusterPage(raw);
       const rows = items.map(toCluster);
       if (rows.length !== Math.min(query.limit, Math.max(0, view.total - query.offset)) ||
           rows.some((row) => !row.members.length || !Number.isSafeInteger(row.clusterId) || row.clusterId < 1)) {
         throw new Error("Invalid cluster page");
       }
-      onView(view);
+      onView?.(view);
       return rows;
     }
     return validateClusterSummaryArray("list_clusters", raw).map(toCluster)
