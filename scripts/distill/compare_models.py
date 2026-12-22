@@ -7,7 +7,7 @@ cosine distribution plus the worst frames. Frames must be held out from
 training and calibration; use real 1 fps product frames (VCSL/FIVR/VCDB
 samples), not synthetic patterns.
 
-Gate (docs/superpowers/plans/2026-12-15-qat-int8-hard-negative-training.md A2):
+Gate (former QAT A2 gate, see docs/rejected-attempts.md):
 mean >= 0.99 and p1 >= 0.97 (the p1 bound is a starting estimate).
 """
 

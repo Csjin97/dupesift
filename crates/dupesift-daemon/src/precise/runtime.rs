@@ -10,7 +10,7 @@
 //! 2. the runtime's built-in GPU provider: `DirectML` (Windows) or CUDA (if a future Linux core has it);
 //! 3. CPU, always present in the same runtime.
 //!
-//! No GPU path has run on real hardware here; plan `docs/superpowers/plans/2026-11-19-gpu-inference.md`.
+//! No GPU path has run on real hardware here; measurements are in `docs/plan.md` item 5.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

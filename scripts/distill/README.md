@@ -435,7 +435,8 @@ by the smoke test.
 
 ## 5. Fine-tuning the shipped student: QAT INT8 and hard negatives
 
-Plan and gates: `docs/superpowers/plans/2026-12-15-qat-int8-hard-negative-training.md`.
+Both tracks were rejected on 2026-12-18 (QAT INT8 and hard negatives); results and
+retry conditions are in `docs/rejected-attempts.md`.
 Both start from FP32 weights with `--init-checkpoint` (weights only: new
 optimizer, epoch 0, no ImageNet download). Every such fine-tune, FP32 or QAT,
 first folds BatchNorm into the convs from the start weights' statistics, so the

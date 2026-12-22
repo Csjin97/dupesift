@@ -1,6 +1,6 @@
 //! 동일 배경·고정 구도 오탐(Same-background False Positive) 방지 합성 코퍼스.
 //!
-//! docs/superpowers/plans/2026-11-16-same-background-fp.md 1단계에 따른
+//! 같은 배경 오탐 작업(2026-11-16 계획 1단계, 결과는 docs/rejected-attempts.md)에 따른
 //! 오탐 평가 코퍼스 계획·생성 및 정답(manifest) 관계 검증.
 
 use std::collections::HashMap;

@@ -12,7 +12,7 @@ computes something else (or falls back) shows up as a cosine drop.
 
 This is the model share of the A4 gate, not the gate itself: the gate is the
 product first-scan wall time with learned matching ON
-(docs/superpowers/plans/2026-12-15-qat-int8-hard-negative-training.md A4).
+(docs/plan.md item 3 gate).
 """
 
 from __future__ import annotations
