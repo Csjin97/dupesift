@@ -871,68 +871,6 @@ fn restore_review_decisions_puts_back_the_pairs_read_before_a_decision() {
 }
 
 #[test]
-fn concurrent_requests_build_one_cluster_snapshot_per_revision() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("snap.db");
-    let db = dupesift_db::open_file(&path).unwrap();
-    {
-        let groups = DuplicateGroupsRepo::new(db.conn());
-        let files = FilesRepo::new(db.conn());
-        let mut ids = Vec::new();
-        for i in 0..4 {
-            ids.push(
-                files
-                    .insert(&dupesift_db::repo::NewFile {
-                        path: dupesift_core::types::NormalizedPath::new(format!(
-                            "/synthetic/s{i}.mp4"
-                        )),
-                        size_bytes: 10,
-                        ..Default::default()
-                    })
-                    .unwrap(),
-            );
-        }
-        for pair in ids.chunks(2) {
-            let g = groups.create(DbTrust::Exact, 1).unwrap();
-            groups.add_member(g, pair[0]).unwrap();
-            groups.add_member(g, pair[1]).unwrap();
-        }
-        SystemMetadataRepo::new(db.conn())
-            .bump_groups_revision()
-            .unwrap();
-    }
-    let handler = DaemonRequestHandler::new(
-        Arc::new(Mutex::new(db)),
-        ShutdownToken::new(),
-        "scan".into(),
-        Arc::new(crate::delete::OsFileRemover),
-    );
-    let barrier = std::sync::Barrier::new(8);
-    std::thread::scope(|scope| {
-        for _ in 0..8 {
-            scope.spawn(|| {
-                let conn = dupesift_db::open_file(&path).unwrap();
-                barrier.wait();
-                assert_eq!(handler.clusters_cached(&conn).unwrap().len(), 2);
-            });
-        }
-    });
-    assert_eq!(handler.cluster_builds.load(Ordering::Relaxed), 1);
-
-    let conn = dupesift_db::open_file(&path).unwrap();
-    SystemMetadataRepo::new(conn.conn())
-        .bump_groups_revision()
-        .unwrap();
-    handler.clusters_cached(&conn).unwrap();
-    handler.clusters_cached(&conn).unwrap();
-    assert_eq!(
-        handler.cluster_builds.load(Ordering::Relaxed),
-        2,
-        "one build per new revision"
-    );
-}
-
-#[test]
 fn adding_a_folder_after_stop_starts_scanning_and_indexing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scan.db");

@@ -1,7 +1,5 @@
 //! 데몬 IPC 요청 처리 및 데이터 변환.
 use std::collections::{BTreeSet, HashMap};
-#[cfg(test)]
-use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -22,9 +20,6 @@ use dupesift_ipc::protocol::{ReviewDecision, ReviewPairDecision, ReviewStatus};
 const MAX_REVIEW_FILES: usize = 256;
 const MAX_BULK_REVIEW_GROUPS: usize = 500;
 
-/// 리뷰 판단을 적용한 묶음, 검토 상태, 묶음 ID.
-#[cfg(test)]
-type ReviewedClusters = Arc<Vec<(Cluster, ReviewStatus, i64)>>;
 use dupesift_ipc::{
     Action, ActionResult, ClipOverlap, ClusterMemberDetail, ClusterStats, ClusterSummary,
     CrossGroupConflict, DaemonSettings, DeleteRequest, DeleteResult, FailedTask, FileDetail,
@@ -33,8 +28,6 @@ use dupesift_ipc::{
     UndoResult,
 };
 use dupesift_matcher::cluster::Cluster;
-#[cfg(test)]
-use dupesift_matcher::cluster::build_clusters;
 use dupesift_matcher::partial::{is_intro_outro, plan_partial_clips};
 use dupesift_matcher::ranking::{assign_best_copies_for_changes, assign_best_copies_for_groups};
 
@@ -186,20 +179,6 @@ pub struct DaemonRequestHandler {
     scan_executor: Option<crate::scan_exec::ScanExecutor>,
     run_controller: Option<Arc<crate::run_controller::RunController>>,
     log_control: Option<Arc<crate::logctl::LogControl>>,
-    #[cfg(test)]
-    cluster_cache: Mutex<Option<(u64, ReviewedClusters)>>,
-    #[cfg(test)]
-    cluster_build: Mutex<()>,
-    #[cfg(test)]
-    cluster_builds: AtomicU64,
-    /// `build_clusters`는 전 그룹·멤버를 읽어 연결 성분을 매번 새로 만든다.
-    /// UI 폴링이 이 경로를 반복 호출하므로 `groups_revision`을 키로 캐시한다.
-    /// 그룹 구성을 바꾸는 모든 경로(삭제·되돌리기·재구성·초기화·워커 재매칭)가
-    /// revision을 올리므로 무효화는 그것만으로 충분하다.
-    /// 리뷰 판단("중복 아님" 거르기·검토 상태)도 적용한 뒤 캐시한다. 판단을 바꾸면 revision을 올린다.
-    /// 묶음 스냅샷을 한 번에 하나만 만든다. revision이 바뀐 직후 목록·통계 요청이 겹치면 같은 계산을 여러 번
-    /// 하던 것을 막는다(기다린 요청은 다 만든 스냅샷을 그대로 쓴다).
-    /// 이 handler가 묶음 스냅샷을 실제로 만든 횟수(동시 요청이 계산을 나눠 갖는지 확인용).
     /// Folder settings are refreshed only when a persisted settings generation changes.
     library_settings: Mutex<Option<Arc<LibrarySettings>>>,
     progress_cache: ProgressCache,
@@ -401,71 +380,11 @@ impl DaemonRequestHandler {
             scan_executor: None,
             run_controller: None,
             log_control: None,
-            #[cfg(test)]
-            cluster_cache: Mutex::new(None),
-            #[cfg(test)]
-            cluster_build: Mutex::new(()),
-            #[cfg(test)]
-            cluster_builds: AtomicU64::new(0),
             library_settings: Mutex::new(None),
             progress_cache: ProgressCache::default(),
             root_progress_cache: Mutex::new(None),
             precise_counts: precise_counts::PreciseCountsCache::default(),
         }
-    }
-
-    /// 현재 `groups_revision`에 해당하는 클러스터 집합을 돌려준다.
-    /// revision이 그대로면 DB를 다시 읽지 않는다.
-    #[cfg(test)]
-    fn clusters_cached(&self, db: &Database) -> Result<ReviewedClusters> {
-        let cached = |revision: u64| {
-            self.cluster_cache
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_ref()
-                .filter(|(cached_revision, _)| *cached_revision == revision)
-                .map(|(_, clusters)| Arc::clone(clusters))
-        };
-        let revision = SystemMetadataRepo::new(db.conn()).groups_revision()?;
-        if let Some(hit) = cached(revision) {
-            return Ok(hit);
-        }
-        let _building = self
-            .cluster_build
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // 기다리는 동안 다른 요청이 같은(또는 더 새) revision을 만들었을 수 있다.
-        let revision = SystemMetadataRepo::new(db.conn()).groups_revision()?;
-        if let Some(hit) = cached(revision) {
-            return Ok(hit);
-        }
-
-        let build_started = std::time::Instant::now();
-        let pairs = ReviewDecisionsRepo::new(db.conn()).list_valid()?;
-        let reviewed = crate::review::apply_review(build_clusters(db)?, &pairs);
-        let ids = stable_cluster_ids(&reviewed);
-        let built: ReviewedClusters = Arc::new(
-            reviewed
-                .into_iter()
-                .zip(ids)
-                .map(|((cluster, status), id)| (cluster, status, id))
-                .collect(),
-        );
-        record_build_clusters_call(build_started.elapsed());
-        self.cluster_builds.fetch_add(1, Ordering::Relaxed);
-
-        let mut guard = self
-            .cluster_cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        // 늦게 끝난 오래된 계산이 더 새 스냅샷을 덮지 않는다.
-        if guard
-            .as_ref()
-            .is_none_or(|(cached_revision, _)| *cached_revision <= revision)
-        {
-            *guard = Some((revision, Arc::clone(&built)));
-        }
-        Ok(built)
     }
 
     #[must_use]
@@ -2419,20 +2338,6 @@ const SLOW_CALL_THRESHOLD_MS: u64 = 50;
 
 fn duration_ms(elapsed: std::time::Duration) -> u64 {
     u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-}
-
-#[cfg(test)]
-static BUILD_CLUSTERS_CALLS: AtomicU64 = AtomicU64::new(0);
-
-#[cfg(test)]
-fn record_build_clusters_call(elapsed: std::time::Duration) {
-    let call_no = BUILD_CLUSTERS_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
-    let elapsed_ms = duration_ms(elapsed);
-    if elapsed_ms > SLOW_CALL_THRESHOLD_MS {
-        tracing::info!(call_no, elapsed_ms, "build_clusters call");
-    } else {
-        tracing::trace!(call_no, elapsed_ms, "build_clusters call");
-    }
 }
 
 fn record_db_access(lane: &'static str, wait_ms: u64, hold_ms: u64) {
