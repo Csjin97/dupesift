@@ -137,6 +137,46 @@ function sampleCluster(): ContentCluster {
     clusterId: 1,
     representativeTrust: "EXACT",
     bestFileId: 1,
+    groupBest: [
+      {
+        groupId: 10,
+        byMode: {
+          archival: 1,
+          space_saving: 1,
+          max_quality: 1,
+          min_size: 2,
+          compatible: 1,
+          max_resolution: 1,
+        },
+        reasonByMode: {
+          archival: "pixels",
+          space_saving: "pixels",
+          max_quality: "pixels",
+          min_size: "size",
+          compatible: "pixels",
+          max_resolution: "pixels",
+        },
+      },
+      {
+        groupId: 11,
+        byMode: {
+          archival: 3,
+          space_saving: 3,
+          max_quality: 3,
+          min_size: 4,
+          compatible: 3,
+          max_resolution: 3,
+        },
+        reasonByMode: {
+          archival: "pixels",
+          space_saving: "pixels",
+          max_quality: "pixels",
+          min_size: "size",
+          compatible: "pixels",
+          max_resolution: "pixels",
+        },
+      },
+    ],
     members: [
       clusterMember(1, "EXACT", 10, { width: 3840, height: 2160, sizeBytes: 4_000_000 }),
       clusterMember(2, "EXACT", 10, { width: 1920, height: 1080, sizeBytes: 2_000_000 }),
@@ -147,20 +187,82 @@ function sampleCluster(): ContentCluster {
 }
 
 describe("clusterSubGroups", () => {
-  it("partitions members by routing group, keeping the rep best with its group", () => {
+  it("partitions members by routing group, keeping the rep best and server groupBest with each group", () => {
     const groups = clusterSubGroups(sampleCluster());
     expect(groups.map((g) => g.groupId)).toEqual([10, 11]);
-    expect(groups[0].bestFileId).toBe(1); 
+    expect(groups[0].bestFileId).toBe(1);
+    expect(groups[0].bestByMode?.archival).toBe(1);
     expect(groups[0].members.map((m) => m.fileId)).toEqual([1, 2]);
-    expect(groups[1].bestFileId).toBeNull(); 
+    expect(groups[1].bestFileId).toBeNull();
+    expect(groups[1].bestByMode?.archival).toBe(3);
     expect(groups[1].members.map((m) => m.fileId)).toEqual([3, 4]);
   });
 });
 
 describe("defaultClusterSelection", () => {
-  it("spares EACH sub-group's best, not just the representative", () => {
+  it("spares EACH sub-group's server best, not just the representative", () => {
     const sel = defaultClusterSelection(sampleCluster());
     expect([...sel].sort((a, b) => a - b)).toEqual([2, 4]);
+  });
+
+  it("follows the server pick for a non-representative subgroup even when client specs disagree", () => {
+    const cluster = sampleCluster();
+    // Server picked file 4 (720p, e.g. likely original) over file 3 (1080p) in subgroup 11.
+    cluster.groupBest = [
+      cluster.groupBest![0],
+      {
+        groupId: 11,
+        byMode: {
+          archival: 4,
+          space_saving: 3,
+          max_quality: 3,
+          min_size: 4,
+          compatible: 3,
+          max_resolution: 3,
+        },
+        reasonByMode: {
+          archival: "likely_original",
+          space_saving: "pixels",
+          max_quality: "pixels",
+          min_size: "size",
+          compatible: "pixels",
+          max_resolution: "pixels",
+        },
+      },
+    ];
+    expect([...defaultClusterSelection(cluster, "archival")].sort((a, b) => a - b)).toEqual([2, 3]);
+    expect([...defaultClusterSelection(cluster, "space_saving")].sort((a, b) => a - b)).toEqual([2, 4]);
+  });
+
+  it("selects nothing to delete when server best is missing (safety first)", () => {
+    const noBestGroup: DuplicateGroup = {
+      groupId: 50,
+      trust: "VERY_LIKELY",
+      bestFileId: null,
+      members: [
+        file(1, { width: 3840, height: 2160 }),
+        file(2, { width: 1280, height: 720 }),
+      ],
+    };
+    expect([...defaultSelection(noBestGroup)]).toEqual([]);
+
+    const singleNoBest: ContentCluster = {
+      clusterId: 50,
+      representativeTrust: "VERY_LIKELY",
+      bestFileId: null,
+      members: [
+        clusterMember(1, "VERY_LIKELY", 50, { width: 3840, height: 2160 }),
+        clusterMember(2, "VERY_LIKELY", 50, { width: 1280, height: 720 }),
+      ],
+    };
+    expect([...defaultClusterSelection(singleNoBest)]).toEqual([]);
+
+    // Multi-group cluster where subgroup 11 has no server best: deletes nothing in subgroup 11.
+    const partialMissing: ContentCluster = {
+      ...sampleCluster(),
+      groupBest: [sampleCluster().groupBest![0]],
+    };
+    expect([...defaultClusterSelection(partialMissing)]).toEqual([2]);
   });
 });
 

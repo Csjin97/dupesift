@@ -225,6 +225,27 @@ describe("RpcDataSource.listClusters first-paint", () => {
         {
           cluster_id: 1,
           learned_grades: [{ file_a: 1, file_b: 2, grade: "CONFIRMED" }],
+          group_best: [
+            {
+              group_id: 1,
+              by_mode: {
+                archival: 1,
+                space_saving: 1,
+                max_quality: 1,
+                min_size: 2,
+                compatible: 1,
+                max_resolution: 1,
+              },
+              reason_by_mode: {
+                archival: "pixels",
+                space_saving: "pixels",
+                max_quality: "pixels",
+                min_size: "size",
+                compatible: "pixels",
+                max_resolution: "pixels",
+              },
+            },
+          ],
           representative_trust: "Exact",
           best_file_id: 1,
           member_count: 2,
@@ -244,6 +265,27 @@ describe("RpcDataSource.listClusters first-paint", () => {
     expect(clusters[0].members[1].extraSimilarCount).toBe(1);
     expect(clusters[0].reviewStatus).toBe("HOLD");
     expect(clusters[0].learnedGrades).toEqual([{ fileA: 1, fileB: 2, grade: "CONFIRMED" }]);
+    expect(clusters[0].groupBest).toEqual([
+      {
+        groupId: 1,
+        byMode: {
+          archival: 1,
+          space_saving: 1,
+          max_quality: 1,
+          min_size: 2,
+          compatible: 1,
+          max_resolution: 1,
+        },
+        reasonByMode: {
+          archival: "pixels",
+          space_saving: "pixels",
+          max_quality: "pixels",
+          min_size: "size",
+          compatible: "pixels",
+          max_resolution: "pixels",
+        },
+      },
+    ]);
     for (const m of clusters[0].members) {
       expect(m.thumbnailUrl).toBeNull();
     }
@@ -258,6 +300,7 @@ describe("RpcDataSource.listClusters first-paint", () => {
       {
         cluster_id: 9,
         learned_grades: [],
+        group_best: [],
         representative_trust: "Exact",
         best_file_id: null,
         member_count: 2,

@@ -374,6 +374,7 @@ fn every_response_variant_round_trips() {
             review_status: ReviewStatus::Unreviewed,
             origin: None,
             learned_grades: Vec::new(),
+            group_best: Vec::new(),
         },
         ClusterSummary {
             cluster_id: 9,
@@ -384,6 +385,7 @@ fn every_response_variant_round_trips() {
             review_status: ReviewStatus::Done,
             origin: Some("learned".to_owned()),
             learned_grades: Vec::new(),
+            group_best: Vec::new(),
         },
     ]));
     round_trip_response(&Response::ClusterSummaries(Vec::new()));
@@ -581,6 +583,7 @@ fn protocol_v69_match_rate_sort_and_extra_similar_count_round_trip() {
         review_status: ReviewStatus::Unreviewed,
         origin: None,
         learned_grades: vec![],
+        group_best: vec![],
     }]));
 }
 
@@ -635,7 +638,7 @@ fn protocol_v58_version_and_comparison_evidence_contract() {
     };
 
     // The production compatibility gate is covered by app/src/daemon.test.ts.
-    assert_eq!(PROTOCOL_VERSION, 72);
+    assert_eq!(PROTOCOL_VERSION, 73);
     round_trip_request(&Request::ClusterTabCounts {
         trust: None,
         review: dupesift_ipc::protocol::ReviewStatus::Unreviewed,
@@ -705,4 +708,70 @@ fn protocol_v58_version_and_comparison_evidence_contract() {
             has_operator_directives: true,
         },
     });
+}
+
+#[test]
+fn protocol_v73_group_best_round_trip() {
+    use dupesift_ipc::protocol::{
+        BestCopyMode, BestCopyReason, GroupBest, ModeBestIds, ModeBestReasons, ReviewStatus,
+    };
+
+    let group_best = vec![
+        GroupBest {
+            group_id: 10,
+            by_mode: ModeBestIds {
+                archival: Some(1),
+                space_saving: Some(2),
+                max_quality: Some(2),
+                min_size: Some(3),
+                compatible: Some(1),
+                max_resolution: Some(1),
+            },
+            reason_by_mode: ModeBestReasons {
+                archival: Some(BestCopyReason::LikelyOriginal),
+                space_saving: Some(BestCopyReason::Bitrate),
+                max_quality: Some(BestCopyReason::Sharpness),
+                min_size: Some(BestCopyReason::Size),
+                compatible: Some(BestCopyReason::Encoder),
+                max_resolution: Some(BestCopyReason::Pixels),
+            },
+        },
+        GroupBest {
+            group_id: 11,
+            by_mode: ModeBestIds {
+                archival: Some(4),
+                space_saving: Some(4),
+                max_quality: Some(4),
+                min_size: Some(4),
+                compatible: Some(4),
+                max_resolution: Some(4),
+            },
+            reason_by_mode: ModeBestReasons {
+                archival: Some(BestCopyReason::SingleCopy),
+                space_saving: Some(BestCopyReason::Dct),
+                max_quality: Some(BestCopyReason::Bpp),
+                min_size: Some(BestCopyReason::Id),
+                compatible: None,
+                max_resolution: None,
+            },
+        },
+    ];
+    assert_eq!(group_best[0].by_mode.get(BestCopyMode::MinSize), Some(3));
+    assert_eq!(
+        group_best[0].reason_by_mode.get(BestCopyMode::Archival),
+        Some(BestCopyReason::LikelyOriginal)
+    );
+
+    let summary = ClusterSummary {
+        cluster_id: 10,
+        representative_trust: TrustLevel::Exact,
+        best_file_id: Some(1),
+        intro_outro: false,
+        members: Vec::new(),
+        review_status: ReviewStatus::Unreviewed,
+        origin: None,
+        learned_grades: Vec::new(),
+        group_best,
+    };
+    round_trip_response(&Response::ClusterSummaries(vec![summary]));
 }

@@ -1,6 +1,6 @@
 import { rejectMessage, warnMessage } from "./delete-messages";
 import { t } from "../i18n";
-import { clientBestFileId, resolveBestFileId } from "./best-copy";
+import { resolveBestFileId } from "./best-copy";
 import { clusterAsGroup } from "./cluster";
 import { fileName } from "./format";
 import type { BestCopyMode } from "../data/settings";
@@ -84,6 +84,7 @@ export function defaultSelection(
 ): Set<number> {
   if (group.trust === "POSSIBLE") return new Set();
   const best = resolveBestFileId(group, bestCopyMode, bestCopyMode);
+  if (best === null) return new Set();
   return new Set(
     group.members.filter((m) => m.fileId !== best).map((m) => m.fileId),
   );
@@ -197,8 +198,13 @@ export function clusterSubGroups(cluster: ContentCluster): DuplicateGroup[] {
     list.push(member);
     byGroup.set(member.groupId, list);
   }
+  const groupBestById =
+    cluster.groupBest !== undefined
+      ? new Map(cluster.groupBest.map((entry) => [entry.groupId, entry]))
+      : undefined;
   const groups: DuplicateGroup[] = [];
   for (const [groupId, members] of byGroup) {
+    const gb = groupBestById?.get(groupId);
     const carriesRepBest =
       cluster.bestFileId !== null &&
       members.some((m) => m.fileId === cluster.bestFileId);
@@ -206,6 +212,7 @@ export function clusterSubGroups(cluster: ContentCluster): DuplicateGroup[] {
       groupId,
       trust: members[0].trust,
       bestFileId: carriesRepBest ? cluster.bestFileId : null,
+      ...(gb ? { bestByMode: gb.byMode, reasonByMode: gb.reasonByMode } : {}),
       members,
     });
   }
@@ -233,17 +240,19 @@ export function defaultClusterSelection(
   }
   if (singleGroup) {
     if (members[0].trust === "POSSIBLE") return new Set();
+    const gb = cluster.groupBest?.find((entry) => entry.groupId === firstGroupId);
+    const candidate = gb !== undefined ? gb.byMode[bestCopyMode] : cluster.bestFileId;
     let bestId: number | null = null;
-    if (cluster.bestFileId !== null) {
+    if (candidate !== null) {
       for (let i = 0; i < members.length; i += 1) {
-        if (members[i].fileId === cluster.bestFileId) {
-          bestId = cluster.bestFileId;
+        if (members[i].fileId === candidate) {
+          bestId = candidate;
           break;
         }
       }
     }
     if (bestId === null) {
-      bestId = clientBestFileId(members, bestCopyMode);
+      return new Set();
     }
     const selected = new Set<number>();
     for (let i = 0; i < members.length; i += 1) {
@@ -261,7 +270,12 @@ export function defaultClusterSelection(
       continue;
     }
     const best = resolveBestFileId(group, bestCopyMode, bestCopyMode);
-    if (best !== null) keep.add(best);
+    if (best === null) {
+      // 서버 값이 없으면 추측하지 않고 그 그룹은 기본 선택에서 아무것도 지우지 않는다.
+      for (const m of group.members) keep.add(m.fileId);
+      continue;
+    }
+    keep.add(best);
   }
   return new Set(
     cluster.members.filter((m) => !keep.has(m.fileId)).map((m) => m.fileId),
@@ -497,18 +511,14 @@ export function buildClusterDeleteRequests(
     if (groupId === undefined) continue;
     byGroup.set(groupId, [...(byGroup.get(groupId) ?? []), fileId]);
   }
+  const subGroupsById = new Map(
+    clusterSubGroups(cluster).map((sub) => [sub.groupId, sub]),
+  );
   return [...byGroup].map(([groupId, ids]) => {
-    const subGroupMembers = cluster.members.filter((m) => m.groupId === groupId);
-    const subGroupBest = resolveBestFileId(
-      {
-        groupId,
-        trust: subGroupMembers[0]?.trust ?? cluster.representativeTrust,
-        bestFileId: null,
-        members: subGroupMembers,
-      },
-      bestCopyMode,
-      bestCopyMode,
-    );
+    const subGroup = subGroupsById.get(groupId);
+    const subGroupBest = subGroup
+      ? resolveBestFileId(subGroup, bestCopyMode, bestCopyMode)
+      : null;
     const touchesBest =
       (best !== null && ids.includes(best)) ||
       (subGroupBest !== null && ids.includes(subGroupBest)) ||

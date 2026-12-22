@@ -234,6 +234,11 @@ function toCluster(summary: WireClusterSummary): ContentCluster {
       fileB: pair.file_b,
       grade: pair.grade,
     })),
+    groupBest: summary.group_best.map((entry) => ({
+      groupId: entry.group_id,
+      byMode: { ...entry.by_mode },
+      reasonByMode: { ...entry.reason_by_mode },
+    })),
   };
 }
 

@@ -1,7 +1,6 @@
 import type { BestCopyMode } from "../data/settings";
-import { codecEfficiency, compatibilityScore, effectiveBitrate, pixelCount } from "./best-copy";
 import { fileName, formatByteMagnitude, formatDuration, formatNumber } from "./format";
-import type { ClipOverlap, DuplicateGroup, FileEntry, TrustLevel } from "./types";
+import type { BestCopyReason, ClipOverlap, DuplicateGroup, FileEntry, TrustLevel } from "./types";
 import { t } from "../i18n";
 
 /** 비교 화면 맨 위에 보여 줄 두 파일(또는 그룹)의 관계. `detail`은 확인할 점이다. */
@@ -97,36 +96,44 @@ function describePartial(group: DuplicateGroup, overlaps: readonly ClipOverlap[]
   };
 }
 
-/** 보관 추천 파일이 추천된 이유. 판정 순서(`compareQuality`)에서 처음 갈린 기준을 말한다. */
-export function keepReason(best: FileEntry, others: readonly FileEntry[], mode: BestCopyMode): string {
-  if (others.length === 0) return t("relation.keep_single_copy");
-  if (mode === "min_size") {
-    return others.every((o) => o.sizeBytes > best.sizeBytes)
-      ? t("relation.keep_smaller_size")
-      : t("relation.keep_first_found_size");
+/** 서버가 계산한 보관 추천 사유(`BestCopyReason`)를 사용자 문구로 변환한다. */
+export function keepReason(
+  reason: BestCopyReason,
+  mode: BestCopyMode,
+  best?: FileEntry,
+): string {
+  switch (reason) {
+    case "single_copy":
+      return t("relation.keep_single_copy");
+    case "likely_original":
+      return t("relation.keep_likely_original");
+    case "pixels":
+      return t("relation.keep_higher_res");
+    case "encoder":
+      return mode === "compatible"
+        ? t("relation.keep_compatible")
+        : t("relation.keep_original_encoder");
+    case "sharpness":
+      return t("relation.keep_higher_sharpness");
+    case "dct":
+      return t("relation.keep_higher_dct");
+    case "bpp":
+      return t("relation.keep_higher_bpp");
+    case "bitrate":
+      return mode === "space_saving" || mode === "max_quality"
+        ? t("relation.keep_higher_effective_bitrate", {
+            codec: best?.codec || t("relation.codec_unknown"),
+          })
+        : t("relation.keep_higher_bitrate");
+    case "size":
+      return mode === "min_size"
+        ? t("relation.keep_smaller_size")
+        : t("relation.keep_larger_size");
+    case "id":
+      return mode === "min_size"
+        ? t("relation.keep_first_found_size")
+        : t("relation.keep_first_found_specs");
   }
-  // The server can prefer an original over an enlarged or sharpened copy.
-  // The per-frame measurements are not included in FileEntry.
-  if (mode === "archival" && others.some((o) =>
-    pixelCount(o) > pixelCount(best) ||
-    (pixelCount(o) === pixelCount(best) && o.bitrateBps > best.bitrateBps)
-  )) return t("relation.keep_likely_original");
-  if (others.every((o) => pixelCount(o) < pixelCount(best))) return t("relation.keep_higher_res");
-  if (others.some((o) => pixelCount(o) !== pixelCount(best))) return t("relation.keep_highest_res_candidate");
-  if (mode === "compatible" && others.every((o) => compatibilityScore(o) < compatibilityScore(best))) {
-    return t("relation.keep_compatible");
-  }
-  if (others.every((o) => effectiveBitrate(o, mode) < effectiveBitrate(best, mode))) {
-    return effectiveBitrate(best, mode) === best.bitrateBps
-      ? t("relation.keep_higher_bitrate")
-      : t("relation.keep_higher_effective_bitrate", { codec: codecLabel(best) });
-  }
-  if (others.every((o) => o.sizeBytes < best.sizeBytes)) return t("relation.keep_larger_size");
-  return t("relation.keep_first_found_specs");
-}
-
-function codecLabel(file: FileEntry): string {
-  return codecEfficiency(file.codec) > 200 ? (file.codec ?? t("relation.codec_unknown")) : t("relation.codec_h264_or_lower");
 }
 
 /** 사본마다 값이 다른 사양. 같은 값을 반복해서 읽지 않도록 다른 항목만 강조한다. */

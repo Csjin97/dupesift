@@ -8,7 +8,7 @@ import {
 import { t } from "./lib/i18n";
 import { PRODUCT_ID } from "./lib/ipc/validate";
 
-export const EXPECTED_PROTOCOL_VERSION = 72;
+export const EXPECTED_PROTOCOL_VERSION = 73;
 
 /** The `ping_daemon` body a compatible server sends (also used by test mocks). */
 export const EXPECTED_PING = { product: PRODUCT_ID, protocol_version: EXPECTED_PROTOCOL_VERSION };

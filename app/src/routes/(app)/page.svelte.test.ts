@@ -61,11 +61,34 @@ import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
 import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
 import { t } from "#lib/i18n/index.ts";
 
+function makeGroupBest(groupId: number, bestId: number, minSizeId: number) {
+  return {
+    groupId,
+    byMode: {
+      archival: bestId,
+      space_saving: bestId,
+      max_quality: bestId,
+      min_size: minSizeId,
+      compatible: bestId,
+      max_resolution: bestId,
+    },
+    reasonByMode: {
+      archival: "pixels" as const,
+      space_saving: "pixels" as const,
+      max_quality: "pixels" as const,
+      min_size: "size" as const,
+      compatible: "pixels" as const,
+      max_resolution: "pixels" as const,
+    },
+  };
+}
+
 function makeCluster(id: number): ContentCluster {
   return {
     clusterId: id,
     representativeTrust: "EXACT",
     bestFileId: id * 10 + 1,
+    groupBest: [makeGroupBest(id, id * 10 + 1, id * 10 + 2)],
     members: [
       {
         fileId: id * 10 + 1,
@@ -106,6 +129,10 @@ function makeMultiGroupCluster(id: number): ContentCluster {
   const cluster = makeCluster(id);
   return {
     ...cluster,
+    groupBest: [
+      ...(cluster.groupBest ?? []),
+      makeGroupBest(id + 100, id * 10 + 3, id * 10 + 4),
+    ],
     members: [
       ...cluster.members,
       {

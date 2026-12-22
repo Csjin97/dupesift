@@ -102,6 +102,25 @@ fn csv_quotes_paths_and_doubles_embedded_quotes() {
         "intro_outro": false,
         "review_status": "Unreviewed",
         "learned_grades": [],
+        "group_best": [{
+            "group_id": 7,
+            "by_mode": {
+                "archival": 9,
+                "space_saving": 9,
+                "max_quality": 9,
+                "min_size": 9,
+                "compatible": 9,
+                "max_resolution": 9
+            },
+            "reason_by_mode": {
+                "archival": "single_copy",
+                "space_saving": "single_copy",
+                "max_quality": "single_copy",
+                "min_size": "single_copy",
+                "compatible": "single_copy",
+                "max_resolution": "single_copy"
+            }
+        }],
         "members": [{
             "file": {
                 "file_id": 9,

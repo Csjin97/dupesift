@@ -9,6 +9,7 @@ function cluster(id: number, grade: "CONFIRMED" | "NEEDS_REVIEW") {
     origin: "learned",
     learned_grades: [{ file_a: id, file_b: id + 1, grade }],
     representative_trust: "VeryLikely", best_file_id: id,
+    group_best: [{ group_id: id, by_mode: { archival: id, space_saving: id, max_quality: id, min_size: id, compatible: id, max_resolution: id }, reason_by_mode: { archival: "size", space_saving: "size", max_quality: "size", min_size: "size", compatible: "size", max_resolution: "size" } }],
     member_count: 3, member_trust_levels: ["VeryLikely", "Possible"], intro_outro: true,
     review_status: "Unreviewed",
     members: [id, id + 1, id + 2].map((fileId, i) => ({

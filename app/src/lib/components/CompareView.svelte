@@ -342,9 +342,9 @@
     return opt ? t(opt.labelKey) : defaultMode;
   });
   const activeMode = $derived(previewMode ?? defaultMode);
-  const modeBestIds = $derived(resolveAllModeBestIds(group, activeMode));
+  const modeBestIds = $derived(resolveAllModeBestIds(group, defaultMode));
   const bestId = $derived(modeBestIds[activeMode]);
-  const ordered = $derived(membersByQuality(group, activeMode));
+  const ordered = $derived(membersByQuality(group, activeMode, defaultMode));
 
   $effect.pre(() => {
     const gid = group.groupId;
@@ -436,14 +436,15 @@
   );
   const hideSameSpecs = $derived(diffOnly && canFilterDiffOnly);
   const bestMember = $derived(group.members.find((m) => m.fileId === bestId));
+  const evidenceLeftMember = $derived(bestMember ?? overlapSource ?? ordered[0]);
   const comparisonMember = $derived(
-    group.members.find((m) => m.fileId === selectedMemberId && m.fileId !== bestId)
-      ?? ordered.find((m) => m.fileId !== bestId),
+    group.members.find((m) => m.fileId === selectedMemberId && m.fileId !== evidenceLeftMember?.fileId)
+      ?? ordered.find((m) => m.fileId !== evidenceLeftMember?.fileId),
   );
   let evidence = $state<ComparisonFramePair | null>(null);
   const selectedGrade = $derived(group.learnedGrades?.find(pair =>
-    (pair.fileA === bestMember?.fileId && pair.fileB === comparisonMember?.fileId) ||
-    (pair.fileB === bestMember?.fileId && pair.fileA === comparisonMember?.fileId))?.grade);
+    (pair.fileA === evidenceLeftMember?.fileId && pair.fileB === comparisonMember?.fileId) ||
+    (pair.fileB === evidenceLeftMember?.fileId && pair.fileA === comparisonMember?.fileId))?.grade);
   let evidencePending = $state(false);
   let evidenceError = $state(false);
   let evidenceImageFailed = $state(false);
@@ -456,7 +457,7 @@
   const evidenceLoading = delayedFlag(() => evidencePending);
 
   $effect(() => {
-    const left = bestMember;
+    const left = evidenceLeftMember;
     const right = comparisonMember;
     // A revision change invalidates an in-flight response even when file IDs stay the same.
     const identity = `${group.groupId}:${left?.thumbnailRevision}:${right?.thumbnailRevision}:${evidenceRetry}`;
@@ -487,10 +488,11 @@
     const best = bestMember;
     if (!best) return null;
     if (exactGroup) return t("compare.keep_exact");
+    const reason = group.reasonByMode?.[activeMode] ?? null;
+    if (!reason) return null;
     const opt = BEST_COPY_MODE_OPTIONS.find((o) => o.value === activeMode);
     const label = opt ? t(opt.labelKey) : activeMode;
-    const others = group.members.filter((m) => m.fileId !== bestId);
-    return t("compare.keep_reason_desc", { label, reason: keepReason(best, others, activeMode) });
+    return t("compare.keep_reason_desc", { label, reason: keepReason(reason, activeMode, best) });
   });
 
   const conflictsByFileId = $derived(
@@ -782,7 +784,7 @@
     />
   {/if}
 
-  {#if bestMember && comparisonMember}
+  {#if evidenceLeftMember && comparisonMember}
     <section class="evidence" aria-label={t("compare.evidence_heading")} data-testid="comparison-evidence" aria-busy={evidencePending}>
       {#if exactGroup}
         <p>{t("compare.evidence_exact")}</p>
@@ -804,7 +806,7 @@
         <p class="evidence__alignment">{t("compare.alignment_scenes", { matched: evidence.alignment.matchedScenes, total: evidence.alignment.clipScenes })}</p>
       {/if}
       <div class="evidence__frames">
-        {#each [{ member: bestMember, side: evidence?.left, name: "left" as const }, { member: comparisonMember, side: evidence?.right, name: "right" as const }] as item (item.name)}
+        {#each [{ member: evidenceLeftMember, side: evidence?.left, name: "left" as const }, { member: comparisonMember, side: evidence?.right, name: "right" as const }] as item (item.name)}
           <figure data-testid={`comparison-frame-${item.name}`}>
             {#if evidencePending}
               <div class="evidence__placeholder" aria-hidden="true"></div>
@@ -868,7 +870,7 @@
       {@const isFocused = hasOverlapPerspective && member.fileId === selectedMemberId}
       {@const isComparingRight = !exactGroup && comparisonMember?.fileId === member.fileId}
       {@const canFocusOverlap = hasOverlapPerspective}
-      {@const canSwitchCompare = canSwitchSceneTarget && member.fileId !== bestId}
+      {@const canSwitchCompare = canSwitchSceneTarget && member.fileId !== evidenceLeftMember?.fileId}
       {@const isInteractiveMedia = canFocusOverlap || canSwitchCompare}
       {@const fileConflict = conflictsByFileId.get(member.fileId)}
       {@const ownGroupId = cluster ? (clusterGroupByFileId.get(member.fileId) ?? group.groupId) : group.groupId}
@@ -1107,8 +1109,8 @@
     </div>
   </footer>
 
-  {#if bestMember && comparisonMember && !exactGroup}
-    {@const leftFrame = { member: bestMember, side: evidence?.left, name: "left" as const }}
+  {#if evidenceLeftMember && comparisonMember && !exactGroup}
+    {@const leftFrame = { member: evidenceLeftMember, side: evidence?.left, name: "left" as const }}
     {@const rightFrame = { member: comparisonMember, side: evidence?.right, name: "right" as const }}
     {@const visibleLightboxFrames =
       lightboxView === "side-by-side"

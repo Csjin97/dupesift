@@ -5,6 +5,7 @@ const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJA
 function cluster(id: number) {
   return {
     cluster_id: id, learned_grades: [], representative_trust: "Possible", best_file_id: id * 10,
+    group_best: [{ group_id: id, by_mode: { archival: id * 10, space_saving: id * 10, max_quality: id * 10, min_size: id * 10, compatible: id * 10, max_resolution: id * 10 }, reason_by_mode: { archival: "id", space_saving: "id", max_quality: "id", min_size: "id", compatible: "id", max_resolution: "id" } }],
     member_count: 2, member_trust_levels: ["Possible"], intro_outro: id <= 60, review_status: "Unreviewed",
     members: [id * 10, id * 10 + 1].map((fileId) => ({
       trust: "Possible", group_id: id, extra_similar_count: 0,

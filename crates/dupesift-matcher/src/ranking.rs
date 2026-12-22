@@ -7,8 +7,9 @@ use dupesift_db::Database;
 #[cfg(test)]
 use dupesift_db::repo::FilesRepo;
 use dupesift_db::repo::{
-    DaemonSettingsRepo, DuplicateGroup, DuplicateGroupsRepo, GroupMemberRecord,
+    DaemonSettingsRepo, DuplicateGroup, DuplicateGroupsRepo, GroupMemberRecord, TrustLevel,
 };
+use dupesift_ipc::{BestCopyReason, GroupBest, ModeBestIds, ModeBestReasons};
 
 #[must_use]
 pub(crate) fn codec_efficiency_x100(codec: Option<&Codec>, mode: BestCopyMode) -> u64 {
@@ -455,6 +456,140 @@ fn assign_best_copies_legacy(db: &mut Database, now_unix_s: i64) -> Result<BestC
     })
 }
 
+fn score_group_members(
+    members: &[GroupMemberRecord],
+    mode: BestCopyMode,
+) -> Vec<(FileId, QualityScore)> {
+    let tagged: Vec<FileId> = members
+        .iter()
+        .filter(|r| r.encoder_tags.as_deref() == Some("colr:explicit"))
+        .map(|r| r.file_id)
+        .collect();
+    let mut scored: Vec<(FileId, QualityScore)> = members
+        .iter()
+        .map(|record| {
+            let score = score_quality(
+                record.resolution,
+                record.bitrate_bps,
+                record.codec.as_ref(),
+                record.container.as_deref(),
+                record.size_bytes,
+                record.laplacian_variance,
+                record.dct_energy,
+                record.bpp,
+                record.encoder_tags.as_deref(),
+                mode,
+            );
+            (record.file_id, score)
+        })
+        .collect();
+    prefer_color_description(&mut scored, &tagged, mode);
+    scored
+}
+
+fn first_separating_criterion(best: QualityScore, runner_up: QualityScore) -> BestCopyReason {
+    if best.pixels != runner_up.pixels {
+        BestCopyReason::Pixels
+    } else if best.encoder_score != runner_up.encoder_score {
+        BestCopyReason::Encoder
+    } else if best.laplacian_variance != runner_up.laplacian_variance {
+        BestCopyReason::Sharpness
+    } else if best.dct_energy != runner_up.dct_energy {
+        BestCopyReason::Dct
+    } else if best.bpp_scaled != runner_up.bpp_scaled {
+        BestCopyReason::Bpp
+    } else if best.effective_bitrate != runner_up.effective_bitrate {
+        BestCopyReason::Bitrate
+    } else if best.size_bytes != runner_up.size_bytes {
+        BestCopyReason::Size
+    } else {
+        BestCopyReason::Id
+    }
+}
+
+/// Rank a group's active member records under a single `BestCopyMode`, returning
+/// `(best_file_id, first_separating_reason)`.
+///
+/// Reuses `score_quality`, `prefer_color_description`, `archival_best`, and `select_best`
+/// so the returned `FileId` is identical to what `assign_best_copies` stores in the DB.
+#[must_use]
+pub fn rank_group_mode(
+    members: &[GroupMemberRecord],
+    trust_level: TrustLevel,
+    mode: BestCopyMode,
+) -> (Option<FileId>, Option<BestCopyReason>) {
+    if members.is_empty() {
+        return (None, None);
+    }
+    let scored = score_group_members(members, mode);
+    if scored.len() == 1 {
+        return (Some(scored[0].0), Some(BestCopyReason::SingleCopy));
+    }
+
+    let raw_best = select_best(scored.iter().copied());
+    let best = if mode == BestCopyMode::Archival && trust_level == TrustLevel::VeryLikely {
+        archival_best(&scored)
+    } else {
+        raw_best
+    };
+
+    let Some(best_id) = best else {
+        return (None, None);
+    };
+
+    if Some(best_id) != raw_best {
+        return (Some(best_id), Some(BestCopyReason::LikelyOriginal));
+    }
+
+    let best_score = scored
+        .iter()
+        .find(|(id, _)| *id == best_id)
+        .map(|(_, s)| *s)
+        .expect("best_id came from scored");
+    let runner_up_id = select_best(scored.iter().copied().filter(|(id, _)| *id != best_id));
+    let reason = runner_up_id
+        .and_then(|rid| scored.iter().find(|(id, _)| *id == rid).map(|(_, s)| *s))
+        .map_or(BestCopyReason::SingleCopy, |runner_up_score| {
+            first_separating_criterion(best_score, runner_up_score)
+        });
+    (Some(best_id), Some(reason))
+}
+
+/// Compute the best file id and first separating criterion for all six `BestCopyMode`s in one call.
+#[must_use]
+pub fn rank_group_all_modes(
+    group_id: i64,
+    members: &[GroupMemberRecord],
+    trust_level: TrustLevel,
+) -> GroupBest {
+    let (archival, r_archival) = rank_group_mode(members, trust_level, BestCopyMode::Archival);
+    let (space_saving, r_space) = rank_group_mode(members, trust_level, BestCopyMode::SpaceSaving);
+    let (max_quality, r_max_q) = rank_group_mode(members, trust_level, BestCopyMode::MaxQuality);
+    let (min_size, r_min_s) = rank_group_mode(members, trust_level, BestCopyMode::MinSize);
+    let (compatible, r_compat) = rank_group_mode(members, trust_level, BestCopyMode::Compatible);
+    let (max_resolution, r_max_r) =
+        rank_group_mode(members, trust_level, BestCopyMode::MaxResolution);
+    GroupBest {
+        group_id,
+        by_mode: ModeBestIds {
+            archival: archival.map(|id| id.0),
+            space_saving: space_saving.map(|id| id.0),
+            max_quality: max_quality.map(|id| id.0),
+            min_size: min_size.map(|id| id.0),
+            compatible: compatible.map(|id| id.0),
+            max_resolution: max_resolution.map(|id| id.0),
+        },
+        reason_by_mode: ModeBestReasons {
+            archival: r_archival,
+            space_saving: r_space,
+            max_quality: r_max_q,
+            min_size: r_min_s,
+            compatible: r_compat,
+            max_resolution: r_max_r,
+        },
+    }
+}
+
 fn assign_best_copy_rows(
     groups: &DuplicateGroupsRepo<'_>,
     rows: Vec<(DuplicateGroup, Vec<GroupMemberRecord>)>,
@@ -463,30 +598,7 @@ fn assign_best_copy_rows(
 ) -> Result<BestCopyOutcome> {
     let mut outcome = BestCopyOutcome::default();
     for (group, members) in rows {
-        let tagged: Vec<_> = members
-            .iter()
-            .filter(|r| r.encoder_tags.as_deref() == Some("colr:explicit"))
-            .map(|r| r.file_id)
-            .collect();
-        let mut scored: Vec<(FileId, QualityScore)> = members
-            .into_iter()
-            .map(|record| {
-                let score = score_quality(
-                    record.resolution,
-                    record.bitrate_bps,
-                    record.codec.as_ref(),
-                    record.container.as_deref(),
-                    record.size_bytes,
-                    record.laplacian_variance,
-                    record.dct_energy,
-                    record.bpp,
-                    record.encoder_tags.as_deref(),
-                    mode,
-                );
-                (record.file_id, score)
-            })
-            .collect();
-        prefer_color_description(&mut scored, &tagged, mode);
+        let scored = score_group_members(&members, mode);
         finalize_group(groups, &mut outcome, &group, scored, mode, now_unix_s)?;
     }
     Ok(outcome)
@@ -1427,5 +1539,389 @@ mod tests {
         assert_eq!(best_of(&db, g2), Some(shared_high));
         assert_eq!(best_of(&db, g3), Some(c_high));
         assert_eq!(best_of(&db, unrelated), Some(d_low));
+    }
+
+    fn member_record(file_id: i64) -> GroupMemberRecord {
+        GroupMemberRecord {
+            file_id: FileId(file_id),
+            resolution: res(1920, 1080),
+            bitrate_bps: Some(5_000_000),
+            codec: Some(Codec::H264),
+            container: Some("mp4".into()),
+            size_bytes: 1_000_000,
+            laplacian_variance: Some(100.0),
+            dct_energy: Some(50.0),
+            bpp: Some(0.10),
+            encoder_tags: None,
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn rank_group_mode_reports_every_first_separating_criterion() {
+        assert_eq!(
+            rank_group_mode(&[], TrustLevel::VeryLikely, BestCopyMode::Archival),
+            (None, None)
+        );
+        let base = member_record(1);
+        assert_eq!(
+            rank_group_mode(
+                std::slice::from_ref(&base),
+                TrustLevel::VeryLikely,
+                BestCopyMode::Archival
+            ),
+            (Some(FileId(1)), Some(BestCopyReason::SingleCopy))
+        );
+
+        // Pixels
+        let mut hi_px = member_record(2);
+        hi_px.resolution = res(3840, 2160);
+        assert_eq!(
+            rank_group_mode(
+                &[base.clone(), hi_px],
+                TrustLevel::VeryLikely,
+                BestCopyMode::Archival
+            ),
+            (Some(FileId(2)), Some(BestCopyReason::Pixels))
+        );
+
+        // Encoder (original tags vs re-encoded)
+        let mut reencoded = member_record(2);
+        reencoded.encoder_tags = Some("encoder:handbrake".into());
+        assert_eq!(
+            rank_group_mode(
+                &[base.clone(), reencoded],
+                TrustLevel::VeryLikely,
+                BestCopyMode::Archival
+            ),
+            (Some(FileId(1)), Some(BestCopyReason::Encoder))
+        );
+
+        // Encoder in Compatible mode (h264+mp4 vs hevc+mkv)
+        let mut incompatible = member_record(2);
+        incompatible.codec = Some(Codec::H265);
+        incompatible.container = Some("mkv".into());
+        assert_eq!(
+            rank_group_mode(
+                &[base.clone(), incompatible],
+                TrustLevel::VeryLikely,
+                BestCopyMode::Compatible
+            ),
+            (Some(FileId(1)), Some(BestCopyReason::Encoder))
+        );
+
+        // Sharpness (laplacian_variance)
+        let mut sharper = member_record(2);
+        sharper.laplacian_variance = Some(150.0);
+        assert_eq!(
+            rank_group_mode(
+                &[base.clone(), sharper],
+                TrustLevel::VeryLikely,
+                BestCopyMode::Archival
+            ),
+            (Some(FileId(2)), Some(BestCopyReason::Sharpness))
+        );
+
+        // DCT energy
+        let mut rich_dct = member_record(2);
+        rich_dct.dct_energy = Some(90.0);
+        assert_eq!(
+            rank_group_mode(
+                &[base.clone(), rich_dct],
+                TrustLevel::VeryLikely,
+                BestCopyMode::Archival
+            ),
+            (Some(FileId(2)), Some(BestCopyReason::Dct))
+        );
+
+        // BPP
+        let mut hi_bpp = member_record(2);
+        hi_bpp.bpp = Some(0.25);
+        assert_eq!(
+            rank_group_mode(
+                &[base.clone(), hi_bpp],
+                TrustLevel::VeryLikely,
+                BestCopyMode::Archival
+            ),
+            (Some(FileId(2)), Some(BestCopyReason::Bpp))
+        );
+
+        // Bitrate (and codec efficiency in SpaceSaving)
+        let mut hi_br = member_record(2);
+        hi_br.bitrate_bps = Some(8_000_000);
+        assert_eq!(
+            rank_group_mode(
+                &[base.clone(), hi_br],
+                TrustLevel::VeryLikely,
+                BestCopyMode::Archival
+            ),
+            (Some(FileId(2)), Some(BestCopyReason::Bitrate))
+        );
+
+        // Size (Archival prefers larger; MinSize prefers smaller)
+        let mut larger = member_record(2);
+        larger.size_bytes = 2_000_000;
+        assert_eq!(
+            rank_group_mode(
+                &[base.clone(), larger.clone()],
+                TrustLevel::VeryLikely,
+                BestCopyMode::Archival
+            ),
+            (Some(FileId(2)), Some(BestCopyReason::Size))
+        );
+        assert_eq!(
+            rank_group_mode(
+                &[base.clone(), larger],
+                TrustLevel::VeryLikely,
+                BestCopyMode::MinSize
+            ),
+            (Some(FileId(1)), Some(BestCopyReason::Size))
+        );
+
+        // ID tie-breaker
+        let tie = member_record(2);
+        assert_eq!(
+            rank_group_mode(
+                &[tie, base.clone()],
+                TrustLevel::VeryLikely,
+                BestCopyMode::Archival
+            ),
+            (Some(FileId(1)), Some(BestCopyReason::Id))
+        );
+        assert_eq!(
+            rank_group_mode(
+                &[member_record(2), base],
+                TrustLevel::VeryLikely,
+                BestCopyMode::MinSize
+            ),
+            (Some(FileId(1)), Some(BestCopyReason::Id))
+        );
+
+        // LikelyOriginal: archival_best overrides upscaled copy with weak edges
+        let orig = GroupMemberRecord {
+            file_id: FileId(10),
+            resolution: res(1280, 720),
+            bitrate_bps: Some(3_000_000),
+            codec: Some(Codec::H264),
+            container: Some("mp4".into()),
+            size_bytes: 2_000_000,
+            laplacian_variance: Some(200.0),
+            dct_energy: Some(100.0),
+            bpp: Some(0.15),
+            encoder_tags: None,
+        };
+        let upscaled = GroupMemberRecord {
+            file_id: FileId(11),
+            resolution: res(2560, 1440),
+            bitrate_bps: Some(4_000_000),
+            codec: Some(Codec::H264),
+            container: Some("mp4".into()),
+            size_bytes: 3_000_000,
+            laplacian_variance: Some(25.0),
+            dct_energy: Some(100.0),
+            bpp: Some(0.05),
+            encoder_tags: None,
+        };
+        assert_eq!(
+            rank_group_mode(
+                &[orig.clone(), upscaled.clone()],
+                TrustLevel::VeryLikely,
+                BestCopyMode::Archival
+            ),
+            (Some(FileId(10)), Some(BestCopyReason::LikelyOriginal))
+        );
+        // MaxResolution does not apply archival_best override
+        assert_eq!(
+            rank_group_mode(
+                &[orig, upscaled],
+                TrustLevel::VeryLikely,
+                BestCopyMode::MaxResolution
+            ),
+            (Some(FileId(11)), Some(BestCopyReason::Pixels))
+        );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn rank_group_all_modes_matches_db_best_file_id_for_every_active_mode() {
+        let mut db = open_in_memory().unwrap();
+        let insert = |db: &Database,
+                      path: &str,
+                      resolution: Option<Resolution>,
+                      bitrate_bps: Option<i64>,
+                      codec: Option<Codec>,
+                      container: Option<&str>,
+                      size_bytes: i64,
+                      lap: Option<f64>,
+                      dct: Option<f64>,
+                      bpp: Option<f64>,
+                      tags: Option<&str>| {
+            FilesRepo::new(db.conn())
+                .insert(&NewFile {
+                    path: NormalizedPath::new(path),
+                    size_bytes,
+                    codec,
+                    container: container.map(str::to_owned),
+                    bitrate_bps,
+                    resolution,
+                    laplacian_variance: lap,
+                    dct_energy: dct,
+                    bpp,
+                    encoder_tags: tags.map(str::to_owned),
+                    ..Default::default()
+                })
+                .unwrap()
+        };
+
+        // Group 1: distinct winners across modes (archival/compatible/space_saving/min_size/max_quality)
+        let f_archival = insert(
+            &db,
+            "/v/archival.mkv",
+            res(1920, 1080),
+            Some(9_000_000),
+            Some(Codec::H264),
+            Some("mkv"),
+            9_000_000,
+            Some(100.0),
+            Some(50.0),
+            Some(0.10),
+            None,
+        );
+        let f_av1 = insert(
+            &db,
+            "/v/av1.webm",
+            res(1920, 1080),
+            Some(6_000_000),
+            Some(Codec::Av1),
+            Some("webm"),
+            6_000_000,
+            Some(100.0),
+            Some(50.0),
+            Some(0.10),
+            Some("encoder:svt-av1"),
+        );
+        let f_compat = insert(
+            &db,
+            "/v/compat.mp4",
+            res(1920, 1080),
+            Some(5_000_000),
+            Some(Codec::H264),
+            Some("mp4"),
+            5_000_000,
+            Some(100.0),
+            Some(50.0),
+            Some(0.10),
+            None,
+        );
+        let f_tiny = insert(
+            &db,
+            "/v/tiny.mp4",
+            res(1280, 720),
+            Some(1_000_000),
+            Some(Codec::H265),
+            Some("mp4"),
+            500_000,
+            Some(80.0),
+            Some(40.0),
+            Some(0.08),
+            None,
+        );
+
+        // Group 2: archival_best prefers native 720p over upscaled 1440p
+        let f_native = insert(
+            &db,
+            "/v/native.mp4",
+            res(1280, 720),
+            Some(3_000_000),
+            Some(Codec::H264),
+            Some("mp4"),
+            2_000_000,
+            Some(200.0),
+            Some(100.0),
+            Some(0.15),
+            None,
+        );
+        let f_upscaled = insert(
+            &db,
+            "/v/upscaled.mp4",
+            res(2560, 1440),
+            Some(4_000_000),
+            Some(Codec::H264),
+            Some("mp4"),
+            3_000_000,
+            Some(25.0),
+            Some(100.0),
+            Some(0.05),
+            None,
+        );
+
+        let (g1, g2) = {
+            let groups = DuplicateGroupsRepo::new(db.conn());
+            let g1 = groups.create(TrustLevel::VeryLikely, 0).unwrap();
+            for f in [f_archival, f_av1, f_compat, f_tiny] {
+                groups.add_member(g1, f).unwrap();
+            }
+            let g2 = groups.create(TrustLevel::VeryLikely, 0).unwrap();
+            for f in [f_native, f_upscaled] {
+                groups.add_member(g2, f).unwrap();
+            }
+            (g1, g2)
+        };
+
+        let all_modes = [
+            BestCopyMode::Archival,
+            BestCopyMode::SpaceSaving,
+            BestCopyMode::MaxQuality,
+            BestCopyMode::MinSize,
+            BestCopyMode::Compatible,
+            BestCopyMode::MaxResolution,
+        ];
+
+        let rows = DuplicateGroupsRepo::new(db.conn())
+            .list_groups_with_member_records()
+            .unwrap();
+        let all_mode_results: std::collections::HashMap<i64, GroupBest> = rows
+            .iter()
+            .map(|(g, members)| (g.id, rank_group_all_modes(g.id, members, g.trust_level)))
+            .collect();
+
+        // Check distinct winners in g1 across modes
+        let gb1 = all_mode_results[&g1];
+        assert_eq!(gb1.by_mode.archival, Some(f_archival.0));
+        assert_eq!(gb1.by_mode.max_quality, Some(f_av1.0));
+        assert_eq!(gb1.by_mode.compatible, Some(f_compat.0));
+        assert_eq!(gb1.by_mode.min_size, Some(f_tiny.0));
+        // Check archival override in g2
+        let gb2 = all_mode_results[&g2];
+        assert_eq!(gb2.by_mode.archival, Some(f_native.0));
+        assert_eq!(
+            gb2.reason_by_mode.archival,
+            Some(BestCopyReason::LikelyOriginal)
+        );
+        assert_eq!(gb2.by_mode.max_resolution, Some(f_upscaled.0));
+        assert_eq!(
+            gb2.reason_by_mode.max_resolution,
+            Some(BestCopyReason::Pixels)
+        );
+
+        // Verify active mode ALWAYS equals DB duplicate_groups.best_file_id for every mode
+        for mode in all_modes {
+            let settings = dupesift_ipc::DaemonSettings {
+                best_copy_mode: mode,
+                ..dupesift_ipc::DaemonSettings::default()
+            };
+            DaemonSettingsRepo::new(db.conn())
+                .save(&settings.to_blob().unwrap())
+                .unwrap();
+            assign_best_copies(&mut db, 100).unwrap();
+            for gid in [g1, g2] {
+                let db_best = best_of(&db, gid).map(|id| id.0);
+                assert_eq!(
+                    all_mode_results[&gid].by_mode.get(mode),
+                    db_best,
+                    "mode {mode:?} group {gid}: rank_group_all_modes must match DB best_file_id"
+                );
+            }
+        }
     }
 }

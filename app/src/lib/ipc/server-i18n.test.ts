@@ -220,6 +220,7 @@ describe("server-i18n DeleteOutcome translation", () => {
           members: [],
           review_status: "Unreviewed",
           learned_grades: [],
+          group_best: [],
         },
       ]),
     ).toThrow(IpcValidationError);
@@ -234,6 +235,7 @@ describe("server-i18n DeleteOutcome translation", () => {
           members: [],
           review_status: "BogusStatus",
           learned_grades: [],
+          group_best: [],
         },
       ]),
     ).toThrow(IpcValidationError);

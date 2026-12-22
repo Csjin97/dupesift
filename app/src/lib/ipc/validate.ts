@@ -11,6 +11,44 @@ export type WireTrustLevel = (typeof WIRE_TRUST_LEVELS)[number];
 export const WIRE_REVIEW_STATUSES = ["Unreviewed", "Hold", "Done"] as const;
 export type WireReviewStatus = (typeof WIRE_REVIEW_STATUSES)[number];
 
+export const WIRE_BEST_COPY_REASONS = [
+  "single_copy",
+  "likely_original",
+  "pixels",
+  "encoder",
+  "sharpness",
+  "dct",
+  "bpp",
+  "bitrate",
+  "size",
+  "id",
+] as const;
+export type WireBestCopyReason = (typeof WIRE_BEST_COPY_REASONS)[number];
+
+export interface WireModeBestIds {
+  archival: number | null;
+  space_saving: number | null;
+  max_quality: number | null;
+  min_size: number | null;
+  compatible: number | null;
+  max_resolution: number | null;
+}
+
+export interface WireModeBestReasons {
+  archival: WireBestCopyReason | null;
+  space_saving: WireBestCopyReason | null;
+  max_quality: WireBestCopyReason | null;
+  min_size: WireBestCopyReason | null;
+  compatible: WireBestCopyReason | null;
+  max_resolution: WireBestCopyReason | null;
+}
+
+export interface WireGroupBest {
+  group_id: number;
+  by_mode: WireModeBestIds;
+  reason_by_mode: WireModeBestReasons;
+}
+
 export interface WireLearnedPairGrade {
   file_a: number;
   file_b: number;
@@ -719,6 +757,61 @@ export interface WireClusterSummary {
   review_status: WireReviewStatus;
   origin?: "phash" | "learned";
   learned_grades: WireLearnedPairGrade[];
+  group_best: WireGroupBest[];
+}
+
+function expectPositiveSafeIntegerOrNull(
+  cmd: string,
+  field: string,
+  v: unknown,
+): number | null {
+  if (v === null) return null;
+  if (typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0) {
+    throw new IpcValidationError(cmd, field, v);
+  }
+  return v;
+}
+
+function expectReasonOrNull(
+  cmd: string,
+  field: string,
+  v: unknown,
+): WireBestCopyReason | null {
+  if (v === null) return null;
+  return expectOneOf(cmd, field, v, WIRE_BEST_COPY_REASONS);
+}
+
+function validateGroupBestArray(
+  cmd: string,
+  prefix: string,
+  raw: unknown,
+): WireGroupBest[] {
+  const arr = expectArray(cmd, prefix, raw);
+  return arr.map((item, idx) => {
+    const itemPrefix = `${prefix}[${idx}]`;
+    const g = expectObject(cmd, itemPrefix, item);
+    const byModeRaw = expectObject(cmd, `${itemPrefix}.by_mode`, g.by_mode);
+    const reasonRaw = expectObject(cmd, `${itemPrefix}.reason_by_mode`, g.reason_by_mode);
+    return {
+      group_id: expectNumber(cmd, `${itemPrefix}.group_id`, g.group_id),
+      by_mode: {
+        archival: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.archival`, byModeRaw.archival),
+        space_saving: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.space_saving`, byModeRaw.space_saving),
+        max_quality: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.max_quality`, byModeRaw.max_quality),
+        min_size: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.min_size`, byModeRaw.min_size),
+        compatible: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.compatible`, byModeRaw.compatible),
+        max_resolution: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.max_resolution`, byModeRaw.max_resolution),
+      },
+      reason_by_mode: {
+        archival: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.archival`, reasonRaw.archival),
+        space_saving: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.space_saving`, reasonRaw.space_saving),
+        max_quality: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.max_quality`, reasonRaw.max_quality),
+        min_size: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.min_size`, reasonRaw.min_size),
+        compatible: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.compatible`, reasonRaw.compatible),
+        max_resolution: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.max_resolution`, reasonRaw.max_resolution),
+      },
+    };
+  });
 }
 
 function clusterInteger(cmd: string, field: string, value: unknown, min = 0): number {
@@ -816,6 +909,7 @@ export function validateClusterSummaryArray(
         }
         return { file_a: a, file_b: b, grade: expectOneOf(cmd, "grade", pair.grade, ["CONFIRMED", "NEEDS_REVIEW"] as const) };
       }),
+      group_best: validateGroupBestArray(cmd, `[${i}].group_best`, o.group_best),
       origin:
         o.origin === undefined || o.origin === null
           ? undefined

@@ -763,6 +763,48 @@ impl LibraryViewSnapshot {
             } else {
                 None
             };
+            let mut members_by_group: std::collections::BTreeMap<
+                i64,
+                (TrustLevel, Vec<dupesift_db::repo::GroupMemberRecord>),
+            > = std::collections::BTreeMap::new();
+            for member in &members {
+                if let Some(record) = records.get(&FileId(member.file.file_id)) {
+                    let group_trust = group_map.get(&member.group_id).map_or_else(
+                        || match member.trust {
+                            IpcTrust::Exact => TrustLevel::Exact,
+                            IpcTrust::VeryLikely => TrustLevel::VeryLikely,
+                            IpcTrust::Possible => TrustLevel::Possible,
+                        },
+                        |(g, _)| g.trust_level,
+                    );
+                    members_by_group
+                        .entry(member.group_id)
+                        .or_insert_with(|| (group_trust, Vec::new()))
+                        .1
+                        .push(dupesift_db::repo::GroupMemberRecord {
+                            file_id: record.id,
+                            resolution: record.resolution,
+                            bitrate_bps: record.bitrate_bps,
+                            codec: record.codec.clone(),
+                            container: record.container.clone(),
+                            size_bytes: record.size_bytes,
+                            laplacian_variance: record.laplacian_variance,
+                            dct_energy: record.dct_energy,
+                            bpp: record.bpp,
+                            encoder_tags: record.encoder_tags.clone(),
+                        });
+                }
+            }
+            let group_best: Vec<dupesift_ipc::GroupBest> = members_by_group
+                .into_iter()
+                .map(|(group_id, (group_trust, group_members))| {
+                    dupesift_matcher::ranking::rank_group_all_modes(
+                        group_id,
+                        &group_members,
+                        group_trust,
+                    )
+                })
+                .collect();
             max_match_rates.push(max_match_rate);
             summaries.push(ClusterSummary {
                 cluster_id,
@@ -779,6 +821,7 @@ impl LibraryViewSnapshot {
                         .copied()
                         .collect()
                 },
+                group_best,
                 members,
                 review_status,
                 origin,
@@ -1683,6 +1726,7 @@ mod tests {
                 best_file_id: Some(id * 10 + 1),
                 intro_outro: false,
                 learned_grades: vec![],
+                group_best: vec![],
                 review_status,
                 origin: None,
                 members: vec![
@@ -1972,6 +2016,7 @@ mod tests {
             best_file_id,
             intro_outro: false,
             learned_grades: vec![],
+            group_best: vec![],
             review_status: ReviewStatus::Unreviewed,
             origin: None,
             members: members
@@ -2505,5 +2550,123 @@ mod tests {
             possible_sorted(Some(ClusterSort::MatchRateAsc)),
             vec!["low", "hi", "none"]
         );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn snapshot_populates_group_best_for_every_subgroup_in_multi_group_cluster() {
+        use dupesift_core::types::{Codec, Resolution};
+        use dupesift_ipc::BestCopyReason;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("multi_group_best.db");
+        let mut db = dupesift_db::open_file(&path).unwrap();
+        let (g_exact, g_near, f_exact_1, f_near_sharp, f_near_blur) = {
+            let files = FilesRepo::new(db.conn());
+            let groups = DuplicateGroupsRepo::new(db.conn());
+
+            let f_exact_1 = files
+                .insert(&dupesift_db::repo::NewFile {
+                    path: NormalizedPath::new("/lib/exact1.mp4"),
+                    size_bytes: 5_000_000,
+                    resolution: Some(Resolution::new(1920, 1080)),
+                    bitrate_bps: Some(5_000_000),
+                    codec: Some(Codec::H264),
+                    container: Some("mp4".into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            let f_exact_2 = files
+                .insert(&dupesift_db::repo::NewFile {
+                    path: NormalizedPath::new("/lib/exact2.mp4"),
+                    size_bytes: 5_000_000,
+                    resolution: Some(Resolution::new(1920, 1080)),
+                    bitrate_bps: Some(5_000_000),
+                    codec: Some(Codec::H264),
+                    container: Some("mp4".into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            // Two VERY_LIKELY copies with identical resolution/codec, where the sharper one has
+            // LOWER bitrate and SMALLER file size — only Rust's laplacian_variance ranking picks it.
+            let f_near_blur = files
+                .insert(&dupesift_db::repo::NewFile {
+                    path: NormalizedPath::new("/lib/near_blur.mp4"),
+                    size_bytes: 4_000_000,
+                    resolution: Some(Resolution::new(1920, 1080)),
+                    bitrate_bps: Some(6_000_000),
+                    codec: Some(Codec::H264),
+                    container: Some("mp4".into()),
+                    laplacian_variance: Some(40.0),
+                    dct_energy: Some(50.0),
+                    bpp: Some(0.10),
+                    ..Default::default()
+                })
+                .unwrap();
+            let f_near_sharp = files
+                .insert(&dupesift_db::repo::NewFile {
+                    path: NormalizedPath::new("/lib/near_sharp.mp4"),
+                    size_bytes: 2_500_000,
+                    resolution: Some(Resolution::new(1920, 1080)),
+                    bitrate_bps: Some(3_000_000),
+                    codec: Some(Codec::H264),
+                    container: Some("mp4".into()),
+                    laplacian_variance: Some(120.0),
+                    dct_energy: Some(50.0),
+                    bpp: Some(0.10),
+                    ..Default::default()
+                })
+                .unwrap();
+
+            let g_exact = groups.create(DbTrust::Exact, 1).unwrap();
+            groups.add_member(g_exact, f_exact_1).unwrap();
+            groups.add_member(g_exact, f_exact_2).unwrap();
+
+            // Links exact twin into VERY_LIKELY group so cluster_components merges them into one
+            // cluster with two subgroups: g_exact ([f_exact_1, f_exact_2]) and g_near ([f_near_blur, f_near_sharp]).
+            let g_near = groups.create(DbTrust::VeryLikely, 1).unwrap();
+            groups.add_member(g_near, f_exact_1).unwrap();
+            groups.add_member(g_near, f_near_blur).unwrap();
+            groups.add_member(g_near, f_near_sharp).unwrap();
+
+            (g_exact, g_near, f_exact_1, f_near_sharp, f_near_blur)
+        };
+
+        dupesift_matcher::ranking::assign_best_copies(&mut db, 10).unwrap();
+        let db_exact_best = DuplicateGroupsRepo::new(db.conn())
+            .get(g_exact)
+            .unwrap()
+            .unwrap()
+            .best_file_id
+            .map(|id| id.0);
+
+        let snapshot = LibraryViewSnapshot::build(&db).unwrap();
+        assert_eq!(snapshot.summaries.len(), 1);
+        let summary = &snapshot.summaries[0];
+        assert_eq!(summary.best_file_id, db_exact_best);
+        assert_eq!(summary.group_best.len(), 2);
+
+        let exact_gb = summary
+            .group_best
+            .iter()
+            .find(|g| g.group_id == g_exact)
+            .expect("exact subgroup entry");
+        assert_eq!(exact_gb.by_mode.archival, Some(f_exact_1.0));
+        assert_eq!(exact_gb.by_mode.archival, summary.best_file_id);
+        assert_eq!(exact_gb.reason_by_mode.archival, Some(BestCopyReason::Id));
+
+        let near_gb = summary
+            .group_best
+            .iter()
+            .find(|g| g.group_id == g_near)
+            .expect("near subgroup entry");
+        assert_eq!(near_gb.by_mode.archival, Some(f_near_sharp.0));
+        assert_eq!(
+            near_gb.reason_by_mode.archival,
+            Some(BestCopyReason::Sharpness)
+        );
+        assert_eq!(near_gb.by_mode.min_size, Some(f_near_sharp.0));
+        assert_eq!(near_gb.reason_by_mode.min_size, Some(BestCopyReason::Size));
+        assert_ne!(near_gb.by_mode.archival, Some(f_near_blur.0));
     }
 }

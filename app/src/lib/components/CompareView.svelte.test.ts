@@ -51,6 +51,22 @@ const group: DuplicateGroup = {
   groupId: 42,
   trust: "VERY_LIKELY",
   bestFileId: 1,
+  bestByMode: {
+    archival: 1,
+    space_saving: 1,
+    max_quality: 1,
+    min_size: 3,
+    compatible: 1,
+    max_resolution: 1,
+  },
+  reasonByMode: {
+    archival: "pixels",
+    space_saving: "pixels",
+    max_quality: "pixels",
+    min_size: "size",
+    compatible: "pixels",
+    max_resolution: "pixels",
+  },
   members: [
     file(1, 3840, 2160, 4_000_000),
     file(2, 1920, 1080, 2_000_000),
@@ -161,6 +177,26 @@ describe("matched frame comparison", () => {
     await waitFor(() => expect(screen.getByText("일치 장면을 불러오지 못했습니다.")).toBeInTheDocument());
     await fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
     await waitFor(() => expect(screen.getByTestId("comparison-frame-left")).toHaveTextContent("00:02.000"));
+  });
+
+  it("still displays comparison evidence when server bestFileId is null (e.g. POSSIBLE cluster)", async () => {
+    const fetchComparisonEvidence = vi.fn(async () => evidencePair());
+    const possibleGroup: DuplicateGroup = {
+      groupId: 77,
+      trust: "POSSIBLE",
+      bestFileId: null,
+      members: [
+        file(1, 1920, 1080, 4_000_000),
+        file(2, 1280, 720, 1_000_000),
+      ],
+    };
+    render(CompareView, {
+      props: { group: possibleGroup, onclose: noop, onexecute: okExecute, fetchComparisonEvidence },
+    });
+    await waitFor(() => expect(fetchComparisonEvidence).toHaveBeenCalledWith(1, 2, expect.any(AbortSignal)));
+    expect(screen.getByTestId("comparison-evidence")).toBeVisible();
+    expect(screen.getByTestId("comparison-frame-left")).toHaveTextContent("00:02.000");
+    expect(screen.queryByTestId("keep-reason")).toBeNull();
   });
 });
 const okExecute = vi.fn(async () => ({
@@ -1037,6 +1073,22 @@ describe("CompareView member paging", () => {
       groupId,
       trust: "VERY_LIKELY",
       bestFileId: 1,
+      bestByMode: {
+        archival: 1,
+        space_saving: 1,
+        max_quality: 1,
+        min_size: count,
+        compatible: 1,
+        max_resolution: 1,
+      },
+      reasonByMode: {
+        archival: "pixels",
+        space_saving: "pixels",
+        max_quality: "pixels",
+        min_size: "size",
+        compatible: "pixels",
+        max_resolution: "pixels",
+      },
       members: Array.from({ length: count }, (_, i) => {
         const id = i + 1;
         return file(id, id === 1 ? 3840 : 1920, id === 1 ? 2160 : 1080, 1_000_000 + (count - i) * 1_000);
