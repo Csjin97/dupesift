@@ -50,6 +50,35 @@ pub fn system_time_to_unix_nanos_i128(time: std::time::SystemTime) -> std::io::R
     }
 }
 
+#[must_use]
+pub fn duration_ms(elapsed: std::time::Duration) -> u64 {
+    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+}
+
+#[must_use]
+pub fn elapsed_ms(started: std::time::Instant) -> u64 {
+    duration_ms(started.elapsed())
+}
+
+#[must_use]
+pub fn pts_to_ms(pts: i64, tb_num: u64, tb_den: u64) -> u64 {
+    if pts <= 0 || tb_den == 0 {
+        return 0;
+    }
+    let num = u128::from(pts.unsigned_abs()) * u128::from(tb_num) * 1000;
+    let den = u128::from(tb_den);
+    u64::try_from((num + den / 2) / den).unwrap_or(u64::MAX)
+}
+
+#[must_use]
+pub fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 #[cfg(test)]
 mod grid_const_tests {
     use std::time::{Duration, UNIX_EPOCH};
@@ -57,6 +86,19 @@ mod grid_const_tests {
     #[test]
     fn sparse_grid_interval_is_pinned_at_2500ms() {
         assert_eq!(super::SPARSE_GRID_INTERVAL_MS, 2_500);
+    }
+
+    #[test]
+    fn shared_time_and_prng_helpers_preserve_exact_semantics() {
+        assert_eq!(super::duration_ms(Duration::from_millis(1234)), 1234);
+        assert_eq!(super::duration_ms(Duration::MAX), u64::MAX);
+        assert_eq!(super::pts_to_ms(0, 1, 90_000), 0);
+        assert_eq!(super::pts_to_ms(-10, 1, 90_000), 0);
+        assert_eq!(super::pts_to_ms(90_000, 1, 0), 0);
+        assert_eq!(super::pts_to_ms(90_000, 1, 90_000), 1000);
+        assert_eq!(super::pts_to_ms(1, 1, 2000), 1);
+        let mut s = 0x5EED_u64;
+        assert_eq!(super::splitmix64(&mut s), 0x09F1_FD9D_03F0_A9B4);
     }
 
     #[test]

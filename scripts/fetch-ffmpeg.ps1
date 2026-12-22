@@ -3,7 +3,7 @@
 param(
     [string]$Platform = $(if ($IsLinux) { 'linux-x86_64' } else { 'windows-x86_64' }),
     [switch]$Force,
-    # 업스트림 대신 MANIFEST의 mirror_url(비공개 Release)에서 받는다. 미러가 살아 있는지 확인할 때 쓴다.
+    # 업스트림 대신 MANIFEST의 mirror_url(Release)에서 받는다. 미러가 살아 있는지 확인할 때 쓴다.
     [switch]$UseMirror
 )
 
@@ -76,7 +76,7 @@ try {
     if ($UseMirror) { throw "upstream skipped (-UseMirror)" }
     Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing
 } catch {
-    # 업스트림이 빌드를 지우면 비공개 미러에서 받는다. Release 자산은 인증이 필요해 gh를 쓴다.
+    # 업스트림이 빌드를 지우면 미러에서 받는다. gh로 받는다(저장소가 private이던 때 인증이 필요해 정한 방식).
     $upstreamError = $_
     $m = [regex]::Match($mirrorUrl, '^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/([^/]+)$')
     if (-not $m.Success -or -not (Get-Command gh -ErrorAction SilentlyContinue)) { throw $upstreamError }

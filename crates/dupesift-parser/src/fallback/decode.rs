@@ -12,7 +12,7 @@ use super::binary::FfmpegBinaries;
 use super::concurrency::DecodeConcurrency;
 use super::timeout::{
     BATCH_DECODE_TIMEOUT_SECS, DECODE_FRAME_TIMEOUT_SECS, FfmpegExecutionBudget,
-    file_execution_budget, run_with_timeout, run_with_timeout_cancellable_budgeted,
+    file_execution_budget, run_with_timeout,
 };
 use crate::cancel::Cancel;
 use crate::probe::{ContainerKind, container_kind_from_path};
@@ -145,8 +145,10 @@ fn decode_frame_at_cancel(
     if hwaccel {
         log_hardware_decode_device_once(bins);
     }
-    let mut output = run_with_timeout_cancellable_budgeted(
-        Command::new(bins.ffmpeg()).args(decode_args(timestamp_ms, path, hwaccel)),
+    let mut output = super::matrix::run_video(
+        bins,
+        path,
+        decode_args(timestamp_ms, path, hwaccel),
         std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
         cancel,
         "decode",
@@ -159,8 +161,10 @@ fn decode_frame_at_cancel(
             status = %output.status,
             "ffmpeg fast seek returned error or no frame; retrying with accurate seek"
         );
-        output = run_with_timeout_cancellable_budgeted(
-            Command::new(bins.ffmpeg()).args(accurate_decode_args(timestamp_ms, path, hwaccel)),
+        output = super::matrix::run_video(
+            bins,
+            path,
+            accurate_decode_args(timestamp_ms, path, hwaccel),
             std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
             cancel,
             "decode-accurate-seek",
@@ -193,8 +197,10 @@ fn decode_frame_at_cancel(
             retry_timestamp_ms,
             "ffmpeg accurate seek returned no frame; retrying before the reported end"
         );
-        output = run_with_timeout_cancellable_budgeted(
-            Command::new(bins.ffmpeg()).args(accurate_decode_args(retry_timestamp_ms, path, false)),
+        output = super::matrix::run_video(
+            bins,
+            path,
+            accurate_decode_args(retry_timestamp_ms, path, false),
             std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
             cancel,
             "decode-before-reported-end",
@@ -213,38 +219,7 @@ fn decode_frame_at_cancel(
     raw_gray_to_frame(output.stdout, width, height, timestamp_ms)
 }
 
-pub fn decode_batch_head(
-    bins: &FfmpegBinaries,
-    path: &Path,
-    width: u32,
-    height: u32,
-    count: usize,
-) -> Result<Vec<GrayscaleFrame>> {
-    if width == 0 || height == 0 {
-        return Err(Error::Decode(
-            "batch decode: source has a zero dimension".into(),
-        ));
-    }
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-    let output = run_with_timeout(
-        Command::new(bins.ffmpeg()).args(batch_decode_args(count, path)),
-        std::time::Duration::from_secs(BATCH_DECODE_TIMEOUT_SECS),
-        "batch",
-    )?;
-    if !output.status.success() {
-        let stderr_raw = String::from_utf8_lossy(&output.stderr);
-        let stderr_lossy = scrub_input_path(&stderr_raw, path);
-        return Err(Error::Decode(format!(
-            "ffmpeg batch decode failed ({}): {}",
-            output.status,
-            stderr_lossy.trim()
-        )));
-    }
-    raw_gray_to_frames(&output.stdout, width, height)
-}
-
+#[cfg(any(test, feature = "test-support"))]
 pub fn decode_sparse(
     bins: &FfmpegBinaries,
     path: &Path,
@@ -723,13 +698,36 @@ pub fn fallback_spawn_plan(
     (points, spawns)
 }
 
+#[cfg(not(any(test, feature = "test-support")))]
 static SELECTED_DEVICE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static SELECTED_DEVICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
 
 pub fn set_hwaccel_device(device: Option<String>) {
     let device = device.filter(|d| !d.trim().is_empty());
-    *SELECTED_DEVICE
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = device;
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        *SELECTED_DEVICE
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = device;
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    SELECTED_DEVICE.with(|slot| *slot.borrow_mut() = device);
+}
+
+fn selected_device() -> Option<String> {
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        SELECTED_DEVICE
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    SELECTED_DEVICE.with(|slot| slot.borrow().clone())
 }
 
 fn effective_device(env: Option<String>, selected: Option<String>) -> Option<String> {
@@ -738,13 +736,9 @@ fn effective_device(env: Option<String>, selected: Option<String>) -> Option<Str
 
 #[must_use]
 pub fn hwaccel_input_args() -> Option<Vec<String>> {
-    let selected = SELECTED_DEVICE
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
     hwaccel_args_for(effective_device(
         std::env::var("DUPESIFT_HWACCEL_DEVICE").ok(),
-        selected,
+        selected_device(),
     ))
 }
 
@@ -1172,8 +1166,10 @@ fn decode_thumb_frame_budgeted(
     if hwaccel {
         log_hardware_decode_device_once(bins);
     }
-    let mut output = run_with_timeout_cancellable_budgeted(
-        Command::new(bins.ffmpeg()).args(thumb_decode_args(timestamp_ms, path, hwaccel)),
+    let mut output = super::matrix::run_video(
+        bins,
+        path,
+        thumb_decode_args(timestamp_ms, path, hwaccel),
         std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
         cancel,
         "thumb",
@@ -1186,8 +1182,10 @@ fn decode_thumb_frame_budgeted(
             status = %output.status,
             "thumbnail fast seek failed; retrying accurate seek"
         );
-        output = run_with_timeout_cancellable_budgeted(
-            Command::new(bins.ffmpeg()).args(accurate_decode_args(timestamp_ms, path, hwaccel)),
+        output = super::matrix::run_video(
+            bins,
+            path,
+            accurate_decode_args(timestamp_ms, path, hwaccel),
             std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
             cancel,
             "thumb-accurate-seek",
@@ -1220,8 +1218,10 @@ fn decode_thumb_frame_budgeted(
             retry_timestamp_ms,
             "thumbnail accurate seek empty; retrying near end"
         );
-        output = run_with_timeout_cancellable_budgeted(
-            Command::new(bins.ffmpeg()).args(accurate_decode_args(retry_timestamp_ms, path, false)),
+        output = super::matrix::run_video(
+            bins,
+            path,
+            accurate_decode_args(retry_timestamp_ms, path, false),
             std::time::Duration::from_secs(DECODE_FRAME_TIMEOUT_SECS),
             cancel,
             "thumb-before-reported-end",
@@ -1400,8 +1400,10 @@ fn decode_window_batch_inner(
     if hwaccel {
         log_hardware_decode_device_once(bins);
     }
-    let batch_result = run_with_timeout_cancellable_budgeted(
-        Command::new(bins.ffmpeg()).args(batch_window_decode_args(window_pts_ms, path, hwaccel)),
+    let batch_result = super::matrix::run_video(
+        bins,
+        path,
+        batch_window_decode_args(window_pts_ms, path, hwaccel),
         std::time::Duration::from_secs(BATCH_DECODE_TIMEOUT_SECS),
         cancel,
         "stream",
@@ -1448,42 +1450,6 @@ fn decode_window_batch_inner(
         }
         None => per_frame_fallback(false),
     }
-}
-
-fn batch_decode_args(count: usize, path: &Path) -> Vec<OsString> {
-    let mut args: Vec<OsString> = Vec::with_capacity(22);
-    for flag in [
-        "-v",
-        "error",
-        "-hide_banner",
-        "-nostdin",
-        "-max_error_rate",
-        "1.0",
-    ] {
-        args.push(flag.into());
-    }
-    args.push("-threads:v".into());
-    args.push(video_decode_threads().to_string().into());
-    args.push("-i".into());
-    args.push(path.as_os_str().to_owned());
-    args.push("-map".into());
-    args.push("0:v:0".into());
-    append_raw_gray_thread_limits(&mut args);
-    args.push("-frames:v".into());
-    args.push(count.to_string().into());
-    for flag in [
-        "-an",
-        "-vf",
-        GRAY_FILTER,
-        "-f",
-        "rawvideo",
-        "-pix_fmt",
-        "gray",
-        "-",
-    ] {
-        args.push(flag.into());
-    }
-    args
 }
 
 fn raw_gray_to_frames(bytes: &[u8], width: u32, height: u32) -> Result<Vec<GrayscaleFrame>> {
@@ -1820,7 +1786,6 @@ mod tests {
             accurate_decode_args(1_000, path, false),
             thumb_decode_args(1_000, path, false),
             batch_window_decode_args(&[0, 1_000], path, false),
-            batch_decode_args(2, path),
             super::super::uniform_stream::uniform_stream_args(path, &[0, 2_500], false, false),
         ];
         for route in routes {
@@ -1848,7 +1813,6 @@ mod tests {
             decode_args(0, path, false),
             accurate_decode_args(1_000, path, false),
             batch_window_decode_args(&[0, 1_000], path, false),
-            batch_decode_args(2, path),
         ];
         for route in routes {
             let args: Vec<_> = route.iter().map(|s| s.to_string_lossy()).collect();
@@ -1998,26 +1962,6 @@ mod tests {
         assert!(rendered.contains(
             &"setparams=color_primaries=unknown:color_trc=unknown,format=gray".to_string()
         ));
-        assert_eq!(rendered.last().expect("last"), "-");
-    }
-
-    #[test]
-    fn batch_decode_args_no_seek_consecutive_grayscale() {
-        let args = batch_decode_args(100, Path::new("/clip.mp4"));
-        let rendered: Vec<String> = args
-            .iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
-        assert!(!rendered.iter().any(|a| a == "-ss"), "batch must not seek");
-        let i = rendered.iter().position(|a| a == "-i").expect("-i");
-        assert_eq!(rendered[i + 1], "/clip.mp4");
-        assert!(rendered.windows(2).any(|w| w == ["-map", "0:v:0"]));
-        assert!(rendered.windows(2).any(|w| w == ["-frames:v", "100"]));
-        assert!(rendered.windows(2).any(|w| w == ["-threads:v", "2"]));
-        assert!(rendered.contains(
-            &"setparams=color_primaries=unknown:color_trc=unknown,format=gray".to_string()
-        ));
-        assert!(rendered.contains(&"rawvideo".to_string()));
         assert_eq!(rendered.last().expect("last"), "-");
     }
 

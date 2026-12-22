@@ -6,7 +6,7 @@ import {
 import { t } from "./lib/i18n";
 import { PRODUCT_ID } from "./lib/ipc/validate";
 
-export const EXPECTED_PROTOCOL_VERSION = 72;
+export const EXPECTED_PROTOCOL_VERSION = 73;
 
 export const EXPECTED_PING = { product: PRODUCT_ID, protocol_version: EXPECTED_PROTOCOL_VERSION };
 

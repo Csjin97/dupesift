@@ -1,5 +1,5 @@
 import "./server2.js";
-import { N as registerWebFolderPicker, k as listDirectories } from "./progress.js";
+import { A as listDirectories, P as registerWebFolderPicker } from "./progress.js";
 import { o as t, p as normalizeError, s as translateCode } from "./i18n.js";
 // src/lib/stores/folderPickerStore.svelte.ts
 var isOpen = false;

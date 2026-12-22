@@ -74,11 +74,32 @@ describe("exportClustersToCsv", () => {
     expect(csvStr).not.toContain(",=HYPERLINK");
   });
 
-  it("U-M-05: resolves isBest consistently with defaultClusterSelection when bestFileId is null or across subgroups", () => {
+  it("U-M-05: resolves isBest consistently with defaultClusterSelection across subgroups using server groupBest", () => {
+    const uniformModes = (id: number) => ({
+      archival: id,
+      space_saving: id,
+      max_quality: id,
+      min_size: id,
+      compatible: id,
+      max_resolution: id,
+    });
+    const uniformReasons = {
+      archival: "pixels" as const,
+      space_saving: "pixels" as const,
+      max_quality: "pixels" as const,
+      min_size: "size" as const,
+      compatible: "pixels" as const,
+      max_resolution: "pixels" as const,
+    };
     const multi: ContentCluster = {
       clusterId: 77,
       representativeTrust: "EXACT",
-      bestFileId: null,
+      bestFileId: 1,
+      groupBest: [
+        { groupId: 10, byMode: uniformModes(1), reasonByMode: uniformReasons },
+
+        { groupId: 11, byMode: uniformModes(4), reasonByMode: { ...uniformReasons, archival: "likely_original" } },
+      ],
       members: [
         { ...file(1, { width: 3840, height: 2160, sizeBytes: 4_000_000 }), trust: "EXACT", groupId: 10 },
         { ...file(2, { width: 1920, height: 1080, sizeBytes: 2_000_000 }), trust: "EXACT", groupId: 10 },
@@ -92,8 +113,23 @@ describe("exportClustersToCsv", () => {
     expect(lines[1]).toContain("77,EXACT,Y,N,1,");
     expect(lines[2]).toContain("77,EXACT,N,Y,2,");
 
-    expect(lines[3]).toContain("77,EXACT,Y,N,3,");
-    expect(lines[4]).toContain("77,EXACT,N,Y,4,");
+    expect(lines[3]).toContain("77,EXACT,N,Y,3,");
+    expect(lines[4]).toContain("77,EXACT,Y,N,4,");
+  });
+
+  it("marks neither keep nor cleanup when server best is missing", () => {
+    const noBest: ContentCluster = {
+      clusterId: 88,
+      representativeTrust: "VERY_LIKELY",
+      bestFileId: null,
+      members: [
+        { ...file(1, { width: 3840, height: 2160 }), trust: "VERY_LIKELY", groupId: 10 },
+        { ...file(2, { width: 1280, height: 720 }), trust: "VERY_LIKELY", groupId: 10 },
+      ],
+    };
+    const lines = exportClustersToCsv([noBest], "archival").slice(1).split("\r\n");
+    expect(lines[1]).toContain("88,VERY_LIKELY,N,N,1,");
+    expect(lines[2]).toContain("88,VERY_LIKELY,N,N,2,");
   });
 });
 

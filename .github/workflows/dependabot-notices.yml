@@ -36,7 +36,7 @@ jobs:
         run: command -v cargo-bundle-licenses >/dev/null || cargo install cargo-bundle-licenses --locked
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.14"
+          node-version: "24.15"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - name: npm 의존성 설치
@@ -45,6 +45,8 @@ jobs:
       - name: 제3자 고지 재생성
         run: |
           cargo fetch --locked
+          # cargo fetch does not create target/, and both generators write their JSON there.
+          mkdir -p target
           cargo bundle-licenses --format json --output target/rust-licenses.json
           npx --yes license-checker --start app --production --json --out target/npm-licenses.json
           python3 scripts/gen-third-party-notices.py

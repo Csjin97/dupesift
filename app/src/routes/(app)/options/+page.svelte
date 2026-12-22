@@ -1,6 +1,8 @@
 <script lang="ts">  import { isPlainEnter } from "#lib/model/keyboard.ts";
   import { t, localeStore, type Locale } from "#lib/i18n/index.ts";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
+  import { afterNavigate, goto } from "$app/navigation";
+  import { page } from "$app/state";
   import { delayedFlag } from "#lib/model/delayed-flag.svelte.ts";
   import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
   import {
@@ -33,6 +35,7 @@
   import { normalizeError } from "#lib/errors/normalizeError.ts";
   import { formatNumber } from "#lib/model/format.ts";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
+  import Icon from "#lib/components/Icon.svelte";
   import "#lib/components/options/options-shared.css";
   import OptionsSecuritySection from "#lib/components/options/OptionsSecuritySection.svelte";
   import OptionsInfoSection from "#lib/components/options/OptionsInfoSection.svelte";
@@ -65,9 +68,11 @@
   let loadFailed = $state(false);
 
   const showLoading = delayedFlag(() => !loaded && !loadFailed);
+  const SAVE_STATUS_DISMISS_MS = 3500;
   let saveState = $state<"idle" | "saving" | "saved" | "error">("idle");
   let saveNotice = $state("");
   let saveError = $state("");
+  let saveDismissTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingSaveCount = $state(0);
   const saving = $derived(pendingSaveCount > 0);
   let saveGeneration = 0;
@@ -220,12 +225,14 @@
       const next = await loadSettings();
       if (!mounted || gen !== settingsLoadGen) return;
       apply(next);
+      clearSaveDismissTimer();
       saveState = "idle";
       saveNotice = "";
       saveError = "";
     } catch (err) {
       if (!mounted || gen !== settingsLoadGen) return;
       loadFailed = true;
+      clearSaveDismissTimer();
       saveState = "error";
       saveNotice = "";
       saveError = t("options.load_error", { error: normalizeError(err).message });
@@ -245,10 +252,30 @@
     return () => {
       mounted = false;
       settingsLoadGen += 1;
+      clearSaveDismissTimer();
     };
   });
 
+  function clearSaveDismissTimer(): void {
+    if (saveDismissTimer !== null) {
+      clearTimeout(saveDismissTimer);
+      saveDismissTimer = null;
+    }
+  }
+
+  function scheduleSaveDismiss(): void {
+    clearSaveDismissTimer();
+    saveDismissTimer = setTimeout(() => {
+      saveDismissTimer = null;
+      if (saveState === "saved" && pendingSaveCount === 0) {
+        saveState = "idle";
+        saveNotice = "";
+      }
+    }, SAVE_STATUS_DISMISS_MS);
+  }
+
   function beginSave(): number {
+    clearSaveDismissTimer();
     pendingSaveCount += 1;
     saveState = "saving";
     saveNotice = "";
@@ -260,10 +287,12 @@
     pendingSaveCount = Math.max(0, pendingSaveCount - 1);
     if (pendingSaveCount === 0 && gen === saveGeneration) {
       saveState = "saved";
+      scheduleSaveDismiss();
     }
   }
 
   function finishSaveError(gen: number, message: string): void {
+    clearSaveDismissTimer();
     pendingSaveCount = Math.max(0, pendingSaveCount - 1);
     saveState = "error";
     saveError = message;
@@ -461,8 +490,10 @@
     saveState = "saved";
     saveError = "";
     saveNotice = message;
+    scheduleSaveDismiss();
   }
 
+  const DEFAULT_SECTION = "library";
   const SETTINGS_SECTIONS = [
     { id: "library", key: "options.nav_library" as const },
     { id: "scan", key: "options.nav_scan" as const },
@@ -470,8 +501,10 @@
     { id: "general", key: "options.nav_general" as const },
     { id: "security", key: "options.nav_security" as const },
     { id: "info", key: "options.nav_info" as const },
-  ];
-  const SECTION_ALIASES: Record<string, string> = {
+  ] as const;
+  type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
+
+  const SECTION_ALIASES: Record<string, SettingsSectionId> = {
     folders: "library",
     exclusions: "library",
     "folder-match": "library",
@@ -487,64 +520,268 @@
     diagnostics: "info",
     licenses: "info",
   };
-  let activeSection = $state("library");
-  let optionsScrollEl: HTMLDivElement | null = $state(null);
 
-  function resolveSectionFromHash(hash: string): string | null {
+  function isSectionId(id: string): id is SettingsSectionId {
+    return SETTINGS_SECTIONS.some((s) => s.id === id);
+  }
+
+  function resolveSectionFromHash(hash: string): SettingsSectionId | null {
     const id = hash.replace(/^#/, "");
     if (!id) return null;
-    if (SETTINGS_SECTIONS.some((s) => s.id === id)) return id;
+    if (isSectionId(id)) return id;
     return SECTION_ALIASES[id] ?? null;
   }
 
-  onMount(() => {
-    let hashLockUntil = 0;
-    const syncHash = () => {
-      const rawId = window.location.hash.replace(/^#/, "");
-      const matched = resolveSectionFromHash(window.location.hash);
-      if (matched) {
-        activeSection = matched;
-        hashLockUntil = performance.now() + 400;
-      }
-      if (rawId && typeof requestAnimationFrame !== "undefined") {
-        requestAnimationFrame(() => {
-          document.getElementById(rawId)?.scrollIntoView?.({ block: "start" });
-        });
-      }
-    };
-    syncHash();
-    window.addEventListener("hashchange", syncHash);
+  function initialSectionFromLocation(): SettingsSectionId {
+    if (typeof window === "undefined") return DEFAULT_SECTION;
+    return resolveSectionFromHash(window.location.hash) ?? DEFAULT_SECTION;
+  }
 
-    let observer: IntersectionObserver | null = null;
-    if (typeof IntersectionObserver !== "undefined" && optionsScrollEl) {
-      const targets = SETTINGS_SECTIONS.map((s) => document.getElementById(s.id)).filter(
-        (el): el is HTMLElement => el !== null,
-      );
-      if (targets.length > 0) {
-        observer = new IntersectionObserver(
-          (entries) => {
-            if (performance.now() < hashLockUntil) return;
-            const visible = entries
-              .filter((e) => e.isIntersecting)
-              .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-            if (visible[0]?.target.id) {
-              activeSection = visible[0].target.id;
-            }
-          },
-          { root: optionsScrollEl, rootMargin: "-10% 0px -70% 0px", threshold: 0 },
-        );
-        for (const target of targets) observer.observe(target);
+  let activeSection = $state<SettingsSectionId>(initialSectionFromLocation());
+  let isHorizontalTabs = $state(false);
+  let tabsCanScrollStart = $state(false);
+  let tabsCanScrollEnd = $state(false);
+  let optionsScrollEl: HTMLDivElement | null = $state(null);
+  let tablistEl: HTMLDivElement | null = $state(null);
+  let cardsEl: HTMLDivElement | null = $state(null);
+  let pendingSelfHash: string | null = null;
+
+  function syncTabsScrollHints(): void {
+    if (!tablistEl || !isHorizontalTabs) {
+      tabsCanScrollStart = false;
+      tabsCanScrollEnd = false;
+      return;
+    }
+    const maxScroll = tablistEl.scrollWidth - tablistEl.clientWidth;
+    if (maxScroll <= 1) {
+      tabsCanScrollStart = false;
+      tabsCanScrollEnd = false;
+      return;
+    }
+    tabsCanScrollStart = tablistEl.scrollLeft > 2;
+    tabsCanScrollEnd = tablistEl.scrollLeft < maxScroll - 2;
+  }
+
+  const activeSectionMeta = $derived(
+    SETTINGS_SECTIONS.find((s) => s.id === activeSection) ?? SETTINGS_SECTIONS[0],
+  );
+
+  function fallbackHistoryHash(nextHash: string, mode: "push" | "replace"): void {
+    if (typeof window === "undefined") return;
+    if (mode === "replace") {
+      window.history.replaceState(null, "", nextHash);
+    } else {
+      window.history.pushState(null, "", nextHash);
+    }
+  }
+
+  function updateUrlHash(id: SettingsSectionId, mode: "push" | "replace"): void {
+    if (typeof window === "undefined") return;
+    const nextHash = `#${id}`;
+    if (window.location.hash === nextHash) return;
+    pendingSelfHash = nextHash;
+    const nextUrl = new URL(window.location.href);
+    nextUrl.hash = nextHash;
+    try {
+      const nav = goto(nextUrl, {
+        state: page.state,
+        shallow: true,
+        replace: mode === "replace",
+        reset: false,
+      });
+      void nav.catch(() => {
+        pendingSelfHash = null;
+        fallbackHistoryHash(nextHash, mode);
+      });
+    } catch {
+      pendingSelfHash = null;
+      fallbackHistoryHash(nextHash, mode);
+    }
+  }
+
+  function getTabButton(id: SettingsSectionId): HTMLButtonElement | null {
+    return tablistEl?.querySelector<HTMLButtonElement>(`#tab-${id}`) ?? null;
+  }
+
+  function scrollTabIntoView(id: SettingsSectionId): void {
+    getTabButton(id)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }
+
+  function resetSectionScroll(): void {
+    if (!optionsScrollEl) return;
+    if (typeof optionsScrollEl.scrollTo === "function") {
+      optionsScrollEl.scrollTo({ top: 0, behavior: "instant" });
+    } else {
+      optionsScrollEl.scrollTop = 0;
+    }
+  }
+
+  function selectSection(
+    id: SettingsSectionId,
+    options: { updateHistory?: "push" | "replace" | "none"; scrollToTop?: boolean } = {},
+  ): void {
+    const { updateHistory = "push", scrollToTop = true } = options;
+    const changed = activeSection !== id;
+    activeSection = id;
+    if (updateHistory !== "none") {
+      if (changed || (typeof window !== "undefined" && window.location.hash !== "" && window.location.hash !== `#${id}`)) {
+        updateUrlHash(id, updateHistory);
       }
     }
+    scrollTabIntoView(id);
+    if (scrollToTop) {
+      resetSectionScroll();
+    }
+  }
+
+  function onTabKeydown(event: KeyboardEvent, index: number): void {
+    const count = SETTINGS_SECTIONS.length;
+    let nextIndex: number | null = null;
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowRight":
+        nextIndex = (index + 1) % count;
+        break;
+      case "ArrowUp":
+      case "ArrowLeft":
+        nextIndex = (index - 1 + count) % count;
+        break;
+      case "Home":
+        nextIndex = 0;
+        break;
+      case "End":
+        nextIndex = count - 1;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const nextSec = SETTINGS_SECTIONS[nextIndex];
+    getTabButton(nextSec.id)?.focus();
+    scrollTabIntoView(nextSec.id);
+  }
+
+  function focusDeepLinkTarget(target: HTMLElement): void {
+    const heading =
+      target.querySelector<HTMLElement>("h2, h3") ??
+      target.closest("section")?.querySelector<HTMLElement>("h2") ??
+      null;
+    heading?.focus?.({ preventScroll: true });
+  }
+
+  async function syncFromHash(
+    hash: string,
+    options: { focusTarget?: boolean } = {},
+  ): Promise<void> {
+    const { focusTarget = false } = options;
+    const rawId = hash.replace(/^#/, "");
+    const matched = resolveSectionFromHash(hash);
+    const nextSection = matched ?? DEFAULT_SECTION;
+    activeSection = nextSection;
+    await tick();
+    scrollTabIntoView(nextSection);
+
+    if (!rawId) {
+      resetSectionScroll();
+      return;
+    }
+
+    const scrollAndFocus = () => {
+      const target = document.getElementById(rawId);
+      if (!target) {
+        resetSectionScroll();
+        return;
+      }
+      if (isSectionId(rawId)) {
+        resetSectionScroll();
+      } else {
+        target.scrollIntoView?.({ block: "start" });
+        if (focusTarget) {
+          focusDeepLinkTarget(target);
+        }
+      }
+    };
+
+    if (typeof requestAnimationFrame !== "undefined") {
+      requestAnimationFrame(scrollAndFocus);
+    } else {
+      scrollAndFocus();
+    }
+  }
+
+  afterNavigate((navigation) => {
+    const nextHash = navigation.to?.url.hash ?? (typeof window !== "undefined" ? window.location.hash : "");
+    if (navigation.type === "goto" && pendingSelfHash !== null && nextHash === pendingSelfHash) {
+      pendingSelfHash = null;
+      return;
+    }
+    pendingSelfHash = null;
+    const hasExplicitHash = nextHash.replace(/^#/, "").length > 0;
+    const shouldFocus =
+      hasExplicitHash && (navigation.type === "link" || navigation.type === "goto" || navigation.type === "enter");
+    void syncFromHash(nextHash, { focusTarget: shouldFocus });
+  });
+
+  onMount(() => {
+    const onHashChange = () => {
+      const currentHash = window.location.hash;
+      if (pendingSelfHash !== null && currentHash === pendingSelfHash) {
+        pendingSelfHash = null;
+        return;
+      }
+      pendingSelfHash = null;
+      void syncFromHash(currentHash, { focusTarget: currentHash.replace(/^#/, "").length > 0 });
+    };
+    const onPopState = () => {
+      pendingSelfHash = null;
+      void syncFromHash(window.location.hash, { focusTarget: false });
+    };
+    const onBeforeMatch = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const panel = target.closest<HTMLElement>("[data-settings-panel]");
+      const sectionId = panel?.dataset.settingsPanel;
+      if (sectionId && isSectionId(sectionId)) {
+        selectSection(sectionId, { updateHistory: "replace", scrollToTop: false });
+      }
+    };
+
+    const syncOrientation = () => {
+      if (optionsScrollEl && optionsScrollEl.clientWidth > 0) {
+        isHorizontalTabs = optionsScrollEl.clientWidth <= 760;
+      } else if (typeof window.matchMedia === "function") {
+        isHorizontalTabs = window.matchMedia("(max-width: 720px)").matches;
+      }
+      syncTabsScrollHints();
+    };
+    syncOrientation();
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObserver = new ResizeObserver(syncOrientation);
+      if (optionsScrollEl) resizeObserver.observe(optionsScrollEl);
+      if (tablistEl) resizeObserver.observe(tablistEl);
+    }
+
+    if (window.location.hash) {
+      void syncFromHash(window.location.hash, { focusTarget: true });
+    }
+    window.addEventListener("hashchange", onHashChange);
+    window.addEventListener("popstate", onPopState);
+    cardsEl?.addEventListener("beforematch", onBeforeMatch);
+    tablistEl?.addEventListener("scroll", syncTabsScrollHints, { passive: true });
 
     return () => {
-      observer?.disconnect();
-      window.removeEventListener("hashchange", syncHash);
+      resizeObserver?.disconnect();
+      window.removeEventListener("hashchange", onHashChange);
+      window.removeEventListener("popstate", onPopState);
+      cardsEl?.removeEventListener("beforematch", onBeforeMatch);
+      tablistEl?.removeEventListener("scroll", syncTabsScrollHints);
     };
   });
 </script>
 
-<svelte:head><title>{t("nav.options")} · dupesift</title></svelte:head>
+<svelte:head><title>{t(activeSectionMeta.key)} · {t("nav.options")} · dupesift</title></svelte:head>
 <div class="options" bind:this={optionsScrollEl}>
   <header class="options__header">
     <div>
@@ -574,15 +811,30 @@
   </div>
 
   <div class="settings-layout">
-    <nav class="settings-nav" aria-label={t("options.nav_label")}>
-      {#each SETTINGS_SECTIONS as sec (sec.id)}
-        <a
-          href="#{sec.id}"
-          aria-current={activeSection === sec.id ? "location" : undefined}
-          onclick={() => (activeSection = sec.id)}
-        >{t(sec.key)}</a>
-      {/each}
-    </nav>
+    <div class="settings-nav-wrap">
+      <div
+        class="settings-nav"
+        class:settings-nav--more-start={isHorizontalTabs && tabsCanScrollStart}
+        class:settings-nav--more-end={isHorizontalTabs && tabsCanScrollEnd}
+        role="tablist"
+        aria-label={t("options.nav_label")}
+        aria-orientation={isHorizontalTabs ? "horizontal" : "vertical"}
+        bind:this={tablistEl}
+      >
+        {#each SETTINGS_SECTIONS as sec, idx (sec.id)}
+          <button
+            type="button"
+            role="tab"
+            id="tab-{sec.id}"
+            class="settings-nav__tab"
+            aria-selected={activeSection === sec.id}
+            tabindex={activeSection === sec.id ? 0 : -1}
+            onclick={() => selectSection(sec.id, { updateHistory: "push" })}
+            onkeydown={(e) => onTabKeydown(e, idx)}
+          >{t(sec.key)}</button>
+        {/each}
+      </div>
+    </div>
     <div class="options__content" aria-busy={!loaded}>
       {#if loadFailed}
         <div class="opt-card opt-card--error" role="alert">
@@ -594,11 +846,25 @@
       {:else if !loaded && showLoading.current}
         <div class="opt-card" role="status">{t("options.loading")}</div>
       {/if}
-      <div class="options__cards" class:options__cards--loading={!loaded && !loadFailed} class:options__cards--disabled={loadFailed} inert={!loaded || loadFailed}>
+      <div
+        class="options__cards"
+        class:options__cards--loading={!loaded && !loadFailed}
+        class:options__cards--disabled={loadFailed}
+        inert={!loaded || loadFailed}
+        bind:this={cardsEl}
+      >
 
+        <div
+          class="options__panel"
+          role="tabpanel"
+          id="panel-library"
+          aria-labelledby="tab-library"
+          data-settings-panel="library"
+          hidden={activeSection !== "library" ? "until-found" : undefined}
+        >
         <section class="opt-card" id="library">
           <div id="folders"></div>
-          <h2>{t("options.folders_title")}</h2>
+          <h2 tabindex="-1">{t("options.folders_title")}</h2>
           <div class="opt-row">
             <label for="new-folder-input" class="sr-only">{t("options.folder_placeholder")}</label>
             <input
@@ -627,8 +893,8 @@
                   <div class="opt-list__actions">
                     <button class="btn btn--ghost" type="button" disabled={rescanBusy || saving || resettingLibrary} onclick={() => void requestRescan([folder], false)}>{t("options.rescan_btn")}</button>
                     <button class="btn btn--ghost" type="button" disabled={rescanBusy || saving || resettingLibrary} onclick={() => void requestRescan([folder], true)}>{t("options.rescan_force_btn")}</button>
-                    <button class="btn btn--ghost" type="button" disabled={resettingLibrary}
-                      onclick={() => { removeTarget = folder; removeOpen = true; }}>{t("options.remove_folder")}</button>
+                    <button class="btn btn--ghost opt-btn-caution" type="button" disabled={resettingLibrary}
+                      onclick={() => { removeTarget = folder; removeOpen = true; }}><Icon name="close" />{t("options.remove_folder")}</button>
                   </div>
                 </li>
               {/each}
@@ -678,11 +944,11 @@
             onconfirm={() => void resetLibraryFromOptions()}
           />
           {#if rescanMessage}
-            <p role="status">{rescanMessage} <a href="/dashboard">{t("options.goto_dashboard")}</a></p>
+            <p class="opt-status-msg" role="status">{rescanMessage} <a class="opt-inline-link" href="/dashboard">{t("options.goto_dashboard")}</a></p>
           {/if}
 
           <div id="exclusions" class="opt-subcard">
-            <h3 class="opt-subcard__title">{t("options.exclusions_title")}</h3>
+            <h3 class="opt-subcard__title" tabindex="-1">{t("options.exclusions_title")}</h3>
             <p class="opt-empty">{t("options.exclusions_desc")}</p>
             <div class="opt-row">
               <label for="exclude-pattern-input" class="sr-only">{t("options.exclusions_placeholder")}</label>
@@ -718,7 +984,7 @@
           </div>
 
           <div id="folder-match" class="opt-subcard">
-            <h3 class="opt-subcard__title">{t("options.folder_match_title")}</h3>
+            <h3 class="opt-subcard__title" tabindex="-1">{t("options.folder_match_title")}</h3>
             <label class="opt-field opt-field--inline">
               <span class="opt-field__copy">
                 <strong>{t("options.folder_match_scope")}</strong>
@@ -731,11 +997,20 @@
             </label>
           </div>
         </section>
+        </div>
 
+        <div
+          class="options__panel"
+          role="tabpanel"
+          id="panel-scan"
+          aria-labelledby="tab-scan"
+          data-settings-panel="scan"
+          hidden={activeSection !== "scan" ? "until-found" : undefined}
+        >
         <section class="opt-card" id="scan">
           <div id="presets"></div>
           <div id="kinds"></div>
-          <h2>{t("options.scan_title")}</h2>
+          <h2 tabindex="-1">{t("options.scan_title")}</h2>
           <p class="opt-empty">{t("options.scan_desc")}</p>
 
           <label class="opt-toggle learned-toggle">
@@ -813,7 +1088,7 @@
           {/if}
 
           <div id="best-copy" class="opt-subcard">
-            <h3 id="best-copy-heading" class="opt-subcard__title">{t("options.best_copy_title")}</h3>
+            <h3 id="best-copy-heading" class="opt-subcard__title" tabindex="-1">{t("options.best_copy_title")}</h3>
             <p class="opt-empty">{t("options.best_copy_desc")}</p>
             <div class="opt-field">
               <select
@@ -835,9 +1110,18 @@
             </div>
           </div>
         </section>
+        </div>
 
+        <div
+          class="options__panel"
+          role="tabpanel"
+          id="panel-performance"
+          aria-labelledby="tab-performance"
+          data-settings-panel="performance"
+          hidden={activeSection !== "performance" ? "until-found" : undefined}
+        >
         <section class="opt-card" id="performance">
-          <h2>{t("options.perf_cpu_title")}</h2>
+          <h2 tabindex="-1">{t("options.perf_cpu_title")}</h2>
           <p class="opt-empty">{t("options.perf_cpu_desc")}</p>
 
           <fieldset class="performance-picker" data-testid="cpu-throttle">
@@ -963,11 +1247,20 @@
             </div>
           </details>
         </section>
+        </div>
 
+        <div
+          class="options__panel"
+          role="tabpanel"
+          id="panel-general"
+          aria-labelledby="tab-general"
+          data-settings-panel="general"
+          hidden={activeSection !== "general" ? "until-found" : undefined}
+        >
         <section class="opt-card" id="general">
           <div id="language"></div>
           <div id="background"></div>
-          <h2>{t("options.general_title")}</h2>
+          <h2 tabindex="-1">{t("options.general_title")}</h2>
 
           <label class="opt-field opt-field--inline">
             <span class="opt-field__copy">
@@ -1003,34 +1296,54 @@
               <small>{t("options.bg_start_on_boot_hint")}</small>
             </span>
           </label>
-          <div class="opt-row">
+          <div class="opt-row opt-row--danger-zone">
             <button
-              class="btn btn--outline"
+              class="btn btn--caution"
               type="button"
               data-testid="options-shutdown-server"
               onclick={() => shutdownStore.request()}
             >
+              <Icon name="power" />
               {t("options.shutdown_server_btn")}
             </button>
           </div>
         </section>
+        </div>
 
-        <OptionsSecuritySection onstatus={reportSavedNotice} />
+        <div
+          class="options__panel"
+          role="tabpanel"
+          id="panel-security"
+          aria-labelledby="tab-security"
+          data-settings-panel="security"
+          hidden={activeSection !== "security" ? "until-found" : undefined}
+        >
+          <OptionsSecuritySection onstatus={reportSavedNotice} />
+        </div>
 
-        <OptionsInfoSection
-          {learnedAnalysisEnabled}
-          bind:logLevel
-          bind:logFilter
-          onloglevelsaved={(nextLevel, nextFilter) => {
-            if (confirmedSettings) {
-              confirmedSettings = {
-                ...confirmedSettings,
-                logLevel: nextLevel,
-                logFilter: nextFilter,
-              };
-            }
-          }}
-        />
+        <div
+          class="options__panel"
+          role="tabpanel"
+          id="panel-info"
+          aria-labelledby="tab-info"
+          data-settings-panel="info"
+          hidden={activeSection !== "info" ? "until-found" : undefined}
+        >
+          <OptionsInfoSection
+            {learnedAnalysisEnabled}
+            bind:logLevel
+            bind:logFilter
+            onloglevelsaved={(nextLevel, nextFilter) => {
+              if (confirmedSettings) {
+                confirmedSettings = {
+                  ...confirmedSettings,
+                  logLevel: nextLevel,
+                  logFilter: nextFilter,
+                };
+              }
+            }}
+          />
+        </div>
       </div>
     </div>
   </div>
@@ -1059,6 +1372,14 @@
     margin-top: var(--space-xxs);
     padding-top: var(--space-xs);
     border-top: 1px solid var(--color-hairline);
+  }
+  .opt-btn-caution {
+    color: var(--color-warning-text);
+  }
+  .opt-btn-caution:not(:disabled):hover {
+    color: var(--color-warning-text);
+    background: var(--color-warning-bg);
+    border-color: var(--color-warning-border);
   }
   .opt-list__actions {
     display: flex;
@@ -1147,42 +1468,64 @@
     width: min(1120px, 100%);
     margin: 0 auto;
   }
-  .settings-nav {
+  .settings-nav-wrap {
     position: sticky;
     top: var(--space-sm);
+    border: 1px solid var(--color-hairline);
+    border-radius: var(--radius-xl);
+    background: var(--color-canvas-soft);
+    min-width: 0;
+  }
+  .settings-nav {
     display: flex;
     flex-direction: column;
     gap: var(--space-xxxs);
     padding: var(--space-xs);
-    border: 1px solid var(--color-hairline);
-    border-radius: var(--radius-xl);
-    background: var(--color-canvas-soft);
+    min-width: 0;
   }
-  .settings-nav a {
+  .settings-nav__tab {
+    display: flex;
+    align-items: center;
+    width: 100%;
     padding: 8px 12px;
     border: 1px solid transparent;
     border-radius: var(--radius-md);
+    background: transparent;
     color: var(--color-body);
     font-size: var(--type-body-sm-size);
     font-weight: var(--font-weight-strong);
+    text-align: left;
+    cursor: pointer;
     transition: color 150ms ease-out, background-color 150ms ease-out, border-color 150ms ease-out;
   }
-  .settings-nav a:hover,
-  .settings-nav a:focus-visible {
+  .settings-nav__tab:hover,
+  .settings-nav__tab:focus-visible {
     color: var(--color-ink);
     background: var(--color-surface-hover);
   }
-  .settings-nav a[aria-current="location"] {
+  .settings-nav__tab[aria-selected="true"] {
     color: var(--color-ink);
     border-color: var(--color-hairline-strong);
     background: var(--color-canvas-elevated);
   }
-  .options__content,
-  .options__cards {
+  @media (forced-colors: active) {
+    .settings-nav__tab[aria-selected="true"] {
+      border-color: Highlight;
+      outline: 1px solid Highlight;
+    }
+  }
+  .options__content {
     display: flex;
     min-width: 0;
     flex-direction: column;
     gap: var(--space-sm);
+  }
+  .options__cards {
+    display: block;
+    min-width: 0;
+  }
+  .options__panel {
+    min-width: 0;
   }
   .opt-list {
     list-style: none;
@@ -1206,12 +1549,27 @@
     font-size: var(--type-body-sm-size);
     min-width: 0;
   }
+  .opt-status-msg {
+    margin: 0;
+    color: var(--color-body);
+    font-size: var(--type-body-sm-size);
+    line-height: 1.5;
+  }
+  .opt-inline-link {
+    color: var(--color-info-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .opt-inline-link:hover {
+    color: var(--color-ink);
+  }
   .opt-advanced {
     margin-top: var(--space-xxs);
     border-top: 1px solid var(--color-hairline);
     padding-top: var(--space-xs);
   }
   .opt-advanced summary {
+    padding-block: 4px;
     cursor: pointer;
     font-size: var(--type-body-sm-size);
     font-weight: var(--font-weight-strong);
@@ -1240,7 +1598,6 @@
     flex-wrap: wrap;
   }
   .learned-toggle__badge {
-    font-family: var(--font-mono);
     font-size: var(--type-caption-size);
     padding: 2px 8px;
     background: var(--color-surface-hover);
@@ -1395,16 +1752,68 @@
       flex-direction: column;
     }
     .settings-layout {
-      grid-template-columns: 1fr;
+      --settings-scroll-margin-top: calc(var(--space-lg) + var(--space-xs));
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--space-xs);
+    }
+    .settings-nav-wrap {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      border-radius: var(--radius-lg);
+      max-width: 100%;
+      overflow: hidden;
     }
     .settings-nav {
-      position: static;
+      --tab-fade-start: 0px;
+      --tab-fade-end: 0px;
       flex-direction: row;
-      flex-wrap: wrap;
-      gap: var(--space-xxs);
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: var(--space-xxxs);
+      padding: 6px;
+      max-width: 100%;
+      overflow-x: auto;
+      overflow-y: hidden;
+      overscroll-behavior-x: contain;
+      scroll-snap-type: inline proximity;
+      scroll-padding-inline: 2.25rem;
+      scrollbar-width: none;
     }
-    .settings-nav a {
+    .settings-nav--more-start {
+      --tab-fade-start: 2.25rem;
+    }
+    .settings-nav--more-end {
+      --tab-fade-end: 2.25rem;
+    }
+    .settings-nav--more-start,
+    .settings-nav--more-end {
+      mask-image: linear-gradient(
+        to right,
+        transparent 0,
+        black var(--tab-fade-start),
+        black calc(100% - var(--tab-fade-end)),
+        transparent 100%
+      );
+      -webkit-mask-image: linear-gradient(
+        to right,
+        transparent 0,
+        black var(--tab-fade-start),
+        black calc(100% - var(--tab-fade-end)),
+        transparent 100%
+      );
+    }
+    .settings-nav::-webkit-scrollbar {
+      display: none;
+    }
+    .settings-nav__tab {
+      width: auto;
+      flex: none;
+      justify-content: center;
+      min-block-size: 36px;
+      padding: 6px 12px;
       white-space: nowrap;
+      scroll-snap-align: start;
     }
   }
   @media (max-width: 720px) {
@@ -1416,6 +1825,14 @@
     }
     .performance-mode {
       min-height: auto;
+    }
+  }
+  @media (pointer: coarse), (max-width: 720px) {
+    .opt-advanced summary {
+      padding-block: 10px;
+    }
+    .settings-nav__tab {
+      min-block-size: 44px;
     }
   }
 </style>

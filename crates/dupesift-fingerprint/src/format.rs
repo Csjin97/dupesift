@@ -45,10 +45,6 @@ pub enum Fingerprint {
     Tier2(Tier2Fingerprint),
 }
 
-pub fn encode_tier1(fp: &Tier1Fingerprint) -> Result<Vec<u8>> {
-    encode_tier1_with_crops(fp, None)
-}
-
 pub fn encode_tier1_with_crops(
     fp: &Tier1Fingerprint,
     crops: Option<CropHashes>,
@@ -61,11 +57,7 @@ pub fn encode_tier1_with_crops(
 }
 
 pub fn encode_tier2(fp: &Tier2Fingerprint) -> Result<Vec<u8>> {
-    encode_tier2_with_scene_count(fp).map(|(bytes, _)| bytes)
-}
-
-pub fn encode_tier2_with_scene_count(fp: &Tier2Fingerprint) -> Result<(Vec<u8>, usize)> {
-    encode_tier2_with_crops(fp, &[])
+    encode_tier2_with_crops(fp, &[]).map(|(bytes, _)| bytes)
 }
 
 pub fn encode_tier2_with_crops(
@@ -460,7 +452,7 @@ mod tests {
             },
             global_phash: 0x1234_5678_9ABC_DEF0,
         };
-        let encoded = encode_tier1(&fp).unwrap();
+        let encoded = encode_tier1_with_crops(&fp, None).unwrap();
 
         let header = peek_header(&encoded).unwrap();
         assert_eq!(header.version, FORMAT_VERSION);
@@ -518,7 +510,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let (encoded, stored_scenes) = encode_tier2_with_scene_count(&fp).unwrap();
+        let (encoded, stored_scenes) = encode_tier2_with_crops(&fp, &[]).unwrap();
         assert!(encoded.len() <= SCENE_SELECTION_BUDGET_BYTES);
         assert!(stored_scenes < fp.len());
         let decoded = decode_tier2(&encoded).unwrap();
@@ -552,7 +544,7 @@ mod tests {
         assert_eq!(decode_tier2(&encoded).unwrap(), decoded);
         assert!(encode_tier2_with_crops(&fp, &crops[1..]).is_err());
 
-        let (plain, _) = encode_tier2_with_scene_count(&decoded).unwrap();
+        let (plain, _) = encode_tier2_with_crops(&decoded, &[]).unwrap();
         assert!(decode_tier2_with_crops(&plain).unwrap().1.is_empty());
     }
 
@@ -583,7 +575,7 @@ mod tests {
             (fp.clone(), Some([1, 2]), mirrors)
         );
         assert_eq!(decode_tier1(&reflected).unwrap(), fp);
-        let plain = encode_tier1(&fp).unwrap();
+        let plain = encode_tier1_with_crops(&fp, None).unwrap();
         assert_eq!(decode_tier1_with_crops(&plain).unwrap(), (fp, None));
     }
 

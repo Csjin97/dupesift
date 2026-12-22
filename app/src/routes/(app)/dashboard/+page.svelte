@@ -1,6 +1,6 @@
 <script lang="ts">  import { t } from "#lib/i18n/index.ts";
   import DataFreshness from "#lib/components/DataFreshness.svelte";
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import FailureAccordion from "#lib/components/FailureAccordion.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import ProgressSparkline from "#lib/components/ProgressSparkline.svelte";
@@ -83,6 +83,7 @@
   let retryingFailures = $state(false);
   let retryMessage = $state("");
   let failuresOpen = $state(false);
+  let failuresWrapEl = $state<HTMLDivElement | null>(null);
   let refreshing = $state(false);
   let activeControl = $state<"start" | "pause" | "stop" | null>(null);
   const controlBusy = $derived(activeControl !== null);
@@ -110,6 +111,7 @@
   let redownloadRevision: number | null | undefined;
   let lastFolderStatsMs = 0;
   let lastReclaimableMs = 0;
+  let lastRedownloadsMs = 0;
   let prevRevision: number | null = null;
   let previousFailedCount: number | null = null;
   let lastProcessedSnapshot: ProgressSnapshot | null = null;
@@ -280,6 +282,26 @@
     }
   }
 
+  async function openFailuresAndScroll(): Promise<void> {
+    if (!failuresOpen) {
+      failuresOpen = true;
+      try {
+        await refreshFailedTasks();
+      } catch (err) {
+        errorStore.reportError(err);
+      }
+    }
+    await tick();
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    failuresWrapEl?.scrollIntoView?.({
+      behavior: reduced ? "auto" : "smooth",
+      block: "start",
+    });
+  }
+
   async function loadMoreFailures(): Promise<void> {
     if (failuresLoading) return;
     failedTasksLimit += FAILED_TASKS_LIMIT;
@@ -314,16 +336,19 @@
     finally { retryingFailures = false; }
   }
 
-  async function refreshRedownloads(): Promise<void> {
+  async function refreshRedownloads(
+    revision: number | null = snapshot?.groupsRevision ?? null,
+    timestampMs: number = Date.now(),
+  ): Promise<void> {
     const requestId = ++redownloadRequestId;
-    redownloadRevision = snapshot?.groupsRevision ?? null;
+    redownloadRevision = revision;
+    lastRedownloadsMs = timestampMs;
     try {
       const items = await dataSource.listRedownloads();
       if (requestId === redownloadRequestId) redownloadCount = items.length;
     } catch (err) {
       if (requestId === redownloadRequestId) {
         warnCode("redownload count refresh failed", err);
-        redownloadRevision = undefined;
       }
     }
   }
@@ -377,7 +402,12 @@
     }
 
     const revision = next.groupsRevision ?? null;
-    if (revision !== redownloadRevision) void refreshRedownloads();
+    if (
+      revision !== redownloadRevision &&
+      nowMs - lastRedownloadsMs >= AUXILIARY_STATS_MIN_INTERVAL_MS
+    ) {
+      void refreshRedownloads(revision, nowMs);
+    }
     if (revision !== prevRevision && nowMs - lastReclaimableMs >= AUXILIARY_STATS_MIN_INTERVAL_MS) {
       lastReclaimableMs = nowMs;
       const requestId = ++reclaimableRequestId;
@@ -587,36 +617,40 @@
         <p class="dash__caption dash__stop-hint">{t("dashboard.stop_hint")}</p>
       {/if}
       <div class="dash__tools">
-        <label class="dash__poll">
-          <span>{t("dashboard.poll_interval")}</span>
-          <select
-            value={pollMs === null ? "auto" : String(pollMs)}
-            onchange={onPollChange}
-            data-testid="dashboard-poll-select"
-          >
-            {#each DASHBOARD_POLL_OPTIONS as option (option.value ?? "auto")}
-              <option value={option.value === null ? "auto" : String(option.value)}>
-                {t(option.labelKey, option.labelParams)}
-              </option>
-            {/each}
-          </select>
-        </label>
-        <button class="btn btn--ghost" type="button" disabled={refreshing} aria-busy={refreshing} onclick={() => void manualRefresh()}>{t("dashboard.btn_refresh")}</button>
-        {#if view.runState === "running"}
-          <button class="btn btn--outline" type="button" disabled={controlBusy} aria-busy={activeControl === "pause"} onclick={() => void runControl("pause")}>{t("dashboard.btn_pause")}</button>
-        {:else}
-          {@const noFoldersToStart = scanFolderCount === 0 && view.total === 0 && view.runState === "idle"}
-          <button
-            class="btn btn--outline"
-            type="button"
-            disabled={snapshot === null || engineBlocked || controlBusy || view.runState === "stopping" || noFoldersToStart}
-            title={noFoldersToStart ? t("dashboard.start_no_folders_title") : undefined}
-            aria-busy={activeControl === "start"}
-            onclick={() => void runControl("start")}
-          >{view.runState === "paused" ? t("dashboard.btn_resume") : view.runState === "stopping" ? t("dashboard.btn_stopping") : t("dashboard.btn_start")}</button>
-          {#if noFoldersToStart}<span class="dash__caption">{t("dashboard.start_no_folders_title")}</span>{/if}
-        {/if}
-        <button class="btn btn--ghost" type="button" disabled={snapshot === null || controlBusy || view.runState === "idle" || view.runState === "stopping"} aria-busy={activeControl === "stop"} onclick={() => void runControl("stop")}>{t("dashboard.btn_stop_all")}</button>
+        <div class="dash__tools-poll">
+          <label class="dash__poll">
+            <span>{t("dashboard.poll_interval")}</span>
+            <select
+              value={pollMs === null ? "auto" : String(pollMs)}
+              onchange={onPollChange}
+              data-testid="dashboard-poll-select"
+            >
+              {#each DASHBOARD_POLL_OPTIONS as option (option.value ?? "auto")}
+                <option value={option.value === null ? "auto" : String(option.value)}>
+                  {t(option.labelKey, option.labelParams)}
+                </option>
+              {/each}
+            </select>
+          </label>
+          <button class="btn btn--ghost" type="button" disabled={refreshing} aria-busy={refreshing} onclick={() => void manualRefresh()}>{t("dashboard.btn_refresh")}</button>
+        </div>
+        <div class="dash__tools-run">
+          {#if view.runState === "running"}
+            <button class="btn btn--outline" type="button" disabled={controlBusy} aria-busy={activeControl === "pause"} onclick={() => void runControl("pause")}>{t("dashboard.btn_pause")}</button>
+          {:else}
+            {@const noFoldersToStart = scanFolderCount === 0 && view.total === 0 && view.runState === "idle"}
+            <button
+              class="btn btn--outline"
+              type="button"
+              disabled={snapshot === null || engineBlocked || controlBusy || view.runState === "stopping" || noFoldersToStart}
+              title={noFoldersToStart ? t("dashboard.start_no_folders_title") : undefined}
+              aria-busy={activeControl === "start"}
+              onclick={() => void runControl("start")}
+            >{view.runState === "paused" ? t("dashboard.btn_resume") : view.runState === "stopping" ? t("dashboard.btn_stopping") : t("dashboard.btn_start")}</button>
+            {#if noFoldersToStart}<span class="dash__caption dash__tools-note">{t("dashboard.start_no_folders_title")}</span>{/if}
+          {/if}
+          <button class="btn btn--ghost dash__stop-btn" type="button" disabled={snapshot === null || controlBusy || view.runState === "idle" || view.runState === "stopping"} aria-busy={activeControl === "stop"} onclick={() => void runControl("stop")}>{t("dashboard.btn_stop_all")}</button>
+        </div>
       </div>
     </div>
   </header>
@@ -625,14 +659,35 @@
     <h2 class="panel__title">{t("dashboard.panel_queue")}</h2>
     <div class="dash__tiles">
       {#each tiles as tile (tile.key)}
-        <div
-          class="tile tile--{tile.key}"
-          class:tile--alert={tile.alert}
-          class:tile--nonzero={tile.value > 0}
-          data-testid="dashboard-tile-{tile.key}"
-        >
-          <Icon name={tile.icon} class="tile__icon" /><span class="tile__label">{tile.label}</span><p class="tile__value">{formatNumber(tile.value)}</p>
-        </div>
+        {#if tile.key === "failed" && tile.value > 0}
+          <button
+            type="button"
+            class="tile tile--{tile.key} tile--action"
+            class:tile--alert={tile.alert}
+            class:tile--nonzero={tile.value > 0}
+            aria-controls="dashboard-failures"
+            aria-expanded={failuresOpen}
+            title={t("dashboard.tile_failed_jump_title")}
+            data-testid="dashboard-tile-{tile.key}"
+            onclick={() => void openFailuresAndScroll()}
+          >
+            <Icon name={tile.icon} class="tile__icon" />
+            <span class="tile__label">{tile.label}</span>
+            <span class="tile__value">{formatNumber(tile.value)}</span>
+            <span class="tile__jump">{t("dashboard.tile_failed_view_hint")}</span>
+          </button>
+        {:else}
+          <div
+            class="tile tile--{tile.key}"
+            class:tile--alert={tile.alert}
+            class:tile--nonzero={tile.value > 0}
+            data-testid="dashboard-tile-{tile.key}"
+          >
+            <Icon name={tile.icon} class="tile__icon" />
+            <span class="tile__label">{tile.label}</span>
+            <span class="tile__value">{formatNumber(tile.value)}</span>
+          </div>
+        {/if}
       {/each}
     </div>
     <div class="dash__queue-foot">
@@ -645,6 +700,7 @@
   </section>
   </div>
 
+  <div id="dashboard-failures" bind:this={failuresWrapEl}>
   <FailureAccordion
     tasks={failedTasks}
     loading={failuresLoading}
@@ -661,6 +717,7 @@
     open={failuresOpen}
     ontoggle={() => void toggleFailures()}
   />
+  </div>
 
   {#if folders.length > 0}
     <section class="panel folders" data-testid="dashboard-folders">
@@ -727,7 +784,7 @@
   {/if}
 
   <div class="dash__grid">
-    <section class="panel"><h2 class="panel__title">{t("dashboard.panel_throughput")}</h2><p class="panel__value" data-testid="dashboard-speed">{speedText}</p><ProgressSparkline values={throughput} width={480} height={72} label={t("dashboard.sparkline_label")} /></section>
+    <section class="panel"><h2 class="panel__title">{t("dashboard.panel_throughput")}</h2><p class="panel__value" class:panel__value--text={!speedKnown} data-testid="dashboard-speed">{speedText}</p><ProgressSparkline values={throughput} width={480} height={72} label={t("dashboard.sparkline_label")} /></section>
     <section class="panel"><h2 class="panel__title">{t("dashboard.panel_resources")}</h2><dl class="panel__rows"><div><dt>{t("dashboard.cpu")}</dt><dd class:panel__idle={idle && view.cpuPermille === 0}>{formatNumber(view.cpuPermille / 10, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</dd></div><div><dt>{t("dashboard.memory")}</dt><dd class="num-unit">{formatBytes(view.rssBytes)}</dd></div><div><dt>{t("dashboard.last_activity")}</dt><dd>{activityText}</dd></div>{#if view.pendingBytes > 0}<div><dt>{t("dashboard.pending_bytes")}</dt><dd class="num-unit">{formatBytes(view.pendingBytes)}</dd></div>{/if}</dl></section>
     <section class="panel">
       <h2 class="panel__title">{t("dashboard.panel_scan")}</h2>
@@ -781,7 +838,9 @@
 </section>
 
 <style>  .redownload-notice {
-    display: block;
+    display: flex;
+    align-items: center;
+    min-block-size: 44px;
     padding: 10px var(--space-xs);
     border: 1px solid var(--color-info-border);
     border-radius: var(--radius-lg);
@@ -799,6 +858,7 @@
     align-items: center;
     justify-content: space-between;
     width: 100%;
+    min-block-size: 44px;
     padding: 10px var(--space-xs);
     border: 1px solid var(--color-hairline-strong);
     border-radius: var(--radius-lg);
@@ -903,7 +963,7 @@
   .dash__status--warn .dash__dot { background: var(--color-warning-icon); }
   .dash__caption { margin: var(--space-xxxs) 0 0; color: var(--color-body); font-size: var(--type-body-sm-size); font-variant-numeric: tabular-nums; word-break: keep-all; }
 
-  .dash__caption--count { font-family: var(--font-mono); }
+  .dash__caption--count { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
   .dash__percent { display: flex; align-items: baseline; gap: 2px; color: var(--color-ink); }
   .dash__percent strong { font-family: var(--font-mono); font-size: clamp(2rem, 7cqi, 3rem); font-weight: var(--type-number-display-weight); line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
   .dash__percent span { font-size: var(--type-title-md-size); color: var(--color-muted); }
@@ -995,7 +1055,7 @@
     color: var(--color-body-strong);
   }
   .dash__subphase-failed {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-size: var(--type-caption-size);
     font-variant-numeric: tabular-nums;
     color: var(--color-warning-text);
@@ -1008,7 +1068,10 @@
     word-break: keep-all;
   }
   .dash__tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; column-gap: var(--space-xxs); padding: 12px 14px; background: var(--color-canvas-soft); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); min-width: 0; }
+  .tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; column-gap: var(--space-xxs); padding: 12px 14px; background: var(--color-canvas-soft); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); min-width: 0; text-align: left; }
+  .tile--action { cursor: pointer; font: inherit; color: inherit; transition: border-color 150ms ease-out, background-color 150ms ease-out; }
+  .tile--action:hover { border-color: var(--color-warning-text); background: var(--color-surface-hover); }
+  .tile__jump { grid-column: 2; font-size: var(--type-caption-size); color: var(--color-warning-text); margin-top: 2px; }
   .tile--running.tile--nonzero .tile__value { color: var(--color-info-text); }
   .tile--done.tile--nonzero .tile__value { color: var(--color-success-text); }
   .tile--alert { background: var(--color-warning-bg); border-color: var(--color-warning-border); }
@@ -1019,8 +1082,9 @@
   .tile--alert :global(.tile__icon) { color: var(--color-warning-icon); }
   .tile__label { font-size: var(--type-caption-uppercase-size); font-weight: var(--type-caption-uppercase-weight); letter-spacing: var(--type-caption-uppercase-tracking); text-transform: var(--type-caption-uppercase-transform); color: var(--color-muted-soft); }
   .tile__value { margin: 0; font-family: var(--font-mono); font-size: clamp(1.5rem, 5cqi, var(--type-display-lg-size)); font-weight: var(--font-weight-strong); line-height: 1.1; color: var(--color-ink); font-variant-numeric: tabular-nums; }
-  .dash__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: var(--space-xs); }
+  .dash__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--space-xs); }
   .panel__value { margin: 0; font-family: var(--font-mono); font-size: var(--type-display-md-size); font-weight: var(--font-weight-strong); color: var(--color-ink); font-variant-numeric: tabular-nums; }
+  .panel__value--text { font-family: var(--font-sans); }
   .panel__rows { display: flex; flex-direction: column; gap: var(--space-xxs); margin: 0; }
   .panel__rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px var(--space-xs); }
   .panel__rows dt { font-size: var(--type-body-sm-size); color: var(--color-body); min-width: 0; }
@@ -1072,7 +1136,7 @@
     padding: var(--space-xxs) var(--space-xs);
     word-break: keep-all;
   }
-  .panel__link { color: var(--color-info-text); font-size: var(--type-body-sm-size); text-decoration: none; font-weight: var(--font-weight-display); transition: color 150ms ease-out; white-space: nowrap; }
+  .panel__link { display: inline-flex; align-items: center; min-block-size: 28px; color: var(--color-info-text); font-size: var(--type-body-sm-size); text-decoration: none; font-weight: var(--font-weight-display); transition: color 150ms ease-out; white-space: nowrap; }
   .panel__link:hover { color: var(--color-ink); text-decoration: underline; }
 
   .dash__hero-foot {
@@ -1099,6 +1163,14 @@
     flex-wrap: wrap;
     gap: 6px var(--space-xxs);
     margin-left: auto;
+    min-width: 0;
+  }
+  .dash__tools-poll,
+  .dash__tools-run {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px var(--space-xxs);
     min-width: 0;
   }
   .dash__tools :global(.btn) { min-height: 34px; }
@@ -1180,6 +1252,7 @@
 
   .folders__seen {
     min-width: 72px;
+    font-family: var(--font-sans);
     color: var(--color-muted-soft);
   }
 
@@ -1267,9 +1340,30 @@
       grid-row: 2;
     }
     .dash__tools {
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--space-xxs);
       width: 100%;
       margin-left: 0;
-      justify-content: flex-start;
+    }
+    .dash__tools-poll {
+      display: flex;
+      justify-content: space-between;
+      width: 100%;
+    }
+    .dash__tools-run {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      width: 100%;
+      gap: var(--space-xxs);
+    }
+    .dash__tools-run .dash__stop-btn {
+      border-color: var(--color-hairline-strong);
+      background: var(--color-canvas-soft);
+    }
+    .dash__tools-note {
+      grid-column: 1 / -1;
+      order: 1;
     }
   }
   @media (max-width: 720px) {

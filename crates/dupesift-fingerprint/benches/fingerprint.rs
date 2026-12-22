@@ -11,19 +11,12 @@ use dupesift_fingerprint::format::{decode_tier2, encode_tier2};
 use dupesift_fingerprint::tier1::phash_frames;
 use dupesift_fingerprint::{
     GrayFrame, Region, SceneHash, Tier1Builder, Tier2Builder, Tier2Fingerprint, TimedFrame,
-    build_tier1, build_tier2, dct_energy, hamming_distance, hamming_distance_batch, region_views,
-    sequence_similarity,
+    build_tier1, dct_energy, hamming_distance, hamming_distance_batch, region_views,
 };
 use std::hint::black_box;
 use std::io::Read;
 
-fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
+use dupesift_core::splitmix64;
 
 fn synth_pixels(width: u32, height: u32, seed: u64) -> Vec<u8> {
     let n = width as usize * height as usize;
@@ -185,7 +178,13 @@ fn bench_build_tier2(c: &mut Criterion) {
             .collect();
         group.throughput(Throughput::Elements(scenes as u64));
         group.bench_with_input(BenchmarkId::from_parameter(scenes), &timed, |b, timed| {
-            b.iter(|| build_tier2(black_box(timed)));
+            b.iter(|| {
+                let mut builder = Tier2Builder::new();
+                for tf in black_box(timed) {
+                    builder.push(tf);
+                }
+                builder.finish()
+            });
         });
     }
     group.finish();
@@ -238,14 +237,6 @@ fn bench_combined_tier1_tier2(c: &mut Criterion) {
         });
     });
     group.finish();
-}
-
-fn bench_sequence_similarity(c: &mut Criterion) {
-    let a = synth_tier2(600, 1);
-    let b = synth_tier2(600, 2);
-    c.bench_function("sequence_similarity/600", |bn| {
-        bn.iter(|| sequence_similarity(black_box(&a), black_box(&b)));
-    });
 }
 
 fn bench_serialization(c: &mut Criterion) {
@@ -329,7 +320,6 @@ criterion_group!(
     bench_region_views,
     bench_build_tier2,
     bench_combined_tier1_tier2,
-    bench_sequence_similarity,
     bench_serialization,
     bench_hamming,
     bench_hamming_batch,

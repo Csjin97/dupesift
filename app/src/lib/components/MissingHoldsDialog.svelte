@@ -210,6 +210,7 @@
   }
 
   .missing-hold__path {
+    font-family: var(--font-mono);
     font-weight: var(--font-weight-display);
     color: var(--color-ink);
     font-size: var(--type-body-sm-size);
@@ -237,7 +238,7 @@
   }
 
   .missing-hold__val {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--type-body-sm-size);
     color: var(--color-body);

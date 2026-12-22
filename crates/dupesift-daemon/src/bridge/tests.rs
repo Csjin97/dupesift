@@ -864,68 +864,6 @@ fn restore_review_decisions_puts_back_the_pairs_read_before_a_decision() {
 }
 
 #[test]
-fn concurrent_requests_build_one_cluster_snapshot_per_revision() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("snap.db");
-    let db = dupesift_db::open_file(&path).unwrap();
-    {
-        let groups = DuplicateGroupsRepo::new(db.conn());
-        let files = FilesRepo::new(db.conn());
-        let mut ids = Vec::new();
-        for i in 0..4 {
-            ids.push(
-                files
-                    .insert(&dupesift_db::repo::NewFile {
-                        path: dupesift_core::types::NormalizedPath::new(format!(
-                            "/synthetic/s{i}.mp4"
-                        )),
-                        size_bytes: 10,
-                        ..Default::default()
-                    })
-                    .unwrap(),
-            );
-        }
-        for pair in ids.chunks(2) {
-            let g = groups.create(DbTrust::Exact, 1).unwrap();
-            groups.add_member(g, pair[0]).unwrap();
-            groups.add_member(g, pair[1]).unwrap();
-        }
-        SystemMetadataRepo::new(db.conn())
-            .bump_groups_revision()
-            .unwrap();
-    }
-    let handler = DaemonRequestHandler::new(
-        Arc::new(Mutex::new(db)),
-        ShutdownToken::new(),
-        "scan".into(),
-        Arc::new(crate::delete::OsFileRemover),
-    );
-    let barrier = std::sync::Barrier::new(8);
-    std::thread::scope(|scope| {
-        for _ in 0..8 {
-            scope.spawn(|| {
-                let conn = dupesift_db::open_file(&path).unwrap();
-                barrier.wait();
-                assert_eq!(handler.clusters_cached(&conn).unwrap().len(), 2);
-            });
-        }
-    });
-    assert_eq!(handler.cluster_builds.load(Ordering::Relaxed), 1);
-
-    let conn = dupesift_db::open_file(&path).unwrap();
-    SystemMetadataRepo::new(conn.conn())
-        .bump_groups_revision()
-        .unwrap();
-    handler.clusters_cached(&conn).unwrap();
-    handler.clusters_cached(&conn).unwrap();
-    assert_eq!(
-        handler.cluster_builds.load(Ordering::Relaxed),
-        2,
-        "one build per new revision"
-    );
-}
-
-#[test]
 fn adding_a_folder_after_stop_starts_scanning_and_indexing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scan.db");
@@ -2755,13 +2693,14 @@ fn encode_fp(
     global_phash: u64,
     scenes: Vec<dupesift_fingerprint::tier2::SceneHash>,
 ) -> (Vec<u8>, Vec<u8>) {
-    let t1 = dupesift_fingerprint::format::encode_tier1(
+    let t1 = dupesift_fingerprint::format::encode_tier1_with_crops(
         &dupesift_fingerprint::tier1::Tier1Fingerprint {
             global_phash,
             duration_ms: scenes.last().map_or(0, |scene| scene.timestamp_ms),
             codec: dupesift_core::types::Codec::H264,
             gop: dupesift_fingerprint::tier1::GopSignature::from_durations(&[]),
         },
+        None,
     )
     .expect("encode tier1");
     let t2 = dupesift_fingerprint::format::encode_tier2(
@@ -3460,12 +3399,15 @@ fn seed_near_bridge_video(
             ..NewFile::default()
         })
         .expect("insert file");
-    let t1 = format::encode_tier1(&Tier1Fingerprint {
-        duration_ms: 60_000,
-        codec: Codec::H264,
-        gop: GopSignature::from_durations(&[]),
-        global_phash,
-    })
+    let t1 = format::encode_tier1_with_crops(
+        &Tier1Fingerprint {
+            duration_ms: 60_000,
+            codec: Codec::H264,
+            gop: GopSignature::from_durations(&[]),
+            global_phash,
+        },
+        None,
+    )
     .expect("encode t1");
     let intro = [0x1111_2222_3333_4444u64, 0x2222_3333_4444_5555];
     let outro = [0x3333_4444_5555_6666u64, 0x4444_5555_6666_7777];

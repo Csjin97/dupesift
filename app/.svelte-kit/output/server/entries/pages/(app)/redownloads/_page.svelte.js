@@ -62,7 +62,7 @@ function _page($$renderer, $$props) {
 				$$renderer.push(`<!--]-->`);
 			} else if (items.length === 0) {
 				$$renderer.push("<!--[1-->");
-				$$renderer.push(`<!--[0--><p class="empty svelte-10rbn5o">${escape_html(t("redownloads.empty"))}</p>`);
+				$$renderer.push(`<!--[0--><div class="empty svelte-10rbn5o"><p class="empty__text svelte-10rbn5o">${escape_html(t("redownloads.empty"))}</p> <div class="empty__actions svelte-10rbn5o"><a class="btn btn--outline" href="/dashboard">${escape_html(t("nav.dashboard"))}</a> <a class="btn btn--outline" href="/">${escape_html(t("nav.review"))}</a></div></div>`);
 				$$renderer.push(`<!--]-->`);
 			} else {
 				$$renderer.push(`<!--[-1--><div class="toolbar svelte-10rbn5o"><label class="select-all svelte-10rbn5o"><input type="checkbox" data-testid="redownload-select-all"${attr("checked", allSelected(), true)}${attr("indeterminate", someSelected(), true)}${attr("disabled", busy(), true)}/> ${escape_html(t("redownloads.select_all"))}</label> <span class="selection num-unit svelte-10rbn5o" data-testid="redownload-selection" aria-live="polite">${escape_html(t("redownloads.selected_count", {
@@ -80,7 +80,7 @@ function _page($$renderer, $$props) {
 						fetchThumbnail: loadThumbnail,
 						alt: fileName(item.path)
 					});
-					$$renderer.push(`<!----></div> <div class="details svelte-10rbn5o"><strong translate="no"${attr("title", item.path)} class="svelte-10rbn5o">${escape_html(fileName(item.path))}</strong> <span class="path svelte-10rbn5o" translate="no"${attr("title", item.path)}>${escape_html(item.path)}</span> <div class="meta-line svelte-10rbn5o"><span class="size num-unit svelte-10rbn5o">${escape_html(formatBytes(item.sizeBytes))}</span> `);
+					$$renderer.push(`<!----></div> <div class="details svelte-10rbn5o"><strong translate="no"${attr("title", item.path)} class="svelte-10rbn5o">${escape_html(fileName(item.path))}</strong> <span class="path svelte-10rbn5o" translate="no"${attr("title", item.path)}>${escape_html(parentDir(item.path))}</span> <div class="meta-line svelte-10rbn5o"><span class="size num-unit svelte-10rbn5o">${escape_html(formatBytes(item.sizeBytes))}</span> `);
 					if (item.deletedAt > 0) $$renderer.push(`<!--[0--><span class="deleted-at svelte-10rbn5o" data-testid="redownload-deleted-at">${escape_html(t("redownloads.deleted_at", { time: formatDeletedAt(item.deletedAt) }))}</span>`);
 					else $$renderer.push("<!--[-1-->");
 					$$renderer.push(`<!--]--></div> <span class="previous svelte-10rbn5o" translate="no">${escape_html(t("redownloads.previous_path", { path: item.deletedPath }))}</span></div> <div class="row-actions svelte-10rbn5o"><button type="button"${attr_class("btn btn--ghost", void 0, { "chip-btn--success": pathCopy.copiedId === item.fileId })} data-testid="redownload-copy-path">${escape_html(pathCopy.copiedId === item.fileId ? t("compare.path_copied_text") : t("compare.copy_path"))}</button> <button type="button" class="btn btn--ghost" data-testid="redownload-open-folder">${escape_html(t("compare.open_folder"))}</button> <button type="button" class="btn btn--outline" data-testid="redownload-keep-row"${attr("disabled", busy(), true)}${attr("aria-busy", keeping.has(item.fileId))}>${escape_html(t("redownloads.keep_btn"))}</button> <button type="button" class="btn btn--caution"${attr("disabled", busy(), true)}>${escape_html(t("redownloads.delete_btn"))}</button></div></li>`);

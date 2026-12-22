@@ -308,8 +308,9 @@ pub fn phash_frames(frames: &[GrayFrame<'_>]) -> u64 {
     builder.finish()
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn crop_phashes(frame: &GrayFrame<'_>) -> Option<CropHashes> {
+fn crop_phashes(frame: &GrayFrame<'_>) -> Option<CropHashes> {
     if frame.width == 0 || frame.height == 0 {
         return None;
     }
@@ -339,8 +340,9 @@ fn mirrored_grids(frame: &GrayFrame<'_>) -> Option<[Vec<f64>; 3]> {
     ])
 }
 
+#[cfg(test)]
 #[must_use]
-pub fn mirror_phashes(frame: &GrayFrame<'_>) -> Option<MirrorHashes> {
+fn mirror_phashes(frame: &GrayFrame<'_>) -> Option<MirrorHashes> {
     mirrored_grids(frame).map(|grids| grids.map(|grid| phash_from_grid(&grid)))
 }
 
@@ -864,13 +866,7 @@ mod tests {
         );
     }
 
-    fn splitmix64(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
+    use dupesift_core::splitmix64;
 
     #[allow(clippy::needless_range_loop, clippy::cast_precision_loss)]
     fn dct_lowblock_scalar(grid: &[f64], out_dim: usize) -> Vec<f64> {
@@ -1117,7 +1113,7 @@ mod tests {
 
     #[test]
     fn tier1_builder_is_byte_identical_to_build_tier1() {
-        use crate::format::encode_tier1;
+        use crate::format::encode_tier1_with_crops;
         use dupesift_core::types::{Codec, VideoDuration};
 
         let mut state = 0xDEAD_BEEF_1234_5678_u64;
@@ -1185,8 +1181,8 @@ mod tests {
             global_phash: streamed_phash,
         };
 
-        let batch_bytes = encode_tier1(&batch).unwrap();
-        let streamed_bytes = encode_tier1(&streamed).unwrap();
+        let batch_bytes = encode_tier1_with_crops(&batch, None).unwrap();
+        let streamed_bytes = encode_tier1_with_crops(&streamed, None).unwrap();
         assert_eq!(
             batch_bytes, streamed_bytes,
             "Tier1Builder streaming fold must be byte-identical to build_tier1 batch"

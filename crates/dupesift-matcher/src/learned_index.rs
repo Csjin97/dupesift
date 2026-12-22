@@ -736,11 +736,8 @@ impl IvfIndex {
             return out;
         }
         let dims = self.dims;
-        widen_into(&list.values, wide);
-        let target = |k: usize| {
-            let k = k.min(n - 1);
-            &wide[k * dims..(k + 1) * dims]
-        };
+
+        wide.resize(4 * dims, 0);
 
         let mut cached: Option<(FileId, bool)> = None;
         let mut accepted = |file: FileId| match cached {
@@ -757,17 +754,22 @@ impl IvfIndex {
             if !ok.iter().any(|&b| b) {
                 continue;
             }
+            for o in 0..4 {
+                if ok[o] {
+                    let k = block + o;
+                    let src = &list.values[k * dims..(k + 1) * dims];
+                    let dst = &mut wide[o * dims..(o + 1) * dims];
+                    for (d, &s) in dst.iter_mut().zip(src) {
+                        *d = i16::from(s);
+                    }
+                }
+            }
+            let (t0, rest) = wide.split_at(dims);
+            let (t1, rest) = rest.split_at(dims);
+            let (t2, t3) = rest.split_at(dims);
             let mut best = [(f32::MIN, 0usize); 4];
             for &i in probing {
-                let dots = dot4_i16(
-                    rows[i],
-                    [
-                        target(block),
-                        target(block + 1),
-                        target(block + 2),
-                        target(block + 3),
-                    ],
-                );
+                let dots = dot4_i16(rows[i], [t0, t1, t2, &t3[..dims]]);
                 for (o, dot) in dots.into_iter().enumerate() {
                     if !ok[o] {
                         continue;
@@ -1331,5 +1333,31 @@ mod tests {
         }
         let seen = seen.into_inner().unwrap();
         assert!(seen.iter().all(|i| i.is_some_and(|i| i < 2)), "{seen:?}");
+    }
+
+    #[test]
+    fn ivf_query_matches_exact_under_mixed_accept_filter() {
+        let lib = clustered(23);
+        let exact = build_index(Backend::Exact, D, &lib);
+        let full_probe = IvfConfig {
+            nprobe: SMALL.max_lists,
+            ..SMALL
+        };
+        let index = ivf(&lib, full_probe);
+        assert!(index.list_count() > 1);
+        for (&query_id, query) in lib.iter().take(5) {
+            for modulus in [2i64, 3, 5] {
+                let accept = |f: FileId| f != query_id && f.0 % modulus != 0;
+                let want = exact.query(query, 0.2, 20, &accept);
+                let got = index.query(query, 0.2, 20, &accept);
+                assert_eq!(got.len(), want.len(), "query={query_id:?} mod={modulus}");
+                for (g, w) in got.iter().zip(&want) {
+                    assert_eq!(g.file, w.file);
+                    assert_eq!(g.query_window, w.query_window);
+                    assert_eq!(g.target_window, w.target_window);
+                    assert_eq!(g.score.to_bits(), w.score.to_bits());
+                }
+            }
+        }
     }
 }

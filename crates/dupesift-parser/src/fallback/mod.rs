@@ -1,4 +1,6 @@
 mod binary;
+mod matrix;
+pub use matrix::ReservedMatrix;
 pub mod concurrency;
 mod decode;
 mod probe;
@@ -11,13 +13,15 @@ use dupesift_core::Error;
 
 pub use binary::FfmpegBinaries;
 pub use concurrency::{DecodeConcurrency, DecodePermit};
+#[cfg(any(test, feature = "test-support"))]
+pub use decode::decode_sparse;
 pub use decode::{
     FFMPEG_VIDEO_DECODE_THREADS, HwDecodeDevice, MAX_VIDEO_DECODE_THREADS, RESET_COLOR_TAGS,
-    decode_batch_head, decode_frame_at, decode_sparse, decode_sparse_strided_with_streaming,
-    decode_thumb_frame_at, decode_thumb_frame_at_cancel, decode_thumb_with_fallback,
-    fallback_spawn_plan, format_seconds, full_grid_len, hwaccel_input_args,
-    list_hardware_decode_devices, log_hardware_decode_device_once, set_hwaccel_device,
-    set_video_decode_threads, thumb_decode_args, video_decode_threads,
+    decode_frame_at, decode_sparse_strided_with_streaming, decode_thumb_frame_at,
+    decode_thumb_frame_at_cancel, decode_thumb_with_fallback, fallback_spawn_plan, format_seconds,
+    full_grid_len, hwaccel_input_args, list_hardware_decode_devices,
+    log_hardware_decode_device_once, set_hwaccel_device, set_video_decode_threads,
+    thumb_decode_args, video_decode_threads,
 };
 #[cfg(any(feature = "heavy-tests", feature = "gpu-tests"))]
 pub use decode::{decode_timestamp_grid, plan_fallback_timestamps};

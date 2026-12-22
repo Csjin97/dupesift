@@ -27,7 +27,7 @@ fn set_phash(db: &Database, file_id: FileId, phash: u64) {
         gop: GopSignature::from_durations(&[]),
         global_phash: phash,
     };
-    let blob = format::encode_tier1(&fp).expect("encode tier1 envelope");
+    let blob = format::encode_tier1_with_crops(&fp, None).expect("encode tier1 envelope");
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id,

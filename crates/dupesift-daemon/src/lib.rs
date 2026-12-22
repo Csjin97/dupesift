@@ -3431,7 +3431,7 @@ mod analysis_boundary_tests {
             AnalysisStateRepo, FilesRepo, Fingerprint, FingerprintsRepo, LearnedEmbedding,
             LearnedEmbeddingsRepo, NewFile, SourceVersion, TaskQueueRepo,
         };
-        use dupesift_fingerprint::format::{FORMAT_VERSION, encode_tier1, encode_tier2};
+        use dupesift_fingerprint::format::{FORMAT_VERSION, encode_tier1_with_crops, encode_tier2};
         use dupesift_fingerprint::tier2::{SceneHash, Tier2Fingerprint};
         use dupesift_ipc::protocol::DaemonSettings;
 
@@ -3511,7 +3511,7 @@ mod analysis_boundary_tests {
             fps_repo
                 .upsert(&Fingerprint {
                     file_id,
-                    tier1_global: encode_tier1(&tier1).unwrap(),
+                    tier1_global: encode_tier1_with_crops(&tier1, None).unwrap(),
                     tier2_temporal: Some(tier2_bytes.clone()),
                     format_version: u32::from(FORMAT_VERSION),
                     created_at: 100,

@@ -1,14 +1,14 @@
 import { a as ensure_array_like, f as attr, g as escape_html, i as derived, l as stringify, t as attr_class } from "../../../chunks/server2.js";
 import { r as onNavigate } from "../../../chunks/navigation.js";
 import "../../../chunks/index-server.js";
-import { I as statusClass, L as statusLabel } from "../../../chunks/progress.js";
+import { L as statusClass, R as statusLabel, w as Icon } from "../../../chunks/progress.js";
 import { f as errorStore, o as t } from "../../../chunks/i18n.js";
 import { t as page } from "../../../chunks/state.js";
-import { n as Icon, t as createLazyComponent } from "../../../chunks/lazy-component.svelte.js";
 import { t as ModalDialog } from "../../../chunks/ModalDialog.js";
 import { t as lockStore } from "../../../chunks/lockStore.svelte.js";
 import { t as createCopyFeedback } from "../../../chunks/copyFeedback.svelte.js";
 import { n as loadFolderPickerModal, t as loadCommandPalette } from "../../../chunks/lazy-shell.js";
+import { t as createLazyComponent } from "../../../chunks/lazy-component.svelte.js";
 import "../../../chunks/folderPickerStore.svelte.js";
 import { t as progressStore } from "../../../chunks/progressStore.svelte.js";
 import { t as shutdownStore } from "../../../chunks/shutdownStore.svelte.js";
@@ -38,12 +38,25 @@ function ErrorToast($$renderer, $$props) {
 		function supportsManualPopover() {
 			return typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
 		}
+		const hasToasts = derived(() => errorStore.errors.length > 0 || errorStore.notices.length > 0);
 		$$renderer.push(`<div${attr("popover", supportsManualPopover() ? "manual" : void 0)} class="toast-stack svelte-n2sgqz" role="status" aria-live="polite"${attr("aria-label", t("toast.aria_stack"))}>`);
-		if (!lockStore.isLocked && errorStore.errors.length > 0) {
+		if (!lockStore.isLocked && hasToasts()) {
 			$$renderer.push(`<!--[0--><!--[-->`);
-			const each_array = ensure_array_like(errorStore.errors);
+			const each_array = ensure_array_like(errorStore.notices);
 			for (let index = 0, $$length = each_array.length; index < $$length; index++) {
-				let entry = each_array[index];
+				let notice = each_array[index];
+				$$renderer.push(`<div${attr_class("toast svelte-n2sgqz", void 0, {
+					"toast--success": notice.severity === "success",
+					"toast--info": notice.severity === "info"
+				})} role="group" data-testid="status-toast"><span${attr_class("toast__dot svelte-n2sgqz", void 0, {
+					"toast__dot--success": notice.severity === "success",
+					"toast__dot--info": notice.severity === "info"
+				})} aria-hidden="true"></span> <span class="toast__msg svelte-n2sgqz">${escape_html(notice.message)}</span> <div class="toast__actions svelte-n2sgqz"><button class="chip-btn toast__dismiss svelte-n2sgqz" type="button"${attr("aria-label", t("toast.dismiss_notice_aria"))}>✕</button></div></div>`);
+			}
+			$$renderer.push(`<!--]--> <!--[-->`);
+			const each_array_1 = ensure_array_like(errorStore.errors);
+			for (let index = 0, $$length = each_array_1.length; index < $$length; index++) {
+				let entry = each_array_1[index];
 				$$renderer.push(`<div${attr_class("toast svelte-n2sgqz", void 0, {
 					"toast--error": entry.severity === "error",
 					"toast--warning": entry.severity === "warning",
@@ -71,7 +84,7 @@ function ProtocolGate($$renderer, $$props) {
 	$$renderer.component(($$renderer) => {
 		let { ping } = $$props;
 		const mismatch = derived(() => ping.ok && !ping.compatible ? ping : null);
-		if (mismatch()) $$renderer.push(`<!--[0--><dialog class="gate svelte-n47dc1" role="alertdialog" aria-modal="true" aria-labelledby="protocol-gate-title" aria-describedby="protocol-gate-body" closedby="none" tabindex="-1"><div class="gate__panel svelte-n47dc1"><h2 id="protocol-gate-title" class="gate__title svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_title"))}</h2> <p id="protocol-gate-body" class="gate__body svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_p1"))} <strong>v${escape_html(mismatch().protocolVersion)}</strong>, ${escape_html(t("gates.protocol_mismatch_p2"))} <strong>v${escape_html(72)}</strong>${escape_html(t("gates.protocol_mismatch_p3"))}</p> <p class="gate__hint svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_hint"))}</p></div></dialog>`);
+		if (mismatch()) $$renderer.push(`<!--[0--><dialog class="gate svelte-n47dc1" role="alertdialog" aria-modal="true" aria-labelledby="protocol-gate-title" aria-describedby="protocol-gate-body" closedby="none" tabindex="-1"><div class="gate__panel svelte-n47dc1"><h2 id="protocol-gate-title" class="gate__title svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_title"))}</h2> <p id="protocol-gate-body" class="gate__body svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_p1"))} <strong>v${escape_html(mismatch().protocolVersion)}</strong>, ${escape_html(t("gates.protocol_mismatch_p2"))} <strong>v${escape_html(73)}</strong>${escape_html(t("gates.protocol_mismatch_p3"))}</p> <p class="gate__hint svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_hint"))}</p></div></dialog>`);
 		else $$renderer.push("<!--[-1-->");
 		$$renderer.push(`<!--]-->`);
 	});

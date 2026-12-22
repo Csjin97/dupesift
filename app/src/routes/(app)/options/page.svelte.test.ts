@@ -106,17 +106,33 @@ function makeWireSettings(overrides: Partial<MockWireSettings> = {}): MockWireSe
 }
 
 describe("Options page log level persistence & filter status", () => {
+  async function selectSectionTab(
+    key:
+      | "options.nav_library"
+      | "options.nav_scan"
+      | "options.nav_performance"
+      | "options.nav_general"
+      | "options.nav_security"
+      | "options.nav_info",
+  ) {
+    const tab = screen.getByRole("tab", { name: t(key) });
+    await fireEvent.click(tab);
+    return tab;
+  }
+
   beforeEach(() => {
     vi.clearAllMocks();
     settingsStore.reset();
     progressStore.clearSnapshot();
     sessionStorage.clear();
+    if (window.location.hash) window.location.hash = "";
     (window as unknown as Record<string, unknown>).__DUPESIFT_WEB__ = true;
   });
 
   afterEach(() => {
     cleanup();
     sessionStorage.clear();
+    if (window.location.hash) window.location.hash = "";
     delete (window as unknown as Record<string, unknown>).__DUPESIFT_WEB__;
   });
 
@@ -151,11 +167,14 @@ describe("Options page log level persistence & filter status", () => {
       return [];
     });
     render(Page);
+    await selectSectionTab("options.nav_scan");
 
     const toggle = await screen.findByTestId("learned-analysis-toggle");
     await fireEvent.click(toggle);
     await waitFor(() => expect(payloads.at(-1)?.learned_analysis_enabled).toBe(true));
     expect(screen.getByTestId("precise-progress")).toBeTruthy();
+
+    await selectSectionTab("options.nav_info");
     expect(screen.getByTestId("learned-cleanup-btn")).toBeDisabled();
     expect(screen.getByTestId("learned-cleanup-blocked")).toBeTruthy();
   });
@@ -177,6 +196,7 @@ describe("Options page log level persistence & filter status", () => {
     await progressStore.refresh(false);
 
     render(Page);
+    await selectSectionTab("options.nav_scan");
 
     expect(await screen.findByTestId("precise-phase-unavailable")).toHaveTextContent(
       t("options.precise_phase_unavailable"),
@@ -207,15 +227,18 @@ describe("Options page log level persistence & filter status", () => {
     await progressStore.refresh(false);
 
     const first = render(Page);
+    await selectSectionTab("options.nav_performance");
     expect(await screen.findByTestId("gpu-inference-learned-off")).toHaveTextContent(
       t("options.perf_gpu_learned_off"),
     );
     expect(screen.queryByTestId("gpu-inference-fallback")).toBeNull();
     first.unmount();
     settingsStore.reset();
+    window.location.hash = "";
 
     learned = true;
     render(Page);
+    await selectSectionTab("options.nav_performance");
     expect(await screen.findByTestId("gpu-inference-fallback")).toHaveTextContent(
       t("options.perf_gpu_fallback", { reason: "GPU check crashed (exit 0xC0000005)" }),
     );
@@ -239,6 +262,7 @@ describe("Options page log level persistence & filter status", () => {
     });
 
     const first = render(Page);
+    await selectSectionTab("options.nav_info");
     await waitFor(() => {
       expect((screen.getByTestId("log-level") as HTMLSelectElement).value).toBe("warn");
     });
@@ -263,6 +287,7 @@ describe("Options page log level persistence & filter status", () => {
     });
 
     render(Page);
+    await selectSectionTab("options.nav_info");
     await waitFor(() => {
       expect((screen.getByTestId("log-level") as HTMLSelectElement).value).toBe("debug");
     });
@@ -287,6 +312,7 @@ describe("Options page log level persistence & filter status", () => {
     });
 
     render(Page);
+    await selectSectionTab("options.nav_info");
     const mismatch = await screen.findByTestId("log-level-mismatch");
     expect(mismatch.className).toContain("opt-warning");
     expect(mismatch.textContent).toContain(t("options.diag_verb_debug"));
@@ -303,6 +329,7 @@ describe("Options page log level persistence & filter status", () => {
       return [];
     });
     render(Page);
+    await selectSectionTab("options.nav_info");
     await screen.findByTestId("log-level-mismatch");
     await fireEvent.click(screen.getByRole("button", { name: t("options.diag_level_reapply") }));
     await waitFor(() => expect(applied).toBe(true));
@@ -314,6 +341,7 @@ describe("Options page log level persistence & filter status", () => {
       log_level: null, log_filter: { default_level: "info", env_default_level: "warn", has_operator_directives: false },
     }) : []);
     render(Page);
+    await selectSectionTab("options.nav_info");
     const select = await screen.findByTestId("log-level");
     await waitFor(() => expect((select as HTMLSelectElement).value).toBe("info"));
     expect(await screen.findByTestId("log-level-mismatch")).toHaveTextContent(t("options.diag_verb_info"));
@@ -324,6 +352,7 @@ describe("Options page log level persistence & filter status", () => {
       log_level: null, log_filter: { default_level: "off", env_default_level: "off", has_operator_directives: false },
     }) : []);
     render(Page);
+    await selectSectionTab("options.nav_info");
     const select = await screen.findByTestId("log-level") as HTMLSelectElement;
     await waitFor(() => expect(select.value).toBe("off"));
     expect(select.selectedOptions[0].disabled).toBe(true);
@@ -348,6 +377,7 @@ describe("Options page log level persistence & filter status", () => {
       return [];
     });
     render(Page);
+    await selectSectionTab("options.nav_info");
     const select = await screen.findByTestId("log-level") as HTMLSelectElement;
     select.focus();
     void fireEvent.change(select, { target: { value: "debug" } });
@@ -403,6 +433,7 @@ describe("Options page log level persistence & filter status", () => {
     );
 
     render(Page);
+    await selectSectionTab("options.nav_info");
     const select = (await screen.findByTestId("log-level")) as HTMLSelectElement;
     await waitFor(() => expect(select.value).toBe("info"));
 
@@ -413,6 +444,7 @@ describe("Options page log level persistence & filter status", () => {
     expect(document.activeElement).toBe(select);
     expect(Array.from(select.options).map((option) => option.value)).toEqual(["error", "warn", "info", "debug", "trace"]);
 
+    await selectSectionTab("options.nav_scan");
     await fireEvent.click(screen.getByTestId("learned-analysis-toggle"));
 
     gate.release?.();
@@ -421,6 +453,8 @@ describe("Options page log level persistence & filter status", () => {
     expect(setPayloads[0].log_level).toBe("debug");
     expect(setPayloads[1].learned_analysis_enabled).toBe(true);
     expect(setPayloads[1]).not.toHaveProperty("log_level");
+
+    await selectSectionTab("options.nav_info");
     await waitFor(() => expect(select.value).toBe("debug"));
   });
 
@@ -440,6 +474,7 @@ describe("Options page log level persistence & filter status", () => {
     });
 
     render(Page);
+    await selectSectionTab("options.nav_info");
     const select = (await screen.findByTestId("log-level")) as HTMLSelectElement;
     await waitFor(() => expect(select.value).toBe("info"));
 
@@ -462,7 +497,7 @@ describe("Options page log level persistence & filter status", () => {
     const folderInput = (await screen.findByPlaceholderText(
       t("options.folder_placeholder"),
     )) as HTMLInputElement;
-    await waitFor(() => expect(screen.getByTestId("log-level")).toBeInTheDocument());
+    await waitFor(() => expect(mocks.invokeSafe).toHaveBeenCalledWith("get_settings"));
 
     await fireEvent.input(folderInput, { target: { value: "/synthetic/unreadable" } });
     const addButtons = screen.getAllByRole("button", { name: t("options.add_btn") });
@@ -486,7 +521,8 @@ describe("Options page log level persistence & filter status", () => {
     });
     try {
       render(Page);
-      await waitFor(() => expect(screen.getByTestId("log-level")).toBeInTheDocument());
+      await selectSectionTab("options.nav_security");
+      await waitFor(() => expect(screen.getByRole("button", { name: t("options.privacy_set_btn") })).toBeVisible());
 
       await fireEvent.input(screen.getByPlaceholderText(t("options.privacy_new_password")), {
         target: { value: "pass1234" },
@@ -524,8 +560,10 @@ describe("Options page log level persistence & filter status", () => {
       expect(diagCard?.textContent).toContain(t("options.diag_title"));
       expect(licCard?.textContent).toContain(t("options.licenses_title"));
 
-      const infoNav = container.querySelector('.settings-nav a[href="#info"]');
-      expect(infoNav).toHaveAttribute("aria-current", "location");
+      const infoTab = screen.getByRole("tab", { name: t("options.nav_info") });
+      expect(infoTab).toHaveAttribute("aria-selected", "true");
+      expect(container.querySelector("#panel-info")).not.toHaveAttribute("hidden");
+      expect(container.querySelector("#panel-library")).toHaveAttribute("hidden", "until-found");
     } finally {
       window.location.hash = "";
     }
@@ -576,13 +614,14 @@ describe("Options page log level persistence & filter status", () => {
     const folderInput = (await screen.findByPlaceholderText(
       t("options.folder_placeholder"),
     )) as HTMLInputElement;
-    await waitFor(() => expect(screen.getByTestId("learned-analysis-toggle")).toBeEnabled());
+    await waitFor(() => expect(mocks.invokeSafe).toHaveBeenCalledWith("get_settings"));
 
     await fireEvent.input(folderInput, { target: { value: "/synthetic/media" } });
     const addButtons = screen.getAllByRole("button", { name: t("options.add_btn") });
     void fireEvent.click(addButtons[0]);
     await firstSetEntered;
 
+    await selectSectionTab("options.nav_scan");
     await fireEvent.click(screen.getByTestId("learned-analysis-toggle"));
 
     releaseFirstSet();
@@ -591,6 +630,8 @@ describe("Options page log level persistence & filter status", () => {
     expect(setPayloads[0].add_folders).toEqual(["/synthetic/media"]);
     expect(setPayloads[1].learned_analysis_enabled).toBe(true);
     expect(setPayloads[1]).toEqual({ learned_analysis_enabled: true });
+
+    await selectSectionTab("options.nav_library");
     await waitFor(() => {
       expect(screen.getByText("/synthetic/media")).toBeInTheDocument();
       expect(screen.getByTestId("save-status")).toHaveTextContent(t("options.saved_default"));
@@ -604,6 +645,7 @@ describe("Options page log level persistence & filter status", () => {
       return [];
     });
     render(Page);
+    await selectSectionTab("options.nav_performance");
     const toggle = (await screen.findByTestId("hwaccel")) as HTMLInputElement;
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle.checked).toBe(false);
@@ -641,6 +683,7 @@ describe("Options page log level persistence & filter status", () => {
     });
 
     render(Page);
+    await selectSectionTab("options.nav_performance");
     const slider = (await screen.findByTestId("worker-count")) as HTMLInputElement;
     await waitFor(() => expect(slider.value).toBe("4"));
 
@@ -715,6 +758,7 @@ describe("Options page log level persistence & filter status", () => {
     });
 
     render(Page);
+    await selectSectionTab("options.nav_performance");
     const hwaccel = (await screen.findByTestId("hwaccel")) as HTMLInputElement;
     const gpu = screen.getByTestId("gpu-inference") as HTMLInputElement;
     await waitFor(() => expect(hwaccel).toBeEnabled());
@@ -759,17 +803,19 @@ describe("Options page log level persistence & filter status", () => {
     });
 
     render(Page);
+    await selectSectionTab("options.nav_performance");
     const hwaccel = (await screen.findByTestId("hwaccel")) as HTMLInputElement;
     const gpu = screen.getByTestId("gpu-inference") as HTMLInputElement;
-    const rescanAllBtn = await screen.findByRole("button", { name: t("options.rescan_all_btn") });
-    const resetBtn = screen.getByRole("button", { name: t("options.reset_library") });
-    await waitFor(() => expect(rescanAllBtn).toBeEnabled());
+    await waitFor(() => expect(hwaccel).toBeEnabled());
 
     await fireEvent.click(hwaccel);
     await fireEvent.click(gpu);
 
     await waitFor(() => expect(screen.getByTestId("save-status")).toHaveTextContent(/first save failed/));
 
+    await selectSectionTab("options.nav_library");
+    const rescanAllBtn = await screen.findByRole("button", { name: t("options.rescan_all_btn") });
+    const resetBtn = screen.getByRole("button", { name: t("options.reset_library") });
     expect(rescanAllBtn).toBeDisabled();
     expect(resetBtn).toBeDisabled();
 
@@ -802,6 +848,7 @@ describe("Options page log level persistence & filter status", () => {
     });
 
     render(Page);
+    await selectSectionTab("options.nav_info");
     const select = (await screen.findByTestId("log-level")) as HTMLSelectElement;
     await waitFor(() => expect(select.value).toBe("info"));
 
@@ -809,6 +856,7 @@ describe("Options page log level persistence & filter status", () => {
     await waitFor(() => expect(settingsStore.current.logLevel).toBe("debug"));
     expect(select.value).toBe("debug");
 
+    await selectSectionTab("options.nav_library");
     await fireEvent.click(screen.getByRole("button", { name: t("options.reset_library") }));
     const dialog = await screen.findByRole("dialog");
     const ack = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
@@ -820,6 +868,7 @@ describe("Options page log level persistence & filter status", () => {
 
     await waitFor(() => expect(screen.getByTestId("save-status")).toHaveTextContent(/reload after reset failed/));
 
+    await selectSectionTab("options.nav_info");
     expect(select.value).toBe("debug");
   });
 
@@ -885,6 +934,7 @@ describe("Options page log level persistence & filter status", () => {
     });
 
     render(Page);
+    await selectSectionTab("options.nav_info");
     await waitFor(() => expect(screen.getByTestId("artifact-list")).toBeInTheDocument());
 
     const checkboxes = screen.getByTestId("artifact-list").querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
@@ -902,5 +952,141 @@ describe("Options page log level persistence & filter status", () => {
     for (let i = 0; i < 4; i += 1) await Promise.resolve();
     await tick();
     expect(screen.getByTestId("artifacts-empty")).toBeInTheDocument();
+  });
+
+  it("renders only the active section, updates URL hash, and preserves unsaved inputs across section switches", async () => {
+    mocks.invokeSafe.mockImplementation(async (cmd: string) =>
+      cmd === "get_settings" ? makeWireSettings() : [],
+    );
+
+    const { container } = render(Page);
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs).toHaveLength(6);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[0]).toHaveAttribute("tabindex", "0");
+    for (const tab of tabs.slice(1)) {
+      expect(tab).toHaveAttribute("aria-selected", "false");
+      expect(tab).toHaveAttribute("tabindex", "-1");
+    }
+
+    expect(container.querySelector("#panel-library")).not.toHaveAttribute("hidden");
+    expect(container.querySelector("#panel-scan")).toHaveAttribute("hidden", "until-found");
+    expect(container.querySelector("#panel-security")).toHaveAttribute("hidden", "until-found");
+
+    const folderInput = screen.getByPlaceholderText(t("options.folder_placeholder")) as HTMLInputElement;
+    await fireEvent.input(folderInput, { target: { value: "/synthetic/unsaved-draft" } });
+
+    await selectSectionTab("options.nav_security");
+    expect(window.location.hash).toBe("#security");
+    expect(container.querySelector("#panel-security")).not.toHaveAttribute("hidden");
+    expect(container.querySelector("#panel-library")).toHaveAttribute("hidden", "until-found");
+
+    const pwInput = screen.getByPlaceholderText(t("options.privacy_new_password")) as HTMLInputElement;
+    await fireEvent.input(pwInput, { target: { value: "draft-secret" } });
+
+    await selectSectionTab("options.nav_library");
+    expect(window.location.hash).toBe("#library");
+    expect(folderInput.value).toBe("/synthetic/unsaved-draft");
+
+    await selectSectionTab("options.nav_security");
+    expect(pwInput.value).toBe("draft-secret");
+  });
+
+  it("supports arrow/Home/End focus navigation on the tablist and activates on click", async () => {
+    mocks.invokeSafe.mockImplementation(async (cmd: string) =>
+      cmd === "get_settings" ? makeWireSettings() : [],
+    );
+
+    render(Page);
+    const tabs = screen.getAllByRole("tab");
+    tabs[0].focus();
+    expect(document.activeElement).toBe(tabs[0]);
+
+    await fireEvent.keyDown(tabs[0], { key: "ArrowDown" });
+    expect(document.activeElement).toBe(tabs[1]);
+    expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+    expect(tabs[1]).toHaveAttribute("aria-selected", "false");
+
+    await fireEvent.keyDown(tabs[1], { key: "End" });
+    expect(document.activeElement).toBe(tabs[5]);
+
+    await fireEvent.keyDown(tabs[5], { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tabs[0]);
+
+    await fireEvent.keyDown(tabs[0], { key: "ArrowUp" });
+    expect(document.activeElement).toBe(tabs[5]);
+
+    await fireEvent.keyDown(tabs[5], { key: "Home" });
+    expect(document.activeElement).toBe(tabs[0]);
+
+    await fireEvent.keyDown(tabs[0], { key: "ArrowRight" });
+    expect(document.activeElement).toBe(tabs[1]);
+    await fireEvent.click(tabs[1]);
+    expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    expect(window.location.hash).toBe("#scan");
+  });
+
+  it("resolves deep-link aliases, resets to library when hash clears, and opens hidden panels on beforematch", async () => {
+    mocks.invokeSafe.mockImplementation(async (cmd: string) =>
+      cmd === "get_settings" ? makeWireSettings() : [],
+    );
+
+    const { container } = render(Page);
+
+    window.location.hash = "#auth";
+    window.dispatchEvent(new Event("hashchange"));
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: t("options.nav_security") })).toHaveAttribute("aria-selected", "true");
+    });
+    expect(container.querySelector("#panel-security")).not.toHaveAttribute("hidden");
+
+    window.location.hash = "#best-copy";
+    window.dispatchEvent(new Event("hashchange"));
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: t("options.nav_scan") })).toHaveAttribute("aria-selected", "true");
+    });
+    expect(container.querySelector("#panel-scan")).not.toHaveAttribute("hidden");
+
+    window.location.hash = "";
+    window.dispatchEvent(new Event("hashchange"));
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: t("options.nav_library") })).toHaveAttribute("aria-selected", "true");
+    });
+
+    const infoPanel = container.querySelector("#panel-info")!;
+    infoPanel.dispatchEvent(new Event("beforematch", { bubbles: true }));
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: t("options.nav_info") })).toHaveAttribute("aria-selected", "true");
+    });
+    expect(infoPanel).not.toHaveAttribute("hidden");
+  });
+
+  it("auto-dismisses saved status indicator after timeout while keeping error status persistent, and styles caution triggers", async () => {
+    vi.useFakeTimers();
+    try {
+      const wire = makeWireSettings({ scan_folders: ["/synthetic/movies"] });
+      mocks.invokeSafe.mockImplementation(async (cmd: string) => {
+        if (cmd === "get_settings" || cmd === "set_settings") return wire;
+        return [];
+      });
+
+      const { container } = render(Page);
+      await vi.advanceTimersByTimeAsync(50);
+
+      const removeBtn = screen.getByRole("button", { name: t("options.remove_folder") });
+      expect(removeBtn).toHaveClass("opt-btn-caution");
+      const shutdownBtn = screen.getByTestId("options-shutdown-server");
+      expect(shutdownBtn).toHaveClass("btn--caution");
+
+      const autoToggle = container.querySelector<HTMLInputElement>("#panel-general input[type='checkbox']")!;
+      await fireEvent.click(autoToggle);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(screen.getByTestId("save-status")).toHaveTextContent(t("options.saved_default"));
+
+      await vi.advanceTimersByTimeAsync(3600);
+      expect(screen.queryByTestId("save-status")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -37,24 +37,19 @@
 }
 
 .opt-mono-note {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 
 .opt-card {
   display: flex;
   flex-direction: column;
-  scroll-margin-top: var(--space-md);
+  scroll-margin-top: var(--settings-scroll-margin-top, var(--space-md));
   gap: 14px;
   padding: clamp(18px, 2.4vw, 24px);
   border: 1px solid var(--color-hairline);
   border-radius: var(--radius-xl);
   background: var(--color-surface-card);
-}
-
-.opt-card:not(:first-child) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto none auto 360px;
 }
 
 .opt-card h2 {
@@ -134,7 +129,7 @@
 .opt-subcard {
   display: flex;
   flex-direction: column;
-  scroll-margin-top: var(--space-md);
+  scroll-margin-top: var(--settings-scroll-margin-top, var(--space-md));
   gap: 12px;
   padding-top: var(--space-xs);
   border-top: 1px solid var(--color-hairline);

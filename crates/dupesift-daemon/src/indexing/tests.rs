@@ -3,7 +3,7 @@ use super::find_test_ffmpeg_binaries;
 fn seed_tier1(db: &super::Database, path: &str, global_phash: u64, now: i64) -> super::FileId {
     use dupesift_core::types::{Codec, NormalizedPath};
     use dupesift_db::repo::{FilesRepo, Fingerprint, FingerprintsRepo, NewFile, RegroupQueueRepo};
-    use dupesift_fingerprint::format::{FORMAT_VERSION, encode_tier1};
+    use dupesift_fingerprint::format::{FORMAT_VERSION, encode_tier1_with_crops};
     use dupesift_fingerprint::tier1::{GopSignature, Tier1Fingerprint};
     let id = FilesRepo::new(db.conn())
         .insert(&NewFile {
@@ -20,7 +20,7 @@ fn seed_tier1(db: &super::Database, path: &str, global_phash: u64, now: i64) -> 
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id: id,
-            tier1_global: encode_tier1(&t1).expect("encode tier1"),
+            tier1_global: encode_tier1_with_crops(&t1, None).expect("encode tier1"),
             tier2_temporal: None,
             format_version: u32::from(FORMAT_VERSION),
             created_at: now,
@@ -988,7 +988,7 @@ fn check_metadata_reuse(replace: bool) {
     use super::{
         DEFAULT_DECODE_BUDGET, DEFAULT_FALLBACK_DECODE_BUDGET, FORMAT_VERSION, FfmpegBinaries,
         FilesRepo, Fingerprint, FingerprintsRepo, IndexingWorker, NewFile, NormalizedPath,
-        SingleFlight, encode_tier1,
+        SingleFlight, encode_tier1_with_crops,
     };
     use dupesift_core::types::Codec;
     use dupesift_fingerprint::tier1::{GopSignature, Tier1Fingerprint};
@@ -1024,7 +1024,7 @@ fn check_metadata_reuse(replace: bool) {
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id: id,
-            tier1_global: encode_tier1(&t1).expect("encode tier1"),
+            tier1_global: encode_tier1_with_crops(&t1, None).expect("encode tier1"),
             tier2_temporal: None,
             format_version: u32::from(FORMAT_VERSION),
             created_at: 0,
@@ -1731,7 +1731,8 @@ fn partial_distance_change_rebuilds_the_partial_index_only_while_enabled() {
 fn drain_backfill_recovers_files_missed_by_stale_off_flag() {
     use super::{
         ChangeKind, ChangeTask, FfmpegBinaries, FilesRepo, Fingerprint, FingerprintsRepo,
-        IndexingHandler, NewFile, NormalizedPath, TaskHandler, encode_tier1, encode_tier2,
+        IndexingHandler, NewFile, NormalizedPath, TaskHandler, encode_tier1_with_crops,
+        encode_tier2,
     };
     use dupesift_core::types::Codec;
     use dupesift_db::repo::{TaskQueueRepo, TaskState};
@@ -1769,7 +1770,7 @@ fn drain_backfill_recovers_files_missed_by_stale_off_flag() {
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id,
-            tier1_global: encode_tier1(&t1).expect("encode tier1"),
+            tier1_global: encode_tier1_with_crops(&t1, None).expect("encode tier1"),
             tier2_temporal: None,
             format_version: u32::from(FORMAT_VERSION),
             created_at: 0,
@@ -3924,8 +3925,8 @@ mod prewarm_in_flight_guard {
 mod partial_off_inertness_guards {
     use super::super::{
         DuplicateGroupsRepo, FORMAT_VERSION, FfmpegBinaries, FilesRepo, Fingerprint,
-        FingerprintsRepo, IndexingHandler, NewFile, RegroupQueueRepo, TrustLevel, encode_tier1,
-        encode_tier2,
+        FingerprintsRepo, IndexingHandler, NewFile, RegroupQueueRepo, TrustLevel,
+        encode_tier1_with_crops, encode_tier2,
     };
     use crate::TaskHandler;
     use dupesift_core::types::{Codec, FileId, NormalizedPath};
@@ -3939,13 +3940,7 @@ mod partial_off_inertness_guards {
         T0
     }
 
-    fn splitmix64(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
+    use dupesift_core::splitmix64;
 
     fn flip_low_bits(h: u64, n: u32) -> u64 {
         if n == 0 {
@@ -3999,7 +3994,7 @@ mod partial_off_inertness_guards {
         FingerprintsRepo::new(db.conn())
             .upsert(&Fingerprint {
                 file_id: id,
-                tier1_global: encode_tier1(&t1).expect("encode tier1"),
+                tier1_global: encode_tier1_with_crops(&t1, None).expect("encode tier1"),
                 tier2_temporal: Some(encode_tier2(tier2).expect("encode tier2")),
                 format_version: u32::from(FORMAT_VERSION),
                 created_at: T0,
@@ -4227,13 +4222,7 @@ mod best_copy_and_high_water {
         T0
     }
 
-    fn splitmix64(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
+    use dupesift_core::splitmix64;
 
     fn source_seq(seed: u64, n: usize) -> Tier2Fingerprint {
         let mut state = seed;
@@ -4435,13 +4424,7 @@ mod partial_foreground_determinism {
         }
     }
 
-    fn splitmix64(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
+    use dupesift_core::splitmix64;
 
     fn source_seq(seed: u64, n: usize) -> Tier2Fingerprint {
         let mut state = seed;
@@ -4560,8 +4543,8 @@ mod partial_foreground_determinism {
 mod whole_file_emit_integration {
     use super::super::{
         DuplicateGroupsRepo, FORMAT_VERSION, FfmpegBinaries, FilesRepo, Fingerprint,
-        FingerprintsRepo, IndexingHandler, NewFile, RegroupQueueRepo, TrustLevel, encode_tier1,
-        encode_tier2,
+        FingerprintsRepo, IndexingHandler, NewFile, RegroupQueueRepo, TrustLevel,
+        encode_tier1_with_crops, encode_tier2,
     };
     use dupesift_core::types::{Codec, FileId, NormalizedPath};
     use dupesift_db::Database;
@@ -4575,13 +4558,7 @@ mod whole_file_emit_integration {
         T0
     }
 
-    fn splitmix64(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
+    use dupesift_core::splitmix64;
 
     const GRID_MS: u64 = dupesift_core::SPARSE_GRID_INTERVAL_MS;
 
@@ -4635,7 +4612,7 @@ mod whole_file_emit_integration {
         FingerprintsRepo::new(db.conn())
             .upsert(&Fingerprint {
                 file_id: id,
-                tier1_global: encode_tier1(&t1).expect("encode tier1"),
+                tier1_global: encode_tier1_with_crops(&t1, None).expect("encode tier1"),
                 tier2_temporal: Some(encode_tier2(tier2).expect("encode tier2")),
                 format_version: u32::from(FORMAT_VERSION),
                 created_at: T0,

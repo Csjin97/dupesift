@@ -5,7 +5,7 @@ use std::process::Command;
 use common::collect_frames;
 use common::{binaries_or_skip, fixture};
 use dupesift_core::types::Codec;
-use dupesift_parser::fallback::{decode_frame_at, decode_sparse, probe_fallback};
+use dupesift_parser::fallback::{decode_frame_at, probe_fallback};
 
 #[test]
 fn probe_fallback_reads_av1_metadata() {
@@ -55,20 +55,6 @@ fn decode_fallback_yields_one_grayscale_frame() {
     assert_eq!(frame.height, 180);
     assert_eq!(frame.timestamp_ms, 0);
     assert_eq!(frame.pixels.len(), 320 * 180);
-}
-
-#[test]
-fn decode_sparse_respects_budget() {
-    let Some(bins) = binaries_or_skip("decode_sparse_respects_budget") else {
-        return;
-    };
-    let path = fixture("vp9_320x180_1s.webm");
-    let meta = probe_fallback(&bins, &path).expect("probe");
-    let dur = meta.duration.expect("duration").as_millis();
-    let frames = decode_sparse(&bins, &path, dur, 320, 180, 3).expect("sparse decode");
-    assert_eq!(frames.len(), 1);
-    assert_eq!(frames[0].timestamp_ms, 0);
-    assert_eq!(frames[0].pixels.len(), 320 * 180);
 }
 
 #[test]

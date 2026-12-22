@@ -59,13 +59,38 @@ function makeClusters(count: number, partialClipCount = 2): MockCluster[] {
   });
 }
 
+function wireGroupBest(groupId: number, bestId: number | null, minSizeId: number | null) {
+  return [{
+    group_id: groupId,
+    by_mode: {
+      archival: bestId,
+      space_saving: bestId,
+      max_quality: bestId,
+      min_size: minSizeId,
+      compatible: bestId,
+      max_resolution: bestId,
+    },
+    reason_by_mode: {
+      archival: bestId !== null ? "size" : null,
+      space_saving: bestId !== null ? "size" : null,
+      max_quality: bestId !== null ? "size" : null,
+      min_size: minSizeId !== null ? "size" : null,
+      compatible: bestId !== null ? "size" : null,
+      max_resolution: bestId !== null ? "size" : null,
+    },
+  }];
+}
+
 function wireCluster(
   c: MockCluster,
   status: string,
   extraSimilarByFileId?: ReadonlyMap<number, number>,
 ) {
+  const bestId = c.trust === "Possible" ? null : c.files[0].file_id;
+  const minSizeId = c.trust === "Possible" ? null : c.files[0].file_id;
   return {
-    cluster_id: c.id, learned_grades: [], representative_trust: c.trust, best_file_id: c.trust === "Possible" ? null : c.files[0].file_id,
+    cluster_id: c.id, learned_grades: [], representative_trust: c.trust, best_file_id: bestId,
+    group_best: wireGroupBest(c.id, bestId, minSizeId),
     member_count: c.files.length, member_trust_levels: [c.trust], intro_outro: false, review_status: status,
     members: c.files.map((f, i) => ({
       trust: c.trust, group_id: c.id, extra_similar_count: extraSimilarByFileId?.get(f.file_id) ?? 0,

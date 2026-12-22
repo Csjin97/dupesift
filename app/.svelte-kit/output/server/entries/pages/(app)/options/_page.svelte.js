@@ -1,9 +1,11 @@
 import { a as ensure_array_like, f as attr, g as escape_html, i as derived, l as stringify, o as head, r as bind_props, s as props_id, t as attr_class } from "../../../../chunks/server2.js";
 import { _ as formatBytes, a as localeStore, o as t, p as normalizeError, r as formatNumber } from "../../../../chunks/i18n.js";
-import "../../../../chunks/index-server.js";
+import { n as tick } from "../../../../chunks/index-server.js";
+import { t as afterNavigate } from "../../../../chunks/navigation.js";
+import "../../../../chunks/state.js";
 import { t as delayedFlag } from "../../../../chunks/delayed-flag.svelte.js";
 import { c as updateSettings, i as defaultLogFilterStatus, n as BEST_COPY_MODE_OPTIONS, o as loadSettings, r as CPU_THROTTLE_OPTIONS, s as removeScanFolder, t as settingsStore } from "../../../../chunks/settingsStore.svelte.js";
-import { D as forceRescanDirectory, F as runCommand, P as rescanDirectory, S as dataSource } from "../../../../chunks/progress.js";
+import { F as rescanDirectory, I as runCommand, O as forceRescanDirectory, S as dataSource, w as Icon } from "../../../../chunks/progress.js";
 import "../../../../chunks/shutdownStore.svelte.js";
 import { t as progressStore } from "../../../../chunks/progressStore.svelte.js";
 import { t as ModalDialog } from "../../../../chunks/ModalDialog.js";
@@ -59,7 +61,7 @@ function OptionsSecuritySection($$renderer, $$props) {
 			lockStore.setIdleMinutes(v);
 		}
 		let loggingOut = false;
-		$$renderer.push(`<section class="opt-card" id="security"><div id="privacy"></div> <h2>${escape_html(t("options.privacy_title"))}</h2> <p class="opt-empty">${escape_html(t("options.privacy_sub_desc"))}</p> <label${attr_class("opt-toggle", void 0, { "opt-toggle--disabled": !lockStore.hasPassword })}><input type="checkbox" data-testid="lock-enabled"${attr("checked", lockStore.enabled, true)}${attr("disabled", !lockStore.hasPassword, true)}/> ${escape_html(t("options.privacy_enabled", { status: lockStore.enabled ? t("options.privacy_on") : t("options.privacy_off") }))} `);
+		$$renderer.push(`<section class="opt-card" id="security"><div id="privacy"></div> <h2 tabindex="-1">${escape_html(t("options.privacy_title"))}</h2> <p class="opt-empty">${escape_html(t("options.privacy_sub_desc"))}</p> <label${attr_class("opt-toggle", void 0, { "opt-toggle--disabled": !lockStore.hasPassword })}><input type="checkbox" data-testid="lock-enabled"${attr("checked", lockStore.enabled, true)}${attr("disabled", !lockStore.hasPassword, true)}/> ${escape_html(t("options.privacy_enabled", { status: lockStore.enabled ? t("options.privacy_on") : t("options.privacy_off") }))} `);
 		if (!lockStore.hasPassword) $$renderer.push(`<!--[0--><span class="opt-hint">${escape_html(t("options.privacy_set_password_first"))}</span>`);
 		else $$renderer.push("<!--[-1-->");
 		$$renderer.push(`<!--]--></label> <div class="opt-field"><span>${escape_html(t("options.privacy_password_label"))}</span> <div class="opt-row"><label for="lock-new-password" class="sr-only">${escape_html(t("options.privacy_new_password"))}</label> <input id="lock-new-password" class="input lock-input svelte-1ppk5cw" type="password"${attr("placeholder", t("options.privacy_new_password"))}${attr("value", lockNewPw)} autocomplete="new-password" enterkeyhint="done"/> <label for="lock-confirm-password" class="sr-only">${escape_html(t("options.privacy_confirm_password"))}</label> <input id="lock-confirm-password" class="input lock-input svelte-1ppk5cw" type="password"${attr("placeholder", t("options.privacy_confirm_password"))}${attr("value", lockConfirmPw)} autocomplete="new-password" enterkeyhint="done"/></div> `);
@@ -91,7 +93,7 @@ function OptionsSecuritySection($$renderer, $$props) {
 		$$renderer.push(`</label> <label${attr_class("opt-toggle", void 0, { "opt-toggle--disabled": !lockStore.enabled })}><input type="checkbox" data-testid="lock-on-blur"${attr("checked", lockStore.lockOnBlur, true)}${attr("disabled", !lockStore.enabled, true)}/> ${escape_html(t("options.privacy_blur_label"))}</label> `);
 		if (lockStore.enabled) $$renderer.push(`<!--[0--><div class="opt-row"><button class="btn btn--outline" type="button" data-testid="lock-now">${escape_html(t("options.privacy_lock_now"))}</button></div>`);
 		else $$renderer.push("<!--[-1-->");
-		$$renderer.push(`<!--]--> <p class="opt-disclaimer">${escape_html(t("options.privacy_notice"))}</p> <div class="opt-subcard" id="auth"><h3 class="opt-subcard__title">${escape_html(t("options.auth_title"))}</h3> <p class="opt-empty">${escape_html(t("options.auth_desc"))}</p> <div class="opt-row"><button class="btn btn--outline" type="button" data-testid="logout-button"${attr("disabled", loggingOut, true)}${attr("aria-busy", loggingOut)}>${escape_html(t("options.auth_logout"))}</button></div> `);
+		$$renderer.push(`<!--]--> <p class="opt-disclaimer">${escape_html(t("options.privacy_notice"))}</p> <div class="opt-subcard" id="auth"><h3 class="opt-subcard__title" tabindex="-1">${escape_html(t("options.auth_title"))}</h3> <p class="opt-empty">${escape_html(t("options.auth_desc"))}</p> <div class="opt-row"><button class="btn btn--outline" type="button" data-testid="logout-button"${attr("disabled", loggingOut, true)}${attr("aria-busy", loggingOut)}>${escape_html(t("options.auth_logout"))}</button></div> `);
 		$$renderer.push("<!--[-1-->");
 		$$renderer.push(`<!--]--></div></section>`);
 	});
@@ -213,7 +215,7 @@ function OptionsInfoSection($$renderer, $$props) {
 		let $$settled = true;
 		let $$inner_renderer;
 		function $$render_inner($$renderer) {
-			$$renderer.push(`<section class="opt-card" id="info"><h2>${escape_html(t("options.nav_info"))}</h2> <div class="opt-subcard" id="learned" data-testid="learned-cleanup-card"><div><h3 class="opt-subcard__title">${escape_html(t("options.learned_cleanup_title"))}</h3> <p class="opt-empty">${escape_html(t("options.learned_cleanup_desc"))}</p></div> <div class="opt-row"><button class="btn btn--outline" type="button" data-testid="learned-cleanup-btn"${attr("disabled", learnedCleanupBusy || learnedAnalysisEnabled, true)}>${escape_html(t("options.learned_cleanup_btn"))}</button></div> `);
+			$$renderer.push(`<section class="opt-card" id="info"><h2 tabindex="-1">${escape_html(t("options.nav_info"))}</h2> <div class="opt-subcard" id="learned" data-testid="learned-cleanup-card"><div><h3 class="opt-subcard__title" tabindex="-1">${escape_html(t("options.learned_cleanup_title"))}</h3> <p class="opt-empty">${escape_html(t("options.learned_cleanup_desc"))}</p></div> <div class="opt-row"><button class="btn btn--outline" type="button" data-testid="learned-cleanup-btn"${attr("disabled", learnedCleanupBusy || learnedAnalysisEnabled, true)}>${escape_html(t("options.learned_cleanup_btn"))}</button></div> `);
 			if (learnedAnalysisEnabled) $$renderer.push(`<!--[0--><p class="opt-empty" data-testid="learned-cleanup-blocked">${escape_html(t("options.learned_cleanup_blocked"))}</p>`);
 			else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--> `);
@@ -234,7 +236,7 @@ function OptionsInfoSection($$renderer, $$props) {
 					$$settled = false;
 				}
 			});
-			$$renderer.push(`<!----> <div class="opt-subcard" id="operation-artifacts"><h3 class="opt-subcard__title">${escape_html(t("options.artifacts_title"))}</h3> <p class="opt-empty">${escape_html(t("options.artifacts_desc"))}</p> `);
+			$$renderer.push(`<!----> <div class="opt-subcard" id="operation-artifacts"><h3 class="opt-subcard__title" tabindex="-1">${escape_html(t("options.artifacts_title"))}</h3> <p class="opt-empty">${escape_html(t("options.artifacts_desc"))}</p> `);
 			if (artifacts.length === 0) $$renderer.push(`<!--[0--><p class="opt-empty" data-testid="artifacts-empty">${escape_html(t("options.artifacts_empty"))}</p>`);
 			else {
 				$$renderer.push("<!--[-1-->");
@@ -244,7 +246,7 @@ function OptionsInfoSection($$renderer, $$props) {
 				const each_array = ensure_array_like(artifacts);
 				for (let $$index = 0, $$length = each_array.length; $$index < $$length; $$index++) {
 					let artifact = each_array[$$index];
-					$$renderer.push(`<li><label class="svelte-snq35y"><input type="checkbox"${attr("value", artifact.artifactId)}${attr("checked", artifactSelection.includes(artifact.artifactId), true)}${attr("disabled", !artifact.cleanupAllowed || artifactBusy, true)}/> <span>${escape_html(getArtifactKindLabel(artifact.kind))}</span> <span class="artifact-size num-unit svelte-snq35y">${escape_html(formatBytes(artifact.sizeBytes))}</span> `);
+					$$renderer.push(`<li><label class="svelte-snq35y"><input type="checkbox"${attr("value", artifact.artifactId)}${attr("checked", (artifactSelection ?? []).includes(artifact.artifactId), true)}${attr("disabled", !artifact.cleanupAllowed || artifactBusy, true)}/> <span>${escape_html(getArtifactKindLabel(artifact.kind))}</span> <span class="artifact-size num-unit svelte-snq35y">${escape_html(formatBytes(artifact.sizeBytes))}</span> `);
 					if (!artifact.cleanupAllowed) $$renderer.push(`<!--[0--><span class="artifact-blocked svelte-snq35y">${escape_html(getArtifactBlockReason(artifact.blockedReason))}</span>`);
 					else $$renderer.push("<!--[-1-->");
 					$$renderer.push(`<!--]--></label></li>`);
@@ -255,7 +257,7 @@ function OptionsInfoSection($$renderer, $$props) {
 			$$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--></div> `);
 			$$renderer.push("<!--[-1-->");
-			$$renderer.push(`<!--]--></div> <div class="opt-subcard" id="diagnostics"><h3 class="opt-subcard__title">${escape_html(t("options.diag_title"))}</h3> <p class="opt-empty">${escape_html(t("options.diag_desc"))}</p> <label class="opt-field opt-field--inline"><span class="opt-field__copy"><strong>${escape_html(t("options.diag_verbosity"))}</strong></span> `);
+			$$renderer.push(`<!--]--></div> <div class="opt-subcard" id="diagnostics"><h3 class="opt-subcard__title" tabindex="-1">${escape_html(t("options.diag_title"))}</h3> <p class="opt-empty">${escape_html(t("options.diag_desc"))}</p> <label class="opt-field opt-field--inline"><span class="opt-field__copy"><strong>${escape_html(t("options.diag_verbosity"))}</strong></span> `);
 			$$renderer.select({
 				class: "input",
 				"data-testid": "log-level",
@@ -312,7 +314,7 @@ function OptionsInfoSection($$renderer, $$props) {
 			$$renderer.push(`<!--]--></div> `);
 			if (diagMessage) $$renderer.push(`<!--[0--><p${attr_class("opt-empty", void 0, { "opt-error": diagError })}${attr("role", diagError ? "alert" : "status")}${attr("aria-live", diagError ? "assertive" : "polite")} data-testid="diag-status">${escape_html(diagMessage)}</p>`);
 			else $$renderer.push("<!--[-1-->");
-			$$renderer.push(`<!--]--></div> <div class="opt-subcard" id="licenses"><h3 class="opt-subcard__title">${escape_html(t("options.licenses_title"))}</h3> <p class="opt-empty opt-mono-note">${escape_html(t("options.licenses_app_version", { version: "0.6.7" }))}</p> <p class="opt-disclaimer">${escape_html(t("options.licenses_desc"))}</p> <details class="lic-full svelte-snq35y"><summary class="svelte-snq35y">${escape_html(t("options.licenses_summary"))}</summary> `);
+			$$renderer.push(`<!--]--></div> <div class="opt-subcard" id="licenses"><h3 class="opt-subcard__title" tabindex="-1">${escape_html(t("options.licenses_title"))}</h3> <p class="opt-empty opt-mono-note">${escape_html(t("options.licenses_app_version", { version: "0.6.8" }))}</p> <p class="opt-disclaimer">${escape_html(t("options.licenses_desc"))}</p> <details class="lic-full svelte-snq35y"><summary class="svelte-snq35y">${escape_html(t("options.licenses_summary"))}</summary> `);
 			if (showNoticesLoading.current) $$renderer.push(`<!--[0--><p class="opt-empty" role="status">${escape_html(t("options.licenses_loading"))}</p>`);
 			else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--></details></div></section>`);
@@ -355,9 +357,11 @@ function _page($$renderer, $$props) {
 		let loaded = false;
 		let loadFailed = false;
 		const showLoading = delayedFlag(() => !loaded && !loadFailed);
+		const SAVE_STATUS_DISMISS_MS = 3500;
 		let saveState = "idle";
 		let saveNotice = "";
 		let saveError = "";
+		let saveDismissTimer = null;
 		let pendingSaveCount = 0;
 		const saving = derived(() => pendingSaveCount > 0);
 		let saveGeneration = 0;
@@ -483,12 +487,14 @@ function _page($$renderer, $$props) {
 				const next = await loadSettings();
 				if (!mounted || gen !== settingsLoadGen) return;
 				apply(next);
+				clearSaveDismissTimer();
 				saveState = "idle";
 				saveNotice = "";
 				saveError = "";
 			} catch (err) {
 				if (!mounted || gen !== settingsLoadGen) return;
 				loadFailed = true;
+				clearSaveDismissTimer();
 				saveState = "error";
 				saveNotice = "";
 				saveError = t("options.load_error", { error: normalizeError(err).message });
@@ -498,7 +504,24 @@ function _page($$renderer, $$props) {
 			}
 		}
 		let mounted = true;
+		function clearSaveDismissTimer() {
+			if (saveDismissTimer !== null) {
+				clearTimeout(saveDismissTimer);
+				saveDismissTimer = null;
+			}
+		}
+		function scheduleSaveDismiss() {
+			clearSaveDismissTimer();
+			saveDismissTimer = setTimeout(() => {
+				saveDismissTimer = null;
+				if (saveState === "saved" && pendingSaveCount === 0) {
+					saveState = "idle";
+					saveNotice = "";
+				}
+			}, SAVE_STATUS_DISMISS_MS);
+		}
 		function beginSave() {
+			clearSaveDismissTimer();
 			pendingSaveCount += 1;
 			saveState = "saving";
 			saveNotice = "";
@@ -507,9 +530,13 @@ function _page($$renderer, $$props) {
 		}
 		function finishSaveSuccess(gen) {
 			pendingSaveCount = Math.max(0, pendingSaveCount - 1);
-			if (pendingSaveCount === 0 && gen === saveGeneration) saveState = "saved";
+			if (pendingSaveCount === 0 && gen === saveGeneration) {
+				saveState = "saved";
+				scheduleSaveDismiss();
+			}
 		}
 		function finishSaveError(gen, message) {
+			clearSaveDismissTimer();
 			pendingSaveCount = Math.max(0, pendingSaveCount - 1);
 			saveState = "error";
 			saveError = message;
@@ -612,7 +639,9 @@ function _page($$renderer, $$props) {
 			saveState = "saved";
 			saveError = "";
 			saveNotice = message;
+			scheduleSaveDismiss();
 		}
+		const DEFAULT_SECTION = "library";
 		const SETTINGS_SECTIONS = [
 			{
 				id: "library",
@@ -639,13 +668,86 @@ function _page($$renderer, $$props) {
 				key: "options.nav_info"
 			}
 		];
-		let activeSection = "library";
+		const SECTION_ALIASES = {
+			folders: "library",
+			exclusions: "library",
+			"folder-match": "library",
+			presets: "scan",
+			kinds: "scan",
+			"best-copy": "scan",
+			language: "general",
+			background: "general",
+			privacy: "security",
+			auth: "security",
+			learned: "info",
+			"operation-artifacts": "info",
+			diagnostics: "info",
+			licenses: "info"
+		};
+		function isSectionId(id) {
+			return SETTINGS_SECTIONS.some((s) => s.id === id);
+		}
+		function resolveSectionFromHash(hash) {
+			const id = hash.replace(/^#/, "");
+			if (!id) return null;
+			if (isSectionId(id)) return id;
+			return SECTION_ALIASES[id] ?? null;
+		}
+		function initialSectionFromLocation() {
+			if (typeof window === "undefined") return DEFAULT_SECTION;
+			return resolveSectionFromHash(window.location.hash) ?? DEFAULT_SECTION;
+		}
+		let activeSection = initialSectionFromLocation();
+		let isHorizontalTabs = false;
+		let pendingSelfHash = null;
+		const activeSectionMeta = derived(() => SETTINGS_SECTIONS.find((s) => s.id === activeSection) ?? SETTINGS_SECTIONS[0]);
+		function getTabButton(id) {
+			return null;
+		}
+		function scrollTabIntoView(id) {
+			getTabButton(id)?.scrollIntoView?.({
+				block: "nearest",
+				inline: "nearest"
+			});
+		}
+		function focusDeepLinkTarget(target) {
+			(target.querySelector("h2, h3") ?? target.closest("section")?.querySelector("h2") ?? null)?.focus?.({ preventScroll: true });
+		}
+		async function syncFromHash(hash, options = {}) {
+			const { focusTarget = false } = options;
+			const rawId = hash.replace(/^#/, "");
+			const nextSection = resolveSectionFromHash(hash) ?? DEFAULT_SECTION;
+			activeSection = nextSection;
+			await /* @__PURE__ */ tick();
+			scrollTabIntoView(nextSection);
+			if (!rawId) return;
+			const scrollAndFocus = () => {
+				const target = document.getElementById(rawId);
+				if (!target) return;
+				if (isSectionId(rawId));
+				else {
+					target.scrollIntoView?.({ block: "start" });
+					if (focusTarget) focusDeepLinkTarget(target);
+				}
+			};
+			if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(scrollAndFocus);
+			else scrollAndFocus();
+		}
+		afterNavigate((navigation) => {
+			const nextHash = navigation.to?.url.hash ?? (typeof window !== "undefined" ? window.location.hash : "");
+			if (navigation.type === "goto" && pendingSelfHash !== null && nextHash === pendingSelfHash) {
+				pendingSelfHash = null;
+				return;
+			}
+			pendingSelfHash = null;
+			syncFromHash(nextHash, { focusTarget: nextHash.replace(/^#/, "").length > 0 && (navigation.type === "link" || navigation.type === "goto" || navigation.type === "enter") });
+		});
 		let $$settled = true;
 		let $$inner_renderer;
 		function $$render_inner($$renderer) {
 			head("12nj100", $$renderer, ($$renderer) => {
 				$$renderer.title(($$renderer) => {
-					$$renderer.push(`<title>${escape_html(t("nav.options"))} · dupesift</title>`);
+					$$renderer.push(`<title>${escape_html(t(activeSectionMeta().key))} · ${escape_html(t("nav.options"))} · dupesift</title>`);
 				});
 			});
 			$$renderer.push(`<div class="options svelte-12nj100"><header class="options__header svelte-12nj100"><div><h1 class="page-title">${escape_html(t("options.title"))}</h1> <p class="options__subtitle svelte-12nj100">${escape_html(t("options.subtitle"))}</p></div></header> <div${attr_class("options__save-status svelte-12nj100", void 0, { "options__save-status--idle": saveState === "idle" })}${attr("role", saveState === "error" ? "alert" : "status")}${attr("aria-live", saveState === "error" ? "assertive" : "polite")} aria-atomic="true">`);
@@ -657,27 +759,32 @@ function _page($$renderer, $$props) {
 				else $$renderer.push("<!--[-1-->");
 				$$renderer.push(`<!--]--></div>`);
 			} else $$renderer.push("<!--[-1-->");
-			$$renderer.push(`<!--]--></div> <div class="settings-layout svelte-12nj100"><nav class="settings-nav svelte-12nj100"${attr("aria-label", t("options.nav_label"))}><!--[-->`);
+			$$renderer.push(`<!--]--></div> <div class="settings-layout svelte-12nj100"><div class="settings-nav-wrap svelte-12nj100"><div${attr_class("settings-nav svelte-12nj100", void 0, {
+				"settings-nav--more-start": isHorizontalTabs,
+				"settings-nav--more-end": isHorizontalTabs
+			})} role="tablist"${attr("aria-label", t("options.nav_label"))}${attr("aria-orientation", "vertical")}><!--[-->`);
 			const each_array = ensure_array_like(SETTINGS_SECTIONS);
-			for (let $$index = 0, $$length = each_array.length; $$index < $$length; $$index++) {
-				let sec = each_array[$$index];
-				$$renderer.push(`<a${attr("href", `#${stringify(sec.id)}`)}${attr("aria-current", activeSection === sec.id ? "location" : void 0)} class="svelte-12nj100">${escape_html(t(sec.key))}</a>`);
+			for (let idx = 0, $$length = each_array.length; idx < $$length; idx++) {
+				let sec = each_array[idx];
+				$$renderer.push(`<button type="button" role="tab"${attr("id", `tab-${stringify(sec.id)}`)} class="settings-nav__tab svelte-12nj100"${attr("aria-selected", activeSection === sec.id)}${attr("tabindex", activeSection === sec.id ? 0 : -1)}>${escape_html(t(sec.key))}</button>`);
 			}
-			$$renderer.push(`<!--]--></nav> <div class="options__content svelte-12nj100"${attr("aria-busy", !loaded)}>`);
+			$$renderer.push(`<!--]--></div></div> <div class="options__content svelte-12nj100"${attr("aria-busy", !loaded)}>`);
 			if (loadFailed) $$renderer.push(`<!--[0--><div class="opt-card opt-card--error svelte-12nj100" role="alert"><p class="opt-error">${escape_html(saveError)}</p> <button class="btn btn--outline" type="button">${escape_html(t("options.reload"))}</button></div>`);
 			else if (!loaded && showLoading.current) $$renderer.push(`<!--[1--><div class="opt-card" role="status">${escape_html(t("options.loading"))}</div>`);
 			else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--> <div${attr_class("options__cards svelte-12nj100", void 0, {
 				"options__cards--loading": !loaded && !loadFailed,
 				"options__cards--disabled": loadFailed
-			})}${attr("inert", !loaded || loadFailed, true)}><section class="opt-card" id="library"><div id="folders"></div> <h2>${escape_html(t("options.folders_title"))}</h2> <div class="opt-row"><label for="new-folder-input" class="sr-only">${escape_html(t("options.folder_placeholder"))}</label> <input id="new-folder-input" class="input" type="text" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="none" enterkeyhint="done"${attr("value", newFolder)}${attr("placeholder", t("options.folder_placeholder"))}/> <button class="btn btn--outline" type="button"${attr("disabled", resettingLibrary, true)}>${escape_html(t("options.browse_btn"))}</button> <button class="btn btn--outline btn--add" type="button"${attr("disabled", resettingLibrary, true)}>${escape_html(t("options.add_btn"))}</button></div> `);
+			})}${attr("inert", !loaded || loadFailed, true)}><div class="options__panel svelte-12nj100" role="tabpanel" id="panel-library" aria-labelledby="tab-library" data-settings-panel="library"${attr("hidden", activeSection !== "library" ? "until-found" : void 0)}><section class="opt-card" id="library"><div id="folders"></div> <h2 tabindex="-1">${escape_html(t("options.folders_title"))}</h2> <div class="opt-row"><label for="new-folder-input" class="sr-only">${escape_html(t("options.folder_placeholder"))}</label> <input id="new-folder-input" class="input" type="text" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="none" enterkeyhint="done"${attr("value", newFolder)}${attr("placeholder", t("options.folder_placeholder"))}/> <button class="btn btn--outline" type="button"${attr("disabled", resettingLibrary, true)}>${escape_html(t("options.browse_btn"))}</button> <button class="btn btn--outline btn--add" type="button"${attr("disabled", resettingLibrary, true)}>${escape_html(t("options.add_btn"))}</button></div> `);
 			if (folders.length === 0) $$renderer.push(`<!--[0--><p class="opt-empty">${escape_html(t("options.no_folders_hint"))}</p>`);
 			else {
 				$$renderer.push(`<!--[-1--><ul class="opt-list svelte-12nj100"><!--[-->`);
 				const each_array_1 = ensure_array_like(folders);
 				for (let $$index_1 = 0, $$length = each_array_1.length; $$index_1 < $$length; $$index_1++) {
 					let folder = each_array_1[$$index_1];
-					$$renderer.push(`<li class="svelte-12nj100"><span class="opt-folder-path svelte-12nj100" translate="no"${attr("title", folder)}>${escape_html(folder)}</span> <div class="opt-list__actions svelte-12nj100"><button class="btn btn--ghost" type="button"${attr("disabled", rescanBusy || saving() || resettingLibrary, true)}>${escape_html(t("options.rescan_btn"))}</button> <button class="btn btn--ghost" type="button"${attr("disabled", rescanBusy || saving() || resettingLibrary, true)}>${escape_html(t("options.rescan_force_btn"))}</button> <button class="btn btn--ghost" type="button"${attr("disabled", resettingLibrary, true)}>${escape_html(t("options.remove_folder"))}</button></div></li>`);
+					$$renderer.push(`<li class="svelte-12nj100"><span class="opt-folder-path svelte-12nj100" translate="no"${attr("title", folder)}>${escape_html(folder)}</span> <div class="opt-list__actions svelte-12nj100"><button class="btn btn--ghost" type="button"${attr("disabled", rescanBusy || saving() || resettingLibrary, true)}>${escape_html(t("options.rescan_btn"))}</button> <button class="btn btn--ghost" type="button"${attr("disabled", rescanBusy || saving() || resettingLibrary, true)}>${escape_html(t("options.rescan_force_btn"))}</button> <button class="btn btn--ghost opt-btn-caution svelte-12nj100" type="button"${attr("disabled", resettingLibrary, true)}>`);
+					Icon($$renderer, { name: "close" });
+					$$renderer.push(`<!---->${escape_html(t("options.remove_folder"))}</button></div></li>`);
 				}
 				$$renderer.push(`<!--]--></ul> <div class="opt-row opt-row--rescan-all svelte-12nj100"><button class="btn btn--outline" type="button"${attr("disabled", rescanBusy || saving(), true)}>${escape_html(t("options.rescan_all_btn"))}</button> <button class="btn btn--outline" type="button"${attr("title", t("options.rescan_force_all_title"))}${attr("disabled", rescanBusy || saving(), true)}>${escape_html(t("options.rescan_force_all_btn"))}</button></div>`);
 			}
@@ -726,9 +833,9 @@ function _page($$renderer, $$props) {
 				}
 			});
 			$$renderer.push(`<!----> `);
-			if (rescanMessage) $$renderer.push(`<!--[0--><p role="status">${escape_html(rescanMessage)} <a href="/dashboard">${escape_html(t("options.goto_dashboard"))}</a></p>`);
+			if (rescanMessage) $$renderer.push(`<!--[0--><p class="opt-status-msg svelte-12nj100" role="status">${escape_html(rescanMessage)} <a class="opt-inline-link svelte-12nj100" href="/dashboard">${escape_html(t("options.goto_dashboard"))}</a></p>`);
 			else $$renderer.push("<!--[-1-->");
-			$$renderer.push(`<!--]--> <div id="exclusions" class="opt-subcard"><h3 class="opt-subcard__title">${escape_html(t("options.exclusions_title"))}</h3> <p class="opt-empty">${escape_html(t("options.exclusions_desc"))}</p> <div class="opt-row"><label for="exclude-pattern-input" class="sr-only">${escape_html(t("options.exclusions_placeholder"))}</label> <input id="exclude-pattern-input" class="input" type="text" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="none" enterkeyhint="done"${attr("value", excludePattern)}${attr("placeholder", t("options.exclusions_placeholder"))}/> <button class="btn btn--outline btn--add" type="button"${attr("disabled", resettingLibrary, true)}>${escape_html(t("options.add_btn"))}</button></div> `);
+			$$renderer.push(`<!--]--> <div id="exclusions" class="opt-subcard"><h3 class="opt-subcard__title" tabindex="-1">${escape_html(t("options.exclusions_title"))}</h3> <p class="opt-empty">${escape_html(t("options.exclusions_desc"))}</p> <div class="opt-row"><label for="exclude-pattern-input" class="sr-only">${escape_html(t("options.exclusions_placeholder"))}</label> <input id="exclude-pattern-input" class="input" type="text" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="none" enterkeyhint="done"${attr("value", excludePattern)}${attr("placeholder", t("options.exclusions_placeholder"))}/> <button class="btn btn--outline btn--add" type="button"${attr("disabled", resettingLibrary, true)}>${escape_html(t("options.add_btn"))}</button></div> `);
 			if (excludes.length === 0) $$renderer.push(`<!--[0--><p class="opt-empty">${escape_html(t("options.no_exclusions_hint"))}</p>`);
 			else {
 				$$renderer.push(`<!--[-1--><ul class="opt-list svelte-12nj100"><!--[-->`);
@@ -739,7 +846,7 @@ function _page($$renderer, $$props) {
 				}
 				$$renderer.push(`<!--]--></ul>`);
 			}
-			$$renderer.push(`<!--]--></div> <div id="folder-match" class="opt-subcard"><h3 class="opt-subcard__title">${escape_html(t("options.folder_match_title"))}</h3> <label class="opt-field opt-field--inline"><span class="opt-field__copy"><strong>${escape_html(t("options.folder_match_scope"))}</strong> <small>${escape_html(folderMatchMode === "across_roots_only" ? t("options.folder_match_hint") : t("options.folder_match_hint_all"))}</small></span> `);
+			$$renderer.push(`<!--]--></div> <div id="folder-match" class="opt-subcard"><h3 class="opt-subcard__title" tabindex="-1">${escape_html(t("options.folder_match_title"))}</h3> <label class="opt-field opt-field--inline"><span class="opt-field__copy"><strong>${escape_html(t("options.folder_match_scope"))}</strong> <small>${escape_html(folderMatchMode === "across_roots_only" ? t("options.folder_match_hint") : t("options.folder_match_hint_all"))}</small></span> `);
 			$$renderer.select({
 				class: "input",
 				"data-testid": "folder-match-mode",
@@ -753,7 +860,7 @@ function _page($$renderer, $$props) {
 					$$renderer.push(`${escape_html(t("options.folder_match_across_only"))}`);
 				});
 			});
-			$$renderer.push(`</label></div></section> <section class="opt-card" id="scan"><div id="presets"></div> <div id="kinds"></div> <h2>${escape_html(t("options.scan_title"))}</h2> <p class="opt-empty">${escape_html(t("options.scan_desc"))}</p> <label class="opt-toggle learned-toggle"><input type="checkbox" data-testid="learned-analysis-toggle"${attr("checked", learnedAnalysisEnabled, true)}/> <span class="learned-toggle__copy svelte-12nj100"><span class="learned-toggle__top svelte-12nj100"><strong>${escape_html(t("options.learned_analysis_title"))}</strong> <span class="learned-toggle__badge svelte-12nj100">${escape_html(t("options.learned_analysis_badge"))}</span></span> <small>${escape_html(t("options.learned_analysis_desc"))}</small> `);
+			$$renderer.push(`</label></div></section></div> <div class="options__panel svelte-12nj100" role="tabpanel" id="panel-scan" aria-labelledby="tab-scan" data-settings-panel="scan"${attr("hidden", activeSection !== "scan" ? "until-found" : void 0)}><section class="opt-card" id="scan"><div id="presets"></div> <div id="kinds"></div> <h2 tabindex="-1">${escape_html(t("options.scan_title"))}</h2> <p class="opt-empty">${escape_html(t("options.scan_desc"))}</p> <label class="opt-toggle learned-toggle"><input type="checkbox" data-testid="learned-analysis-toggle"${attr("checked", learnedAnalysisEnabled, true)}/> <span class="learned-toggle__copy svelte-12nj100"><span class="learned-toggle__top svelte-12nj100"><strong>${escape_html(t("options.learned_analysis_title"))}</strong> <span class="learned-toggle__badge svelte-12nj100">${escape_html(t("options.learned_analysis_badge"))}</span></span> <small>${escape_html(t("options.learned_analysis_desc"))}</small> `);
 			if (!learnedAnalysisEnabled) $$renderer.push(`<!--[0--><small>${escape_html(t("options.learned_backfill_notice"))}</small>`);
 			else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--></span></label> `);
@@ -775,7 +882,7 @@ function _page($$renderer, $$props) {
 					failed: formatNumber(preciseFailed())
 				}))}</p></div>`);
 			} else $$renderer.push("<!--[-1-->");
-			$$renderer.push(`<!--]--> <div id="best-copy" class="opt-subcard"><h3 id="best-copy-heading" class="opt-subcard__title">${escape_html(t("options.best_copy_title"))}</h3> <p class="opt-empty">${escape_html(t("options.best_copy_desc"))}</p> <div class="opt-field">`);
+			$$renderer.push(`<!--]--> <div id="best-copy" class="opt-subcard"><h3 id="best-copy-heading" class="opt-subcard__title" tabindex="-1">${escape_html(t("options.best_copy_title"))}</h3> <p class="opt-empty">${escape_html(t("options.best_copy_desc"))}</p> <div class="opt-field">`);
 			$$renderer.select({
 				class: "input",
 				"aria-labelledby": "best-copy-heading",
@@ -801,7 +908,7 @@ function _page($$renderer, $$props) {
 				else $$renderer.push("<!--[-1-->");
 				$$renderer.push(`<!--]-->`);
 			}
-			$$renderer.push(`<!--]--></div></div></section> <section class="opt-card" id="performance"><h2>${escape_html(t("options.perf_cpu_title"))}</h2> <p class="opt-empty">${escape_html(t("options.perf_cpu_desc"))}</p> <fieldset class="performance-picker svelte-12nj100" data-testid="cpu-throttle"><legend class="svelte-12nj100">${escape_html(t("options.perf_speed_legend"))}</legend> <div class="performance-picker__grid svelte-12nj100"><!--[-->`);
+			$$renderer.push(`<!--]--></div></div></section></div> <div class="options__panel svelte-12nj100" role="tabpanel" id="panel-performance" aria-labelledby="tab-performance" data-settings-panel="performance"${attr("hidden", activeSection !== "performance" ? "until-found" : void 0)}><section class="opt-card" id="performance"><h2 tabindex="-1">${escape_html(t("options.perf_cpu_title"))}</h2> <p class="opt-empty">${escape_html(t("options.perf_cpu_desc"))}</p> <fieldset class="performance-picker svelte-12nj100" data-testid="cpu-throttle"><legend class="svelte-12nj100">${escape_html(t("options.perf_speed_legend"))}</legend> <div class="performance-picker__grid svelte-12nj100"><!--[-->`);
 			const each_array_5 = ensure_array_like(CPU_THROTTLE_OPTIONS);
 			for (let $$index_5 = 0, $$length = each_array_5.length; $$index_5 < $$length; $$index_5++) {
 				let opt = each_array_5[$$index_5];
@@ -844,7 +951,7 @@ function _page($$renderer, $$props) {
 				}
 				$$renderer.push(`<!--]-->`);
 			});
-			$$renderer.push(`</label></div></details></section> <section class="opt-card" id="general"><div id="language"></div> <div id="background"></div> <h2>${escape_html(t("options.general_title"))}</h2> <label class="opt-field opt-field--inline"><span class="opt-field__copy"><strong>${escape_html(t("options.language_label"))}</strong></span> `);
+			$$renderer.push(`</label></div></details></section></div> <div class="options__panel svelte-12nj100" role="tabpanel" id="panel-general" aria-labelledby="tab-general" data-settings-panel="general"${attr("hidden", activeSection !== "general" ? "until-found" : void 0)}><section class="opt-card" id="general"><div id="language"></div> <div id="background"></div> <h2 tabindex="-1">${escape_html(t("options.general_title"))}</h2> <label class="opt-field opt-field--inline"><span class="opt-field__copy"><strong>${escape_html(t("options.language_label"))}</strong></span> `);
 			$$renderer.select({
 				class: "input",
 				"data-testid": "language-select",
@@ -863,9 +970,11 @@ function _page($$renderer, $$props) {
 					$$renderer.push(`${escape_html(t("options.language_en"))}`);
 				});
 			});
-			$$renderer.push(`</label> <label class="opt-toggle"><input type="checkbox"${attr("checked", autoIndex, true)}/> <span><strong>${escape_html(t("options.bg_auto_indexing"))}</strong> <small>${escape_html(t("options.bg_auto_indexing_hint"))}</small></span></label> <label class="opt-toggle"><input type="checkbox"${attr("checked", startOnBoot, true)}/> <span><strong>${escape_html(t("options.bg_start_on_boot"))}</strong> <small>${escape_html(t("options.bg_start_on_boot_hint"))}</small></span></label> <div class="opt-row"><button class="btn btn--outline" type="button" data-testid="options-shutdown-server">${escape_html(t("options.shutdown_server_btn"))}</button></div></section> `);
+			$$renderer.push(`</label> <label class="opt-toggle"><input type="checkbox"${attr("checked", autoIndex, true)}/> <span><strong>${escape_html(t("options.bg_auto_indexing"))}</strong> <small>${escape_html(t("options.bg_auto_indexing_hint"))}</small></span></label> <label class="opt-toggle"><input type="checkbox"${attr("checked", startOnBoot, true)}/> <span><strong>${escape_html(t("options.bg_start_on_boot"))}</strong> <small>${escape_html(t("options.bg_start_on_boot_hint"))}</small></span></label> <div class="opt-row opt-row--danger-zone svelte-12nj100"><button class="btn btn--caution" type="button" data-testid="options-shutdown-server">`);
+			Icon($$renderer, { name: "power" });
+			$$renderer.push(`<!----> ${escape_html(t("options.shutdown_server_btn"))}</button></div></section></div> <div class="options__panel svelte-12nj100" role="tabpanel" id="panel-security" aria-labelledby="tab-security" data-settings-panel="security"${attr("hidden", activeSection !== "security" ? "until-found" : void 0)}>`);
 			OptionsSecuritySection($$renderer, { onstatus: reportSavedNotice });
-			$$renderer.push(`<!----> `);
+			$$renderer.push(`<!----></div> <div class="options__panel svelte-12nj100" role="tabpanel" id="panel-info" aria-labelledby="tab-info" data-settings-panel="info"${attr("hidden", activeSection !== "info" ? "until-found" : void 0)}>`);
 			OptionsInfoSection($$renderer, {
 				learnedAnalysisEnabled,
 				onloglevelsaved: (nextLevel, nextFilter) => {
@@ -890,7 +999,7 @@ function _page($$renderer, $$props) {
 					$$settled = false;
 				}
 			});
-			$$renderer.push(`<!----></div></div></div></div>`);
+			$$renderer.push(`<!----></div></div></div></div></div>`);
 		}
 		do {
 			$$settled = true;

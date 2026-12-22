@@ -285,11 +285,11 @@
 </script>
 
 <section class="opt-card" id="info">
-  <h2>{t("options.nav_info")}</h2>
+  <h2 tabindex="-1">{t("options.nav_info")}</h2>
 
   <div class="opt-subcard" id="learned" data-testid="learned-cleanup-card">
     <div>
-      <h3 class="opt-subcard__title">{t("options.learned_cleanup_title")}</h3>
+      <h3 class="opt-subcard__title" tabindex="-1">{t("options.learned_cleanup_title")}</h3>
       <p class="opt-empty">{t("options.learned_cleanup_desc")}</p>
     </div>
     <div class="opt-row">
@@ -327,7 +327,7 @@
   />
 
   <div class="opt-subcard" id="operation-artifacts">
-    <h3 class="opt-subcard__title">{t("options.artifacts_title")}</h3>
+    <h3 class="opt-subcard__title" tabindex="-1">{t("options.artifacts_title")}</h3>
     <p class="opt-empty">{t("options.artifacts_desc")}</p>
 
     {#if artifacts.length === 0}
@@ -402,7 +402,7 @@
   </div>
 
   <div class="opt-subcard" id="diagnostics">
-    <h3 class="opt-subcard__title">{t("options.diag_title")}</h3>
+    <h3 class="opt-subcard__title" tabindex="-1">{t("options.diag_title")}</h3>
     <p class="opt-empty">{t("options.diag_desc")}</p>
 
     <label class="opt-field opt-field--inline">
@@ -483,7 +483,7 @@
 
   <!-- Licenses -->
   <div class="opt-subcard" id="licenses">
-    <h3 class="opt-subcard__title">{t("options.licenses_title")}</h3>
+    <h3 class="opt-subcard__title" tabindex="-1">{t("options.licenses_title")}</h3>
     <p class="opt-empty opt-mono-note">{t("options.licenses_app_version", { version: __APP_VERSION__ })}</p>
     <p class="opt-disclaimer">{t("options.licenses_desc")}</p>
 
@@ -531,10 +531,16 @@
     margin-top: var(--space-xs);
   }
   .lic-full > summary {
+    padding-block: 4px;
     cursor: pointer;
     color: var(--color-body);
     font-weight: var(--font-weight-strong);
     font-size: var(--type-body-sm-size);
+  }
+  @media (pointer: coarse), (max-width: 720px) {
+    .lic-full > summary {
+      padding-block: 10px;
+    }
   }
   .lic-full > summary:hover {
     color: var(--color-ink);

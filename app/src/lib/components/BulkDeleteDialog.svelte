@@ -496,7 +496,7 @@
   .dlg__manual-note {
     font-size: var(--type-caption-size);
     color: var(--color-info-text);
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
   }
   .dlg__reclaim-val {
@@ -505,7 +505,7 @@
   }
   .dlg__progress {
     margin: 0;
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     color: var(--color-muted);
     font-size: var(--type-caption-size);
@@ -527,7 +527,7 @@
     font-size: var(--type-caption-size);
   }
   .dlg__pager-range {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--type-caption-size);
     color: var(--color-body);
@@ -567,7 +567,7 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-xxs);
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--type-caption-uppercase-size);
     font-weight: var(--font-weight-strong);
@@ -583,9 +583,15 @@
     font-weight: var(--font-weight-display);
   }
   .dlg__group-toggle {
-    min-height: 24px;
-    padding: 2px 8px;
+    min-height: 28px;
+    padding: 4px 10px;
     font-size: var(--type-caption-uppercase-size);
+  }
+  @media (pointer: coarse), (max-width: 720px) {
+    .dlg__group-toggle {
+      min-block-size: 44px;
+      min-inline-size: 44px;
+    }
   }
   .dlg__bulk-group-rows {
     display: flex;

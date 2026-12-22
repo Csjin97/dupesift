@@ -21,7 +21,7 @@ missing_errors_doc = "allow"
 
 [dependencies]
 dupesift-core = { path = "../dupesift-core" }
-rusqlite = { version = "0.41", features = ["bundled", "functions"] }
+rusqlite = { version = "0.44", features = ["bundled", "functions"] }
 blake3 = "1"
 tracing = "0.1"
 

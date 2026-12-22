@@ -1,5 +1,5 @@
 import "./server2.js";
-import { O as invokeSafe } from "./progress.js";
+import { k as invokeSafe } from "./progress.js";
 import { G as validateHwaccelDevices, d as safeStorageSet, it as validateWireSettings, l as safeStorageGet } from "./i18n.js";
 // src/lib/data/settings.ts
 var CPU_THROTTLE_OPTIONS = [

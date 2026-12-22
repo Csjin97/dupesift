@@ -42,4 +42,12 @@ describe("review view in the URL", () => {
     });
     expect(cleared.toString()).toBe("");
   });
+
+  it("round-trips review=ALL for cross-tab command palette search", () => {
+    const params = writeReviewView(new URLSearchParams(), {
+      trust: "ALL", review: "ALL", query: "clip", sort: "default",
+    });
+    expect(params.toString()).toBe("review=ALL&q=clip");
+    expect(readReviewView(params)).toEqual({ review: "ALL", query: "clip" });
+  });
 });

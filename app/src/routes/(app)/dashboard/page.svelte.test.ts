@@ -53,18 +53,62 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("refreshes redownloads when the shared progress revision changes", async () => {
+it("refreshes redownloads when the shared progress revision changes and respects the minimum interval", async () => {
+  let now = 1_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
   const interval = vi.spyOn(window, "setInterval");
   await publish(1);
   render(Dashboard);
   expect(interval).not.toHaveBeenCalled();
   await waitFor(() => expect(mocks.listRedownloads).toHaveBeenCalledTimes(1));
+
+  now += 2_000;
   await publish(1);
   expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+
+  now += 3_000;
   mocks.listRedownloads.mockResolvedValueOnce([{}]);
+  await publish(2);
+  expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+
+  now += 5_000;
   await publish(2);
   await waitFor(() => expect(screen.getByTestId("redownload-notice")).toHaveTextContent("1개의"));
   expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+
+  now += 15_000;
+  await publish(2);
+  expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+});
+
+it("U-02: does not retry listRedownloads on every poll when the same revision keeps failing", async () => {
+  let now = 2_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    mocks.listRedownloads.mockRejectedValue(new Error("redownload lookup unavailable"));
+    await publish(1);
+    render(Dashboard);
+    await waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+    expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+
+    now += 15_000;
+    await publish(1);
+    now += 15_000;
+    await publish(1);
+    expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+
+    now += 15_000;
+    await publish(2);
+    await waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
+    expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+
+    now += 15_000;
+    await publish(2);
+    expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 it("logs redownload lookup failures instead of silently discarding them", async () => {
@@ -313,7 +357,7 @@ it("U-M-02: clamps failedTasksLimit when failed count shrinks below the current 
   await progressStore.refresh();
   render(Dashboard);
 
-  await fireEvent.click(screen.getByRole("button", { name: /150/ }));
+  await fireEvent.click(screen.getByRole("button", { name: /실패 150건/ }));
   await screen.findByText(/fail_1\.mp4/);
 
   const nextBtn = await screen.findByRole("button", { name: /다음/ });
@@ -411,7 +455,7 @@ it("U-L-05: stops sequential retryFailures loop when dashboard unmounts", async 
   await progressStore.refresh();
   const { unmount } = render(Dashboard);
 
-  await fireEvent.click(screen.getByRole("button", { name: /2/ }));
+  await fireEvent.click(screen.getByRole("button", { name: /실패 2건/ }));
   await screen.findByText(/a\.mp4/);
   await fireEvent.click(screen.getByRole("button", { name: "현재 페이지 전체 재시도" }));
 
@@ -423,4 +467,36 @@ it("U-L-05: stops sequential retryFailures loop when dashboard unmounts", async 
   await new Promise((r) => setTimeout(r, 10));
 
   expect(rescanSpy).toHaveBeenCalledTimes(1);
+});
+
+it("turns the failed tile into an interactive button when failed > 0 that expands FailureAccordion and scrolls to it", async () => {
+  await publish(1);
+  render(Dashboard);
+
+  const tileZero = screen.getByTestId("dashboard-tile-failed");
+  expect(tileZero.tagName).toBe("DIV");
+
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0, running: 0, done: 2, failed: 2,
+    groupsRevision: 2, runState: "idle",
+  } satisfies ProgressSnapshot);
+  mocks.failedTasks.mockResolvedValueOnce([
+    { taskId: 10, path: "/synthetic/err.mp4", reason: "decode failed", attempts: 1 },
+  ]);
+  await progressStore.refresh();
+
+  const tileBtn = await waitFor(() => {
+    const el = screen.getByTestId("dashboard-tile-failed");
+    expect(el.tagName).toBe("BUTTON");
+    return el;
+  });
+
+  const scrollSpy = vi.fn();
+  const failuresWrap = document.getElementById("dashboard-failures")!;
+  failuresWrap.scrollIntoView = scrollSpy;
+
+  await fireEvent.click(tileBtn);
+  await screen.findByText(/err\.mp4/);
+  expect(scrollSpy).toHaveBeenCalledTimes(1);
+  expect(tileBtn).toHaveAttribute("aria-expanded", "true");
 });

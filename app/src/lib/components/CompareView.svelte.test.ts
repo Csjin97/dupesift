@@ -23,7 +23,7 @@ import { errorStore } from "#lib/stores/errorStore.svelte.ts";
 import { introOutroVisibilityStore } from "#lib/stores/introOutroVisibilityStore.svelte.ts";
 import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
 import * as settingsModule from "#lib/data/settings.ts";
-import { defaultSettings, SETTINGS_STORAGE_KEY } from "#lib/data/settings.ts";
+import { defaultSettings } from "#lib/data/settings.ts";
 
 beforeEach(() => {
   introOutroVisibilityStore.set(false);
@@ -51,6 +51,22 @@ const group: DuplicateGroup = {
   groupId: 42,
   trust: "VERY_LIKELY",
   bestFileId: 1,
+  bestByMode: {
+    archival: 1,
+    space_saving: 1,
+    max_quality: 1,
+    min_size: 3,
+    compatible: 1,
+    max_resolution: 1,
+  },
+  reasonByMode: {
+    archival: "pixels",
+    space_saving: "pixels",
+    max_quality: "pixels",
+    min_size: "size",
+    compatible: "pixels",
+    max_resolution: "pixels",
+  },
   members: [
     file(1, 3840, 2160, 4_000_000),
     file(2, 1920, 1080, 2_000_000),
@@ -161,6 +177,26 @@ describe("matched frame comparison", () => {
     await waitFor(() => expect(screen.getByText("일치 장면을 불러오지 못했습니다.")).toBeInTheDocument());
     await fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
     await waitFor(() => expect(screen.getByTestId("comparison-frame-left")).toHaveTextContent("00:02.000"));
+  });
+
+  it("still displays comparison evidence when server bestFileId is null (e.g. POSSIBLE cluster)", async () => {
+    const fetchComparisonEvidence = vi.fn(async () => evidencePair());
+    const possibleGroup: DuplicateGroup = {
+      groupId: 77,
+      trust: "POSSIBLE",
+      bestFileId: null,
+      members: [
+        file(1, 1920, 1080, 4_000_000),
+        file(2, 1280, 720, 1_000_000),
+      ],
+    };
+    render(CompareView, {
+      props: { group: possibleGroup, onclose: noop, onexecute: okExecute, fetchComparisonEvidence },
+    });
+    await waitFor(() => expect(fetchComparisonEvidence).toHaveBeenCalledWith(1, 2, expect.any(AbortSignal)));
+    expect(screen.getByTestId("comparison-evidence")).toBeVisible();
+    expect(screen.getByTestId("comparison-frame-left")).toHaveTextContent("00:02.000");
+    expect(screen.queryByTestId("keep-reason")).toBeNull();
   });
 });
 const okExecute = vi.fn(async () => ({
@@ -890,29 +926,134 @@ describe("CompareView 리뷰 판단", () => {
     expect(onnavigategroup).toHaveBeenCalledWith(77);
   });
 
-  it("updates best copy recommendation and preserves stored folders when switching bestCopyMode inline", async () => {
-    localStorage.setItem(
-      SETTINGS_STORAGE_KEY,
-      JSON.stringify({ ...defaultSettings(), scanFolders: ["/videos/lib1"] }),
-    );
+  it("previews bestCopyMode locally for the current group without overwriting global settings", async () => {
+    const updateSpy = vi.spyOn(settingsModule, "updateSettings");
+    settingsStore.update({ ...defaultSettings(), bestCopyMode: "archival", scanFolders: ["/videos/lib1"] });
+    try {
+      const view = render(CompareView, {
+        props: { group, onclose: noop, onexecute: okExecute },
+      });
+
+      const select = screen.getByLabelText("보존 정책 (미리보기)") as HTMLSelectElement;
+      expect(select.value).toBe("archival");
+
+      await fireEvent.change(select, { target: { value: "min_size" } });
+
+      expect(select.value).toBe("min_size");
+      expect(updateSpy).not.toHaveBeenCalled();
+      expect(settingsStore.current.bestCopyMode).toBe("archival");
+      expect(settingsStore.current.scanFolders).toEqual(["/videos/lib1"]);
+      expect(screen.getByTestId("keep-reason")).toHaveTextContent("최소 용량 우선");
+      expect(screen.getByTestId("best-mode-preview-hint")).toHaveTextContent("이 그룹에서만 미리 보고 있습니다");
+
+      const checkboxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+      expect(checkboxes[0].checked).toBe(false);
+      expect(checkboxes[1].checked).toBe(true);
+      expect(checkboxes[2].checked).toBe(true);
+
+      await view.rerender({ group: { ...group, groupId: 99 }, onclose: noop, onexecute: okExecute });
+      expect(select.value).toBe("archival");
+      expect(screen.queryByTestId("best-mode-preview-hint")).toBeNull();
+    } finally {
+      updateSpy.mockRestore();
+    }
+  });
+
+  it("preserves manual checkbox selection on policy preview change and offers one-click reselect", async () => {
     render(CompareView, {
       props: { group, onclose: noop, onexecute: okExecute },
     });
 
-    const select = screen.getByLabelText("보존 정책") as HTMLSelectElement;
-    expect(select.value).toBe("archival");
+    const checkboxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+    await fireEvent.click(checkboxes[1]);
+    expect(checkboxes[1].checked).toBe(false);
+    expect(screen.getByText(/1개 선택/)).toBeInTheDocument();
 
+    const select = screen.getByLabelText("보존 정책 (미리보기)") as HTMLSelectElement;
     await fireEvent.change(select, { target: { value: "min_size" } });
 
-    await waitFor(() => {
-      expect(settingsStore.current.bestCopyMode).toBe("min_size");
-      expect(settingsStore.current.scanFolders).toEqual(["/videos/lib1"]);
-    });
-    expect(screen.getByTestId("keep-reason")).toHaveTextContent("최소 용량 우선");
+    expect(screen.getByTestId("policy-manual-notice")).toHaveTextContent("직접 고른 삭제 선택을 유지했습니다");
+    expect(screen.getByText(/1개 선택/)).toBeInTheDocument();
 
-    expect(await screen.findByTestId("best-mode-saved")).toHaveTextContent(
-      "모든 그룹의 기본 기준으로 저장",
+    await fireEvent.click(screen.getByTestId("policy-reapply-selection"));
+    expect(screen.queryByTestId("policy-manual-notice")).toBeNull();
+    expect(screen.getByText(/2개 선택/)).toBeInTheDocument();
+  });
+
+  it("omits overlap focus button, tooltip, and selection ring on EXACT and 2-member non-overlap groups", () => {
+    const exactGroup: DuplicateGroup = {
+      groupId: 88,
+      trust: "EXACT",
+      bestFileId: 1,
+      members: [file(1, 1920, 1080, 2_000_000), file(2, 1920, 1080, 2_000_000)],
+    };
+    const exactView = render(CompareView, {
+      props: { group: exactGroup, onclose: noop, onexecute: okExecute },
+    });
+    expect(exactView.container.querySelectorAll(".member__focus")).toHaveLength(0);
+    expect(exactView.container.querySelector(".member--focused")).toBeNull();
+    expect(exactView.container.querySelector('[title*="겹침 구간"]')).toBeNull();
+    exactView.unmount();
+
+    const twoCopyReencode: DuplicateGroup = {
+      groupId: 89,
+      trust: "VERY_LIKELY",
+      bestFileId: 1,
+      members: [file(1, 1920, 1080, 3_000_000), file(2, 1280, 720, 1_500_000)],
+    };
+    const twoView = render(CompareView, {
+      props: { group: twoCopyReencode, onclose: noop, onexecute: okExecute },
+    });
+    expect(twoView.container.querySelectorAll(".member__focus")).toHaveLength(0);
+    expect(twoView.container.querySelector(".member--focused")).toBeNull();
+    expect(twoView.container.querySelector('[title*="겹침 구간"]')).toBeNull();
+  });
+
+  it("opens evidence lightbox modal with side-by-side view, arrow/Space frame switching, and restores focus on Esc", async () => {
+    const fetchComparisonEvidence = vi.fn(async () => evidencePair());
+    const fetchThumbnail = vi.fn(
+      async (id: number, _signal?: AbortSignal, _revision?: string, timestamp?: number) =>
+        `/api/thumbnail/${id}?timestamp_ms=${timestamp}`,
     );
+    render(CompareView, {
+      props: { group, onclose: noop, onexecute: okExecute, fetchComparisonEvidence, fetchThumbnail },
+    });
+
+    const zoomLeft = await screen.findByTestId("evidence-zoom-left");
+    zoomLeft.focus();
+    await fireEvent.click(zoomLeft);
+
+    const modal = await screen.findByTestId("evidence-lightbox");
+    expect(modal).toHaveAttribute("open");
+
+    expect(within(modal).getByTestId("lightbox-frame-left")).toBeInTheDocument();
+    expect(within(modal).getByTestId("lightbox-frame-right")).toBeInTheDocument();
+
+    await fireEvent.keyDown(modal, { key: "ArrowRight" });
+    expect(within(modal).queryByTestId("lightbox-frame-left")).toBeNull();
+    expect(within(modal).getByTestId("lightbox-frame-right")).toBeInTheDocument();
+
+    await fireEvent.keyDown(modal, { key: " " });
+    expect(within(modal).getByTestId("lightbox-frame-left")).toBeInTheDocument();
+    expect(within(modal).queryByTestId("lightbox-frame-right")).toBeNull();
+
+    await fireEvent.click(within(modal).getByTestId("lightbox-mode-side"));
+    expect(within(modal).getByTestId("lightbox-frame-left")).toBeInTheDocument();
+    expect(within(modal).getByTestId("lightbox-frame-right")).toBeInTheDocument();
+
+    (modal as HTMLDialogElement).close();
+    modal.dispatchEvent(new Event("close"));
+    await waitFor(() => expect(document.activeElement).toBe(zoomLeft));
+  });
+
+  it("indicates bulk shortcut scope and hides single-group decision keycaps when bulkSelectionCount > 0", () => {
+    const ondecide = vi.fn(async () => {});
+    const { container } = render(CompareView, {
+      props: { group, onclose: noop, onexecute: okExecute, ondecide, bulkSelectionCount: 3 },
+    });
+    expect(screen.getByTestId("compare-shortcut-scope")).toHaveTextContent("3개");
+    expect(container.querySelectorAll(".decide__key")).toHaveLength(0);
+    expect(screen.getByTestId("compare-delete-trigger")).not.toHaveAttribute("aria-keyshortcuts");
   });
 });
 
@@ -922,6 +1063,22 @@ describe("CompareView member paging", () => {
       groupId,
       trust: "VERY_LIKELY",
       bestFileId: 1,
+      bestByMode: {
+        archival: 1,
+        space_saving: 1,
+        max_quality: 1,
+        min_size: count,
+        compatible: 1,
+        max_resolution: 1,
+      },
+      reasonByMode: {
+        archival: "pixels",
+        space_saving: "pixels",
+        max_quality: "pixels",
+        min_size: "size",
+        compatible: "pixels",
+        max_resolution: "pixels",
+      },
       members: Array.from({ length: count }, (_, i) => {
         const id = i + 1;
         return file(id, id === 1 ? 3840 : 1920, id === 1 ? 2160 : 1080, 1_000_000 + (count - i) * 1_000);
@@ -1081,12 +1238,12 @@ describe("CompareView member paging", () => {
     await fireEvent.click(nextBtn);
     expect(pager).toHaveTextContent("전체 125개 중 121–125");
     await fireEvent.click(screen.getByRole("button", { name: /125\.mp4/ }));
-    expect(view.container.querySelector(".member--focused")).toHaveTextContent("125.mp4");
+    expect(view.container.querySelector(".member--focused")).toBeNull();
+    expect(screen.getByTestId("member-comparing-badge").closest("article")).toHaveTextContent("125.mp4");
 
-    const select = screen.getByLabelText("보존 정책") as HTMLSelectElement;
+    const select = screen.getByLabelText("보존 정책 (미리보기)") as HTMLSelectElement;
     await fireEvent.change(select, { target: { value: "min_size" } });
     await waitFor(() => expect(pager).toHaveTextContent("전체 125개 중 1–60"));
-    expect(view.container.querySelector(".member--focused")).toHaveTextContent("125.mp4");
 
     await fireEvent.click(nextBtn);
     expect(pager).toHaveTextContent("전체 125개 중 61–120");
@@ -1097,44 +1254,14 @@ describe("CompareView member paging", () => {
       props: { group, onclose: noop, onexecute: okExecute },
     });
     const focusButtons = container.querySelectorAll(".member__focus");
-    expect(focusButtons.length).toBeGreaterThan(0);
+
+    expect(focusButtons).toHaveLength(2);
     for (const btn of focusButtons) {
       expect(btn.querySelector("h3, p, dl")).toBeNull();
+      expect(btn.getAttribute("title")).toBe("이 사본과 일치 장면 비교");
     }
-    expect(container.querySelectorAll(".member h3.member__name").length).toBe(focusButtons.length);
-    expect(container.querySelectorAll(".member dl.member__specs").length).toBe(focusButtons.length);
-  });
-
-  it("rolls back to the last server-confirmed bestCopyMode when rapid consecutive saves fail", async () => {
-    const settingsMod = await import("#lib/data/settings.ts");
-    settingsStore.update({ ...defaultSettings(), bestCopyMode: "archival" });
-
-    let rejectFirst!: (err: Error) => void;
-    let rejectSecond!: (err: Error) => void;
-    const spy = vi
-      .spyOn(settingsMod, "updateSettings")
-      .mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject; }))
-      .mockImplementationOnce(() => new Promise((_, reject) => { rejectSecond = reject; }));
-
-    try {
-      render(CompareView, {
-        props: { group, onclose: noop, onexecute: okExecute },
-      });
-      const select = screen.getByLabelText("보존 정책") as HTMLSelectElement;
-      expect(select.value).toBe("archival");
-
-      await fireEvent.change(select, { target: { value: "min_size" } });
-      await fireEvent.change(select, { target: { value: "max_quality" } });
-      expect(select.value).toBe("max_quality");
-
-      rejectFirst(new Error("fail 1"));
-      rejectSecond(new Error("fail 2"));
-
-      await waitFor(() => expect(select.value).toBe("archival"));
-      expect(settingsStore.current.bestCopyMode).toBe("archival");
-    } finally {
-      spy.mockRestore();
-    }
+    expect(container.querySelectorAll(".member h3.member__name")).toHaveLength(group.members.length);
+    expect(container.querySelectorAll(".member dl.member__specs")).toHaveLength(group.members.length);
   });
 
   it("U-L-05: renders revealError inside .compare__foot (outside .compare__scroll) so it stays visible", async () => {
@@ -1257,50 +1384,8 @@ describe("CompareView member paging", () => {
     const rowBtn = container.querySelector(".timeline__list-btn") as HTMLButtonElement;
     expect(rowBtn).not.toBeNull();
     await fireEvent.click(rowBtn);
-    expect(screen.getByRole("button", { name: /2\.mp4/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /2\.mp4 기준으로/ })).toHaveAttribute("aria-pressed", "true");
     expect(container.querySelector(".timeline__source")).toHaveTextContent("2.mp4");
-  });
-
-  it("C5-11: patches only bestCopyMode in settingsStore without clobbering concurrent external updates", async () => {
-    const initial = { ...defaultSettings(), scanFolders: ["/synthetic/initial"], bestCopyMode: "archival" as const };
-    settingsStore.update(initial);
-
-    let rejectSave!: (err: Error) => void;
-    const updateSpy = vi
-      .spyOn(settingsModule, "updateSettings")
-      .mockImplementationOnce(() => new Promise((_, reject) => { rejectSave = reject; }));
-
-    try {
-      const { container } = render(CompareView, {
-        props: { group, onclose: noop, onexecute: okExecute },
-      });
-
-      settingsStore.update({
-        ...settingsStore.current,
-        scanFolders: ["/synthetic/initial", "/synthetic/added"],
-      });
-
-      const select = container.querySelector<HTMLSelectElement>("#compare-best-mode")!;
-      await fireEvent.change(select, { target: { value: "min_size" } });
-
-      expect(settingsStore.current.bestCopyMode).toBe("min_size");
-      expect(settingsStore.current.scanFolders).toEqual(["/synthetic/initial", "/synthetic/added"]);
-
-      settingsStore.update({
-        ...settingsStore.current,
-        scanFolders: ["/synthetic/initial", "/synthetic/added", "/synthetic/third"],
-      });
-
-      rejectSave(new Error("save rejected"));
-      await waitFor(() => expect(settingsStore.current.bestCopyMode).toBe("archival"));
-      expect(settingsStore.current.scanFolders).toEqual([
-        "/synthetic/initial",
-        "/synthetic/added",
-        "/synthetic/third",
-      ]);
-    } finally {
-      updateSpy.mockRestore();
-    }
   });
 
   it("renders a neutral extra-similar-others badge only on members with extraSimilarCount > 0", () => {

@@ -1,29 +1,12 @@
 use dupesift_core::types::Codec;
 use dupesift_fingerprint::tier1::{GopSignature, Tier1Fingerprint, phash_frames};
 use dupesift_fingerprint::tier2::{SceneHash, Tier2Fingerprint};
-use dupesift_fingerprint::{GrayFrame, TIER2_BUDGET_BYTES, hamming_distance, sequence_similarity};
+use dupesift_fingerprint::{GrayFrame, TIER2_BUDGET_BYTES, hamming_distance};
 
 use proptest::prelude::*;
 
 const FRAME_SIDE: u32 = 32;
 const FRAME_PIXELS: usize = 32 * 32;
-
-fn flip_low(h: u64, n: u32) -> u64 {
-    if n == 0 {
-        return h;
-    }
-    let mask = if n >= 64 { u64::MAX } else { (1u64 << n) - 1 };
-    h ^ mask
-}
-
-fn one_scene(phash: u64) -> Tier2Fingerprint {
-    Tier2Fingerprint {
-        scenes: vec![SceneHash {
-            timestamp_ms: 0,
-            phash,
-        }],
-    }
-}
 
 fn codec_strategy() -> impl Strategy<Value = Codec> {
     prop_oneof![
@@ -177,38 +160,5 @@ proptest! {
         for d in flow {
             prop_assert!(d <= 64);
         }
-    }
-
-    #[test]
-    fn sequence_similarity_is_bounded_and_symmetric(
-        a in scene_sequence(32),
-        b in scene_sequence(32),
-    ) {
-        let s = sequence_similarity(&a, &b);
-        prop_assert!((0.0..=1.0).contains(&s), "similarity {s} out of [0,1]");
-        prop_assert!((s - sequence_similarity(&b, &a)).abs() < 1e-12);
-    }
-
-    #[test]
-    fn sequence_self_similarity_is_one(fp in scene_sequence(32)) {
-        prop_assert!((sequence_similarity(&fp, &fp) - 1.0).abs() < 1e-12);
-    }
-
-    #[test]
-    fn similarity_is_monotone_in_flipped_bits(
-        base in any::<u64>(),
-        k1 in 0u32..=64,
-        k2 in 0u32..=64,
-    ) {
-        let (fewer, more) = if k1 <= k2 { (k1, k2) } else { (k2, k1) };
-        let anchor = one_scene(base);
-        let near = one_scene(flip_low(base, fewer));
-        let far = one_scene(flip_low(base, more));
-        let s_near = sequence_similarity(&anchor, &near);
-        let s_far = sequence_similarity(&anchor, &far);
-        prop_assert!(
-            s_near + 1e-12 >= s_far,
-            "more flips ({more}) scored {s_far} > fewer ({fewer}) {s_near}",
-        );
     }
 }

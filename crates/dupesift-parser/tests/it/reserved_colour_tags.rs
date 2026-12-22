@@ -6,8 +6,8 @@ use std::process::Command;
 use common::binaries_or_skip;
 use dupesift_parser::Cancel;
 use dupesift_parser::fallback::{
-    DecodeConcurrency, FfmpegBinaries, decode_batch_head, decode_frame_at, decode_sparse,
-    decode_sparse_strided_with_streaming, decode_thumb_frame_at, probe_fallback,
+    DecodeConcurrency, FfmpegBinaries, decode_frame_at, decode_sparse_strided_with_streaming,
+    decode_thumb_frame_at, probe_fallback,
 };
 use tempfile::TempDir;
 
@@ -35,6 +35,37 @@ fn encode_tagged(bins: &FfmpegBinaries, dir: &Path, name: &str, tags: &str) -> P
         .expect("spawn ffmpeg");
     assert!(status.success(), "encode {name} failed: {status}");
     out
+}
+
+#[test]
+fn reserved_matrix_decodes_like_an_unspecified_matrix() {
+    let Some(bins) = binaries_or_skip("reserved_matrix") else {
+        return;
+    };
+    let dir = TempDir::new().unwrap();
+    let reserved = encode_tagged(&bins, dir.path(), "reserved.mpg", "matrix_coefficients=3");
+    let valid = encode_tagged(&bins, dir.path(), "unknown.mpg", "matrix_coefficients=2");
+    let thumb = decode_thumb_frame_at(&bins, &reserved, 2000, 320, 180, false);
+    let gray = common::collect_frames(&bins, &reserved, 4);
+    assert!(
+        thumb.is_ok() && gray.is_ok(),
+        "thumb={:?} gray={:?}",
+        thumb.as_ref().err(),
+        gray.as_ref().err()
+    );
+    assert_eq!(
+        thumb.unwrap().pixels,
+        decode_thumb_frame_at(&bins, &valid, 2000, 320, 180, false)
+            .unwrap()
+            .pixels
+    );
+    let expected = common::collect_frames(&bins, &valid, 4).unwrap();
+    let frames = gray.unwrap().frames;
+    assert!(!frames.is_empty());
+    assert_eq!(frames.len(), expected.frames.len());
+    for (a, b) in frames.iter().zip(expected.frames) {
+        assert_eq!(a.pixels, b.pixels);
+    }
 }
 
 #[test]
@@ -70,18 +101,6 @@ fn reserved_primaries_and_transfer_decode_like_valid_tags_on_every_gray_route() 
     assert_eq!(frame.pixels, expected.pixels);
     let thumb = decode_thumb_frame_at(&bins, &reserved, 2_000, w, h, false).expect("thumb");
     assert_eq!(thumb.pixels.len(), (w * h) as usize);
-
-    assert!(
-        !decode_batch_head(&bins, &reserved, w, h, 3)
-            .expect("decode_batch_head")
-            .is_empty()
-    );
-    let sparse = decode_sparse(&bins, &reserved, duration, w, h, 4).expect("decode_sparse");
-    let sparse_valid = decode_sparse(&bins, &valid, duration, w, h, 4).expect("valid sparse");
-    assert_eq!(sparse.len(), sparse_valid.len());
-    for (a, b) in sparse.iter().zip(&sparse_valid) {
-        assert_eq!(a.pixels, b.pixels, "frame @ {} ms", a.timestamp_ms);
-    }
 
     let mut streamed = 0usize;
     decode_sparse_strided_with_streaming(

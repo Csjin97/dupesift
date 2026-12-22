@@ -22,10 +22,11 @@ use super::opening::{OpeningMasks, mask_shared_openings, masked_scenes, opening_
 use super::{
     AnchorParams, ClipAlignment, ClipMatch, NearMissCounts, POSTING_STRIDE, PartialClipPlan,
     PartialRebuildOutcome, Posting, VERIFY_MIN_VOTES, VOTE_BUCKET_MS, accept_pair_matched,
-    is_uninformative_phash, load_active_durations, mask_plan_openings, ms_to_i64,
-    partial_edge_tagged, plan_partial_clips, spanned_buckets, verify_alignment, view_scenes,
-    write_partial_plan,
+    is_uninformative_phash, load_active_durations, ms_to_i64, partial_edge_tagged, spanned_buckets,
+    verify_alignment, view_scenes, write_partial_plan,
 };
+#[cfg(any(test, feature = "test-support"))]
+use super::{mask_plan_openings, plan_partial_clips};
 
 type PairAlignments<'a> = (
     FileId,
@@ -946,7 +947,10 @@ impl PartialClipIndex {
     ) -> Result<()> {
         let reconciled = self.provenance_reconciled(db)?;
         if reconciled {
+            let start = std::time::Instant::now();
             let prior = SimilarityEdgesRepo::new(db.conn()).list_by_trust(TrustLevel::Possible)?;
+            let edges_ms = ms(start.elapsed());
+            let counts = std::time::Instant::now();
 
             let endpoints: BTreeSet<FileId> = prior
                 .iter()
@@ -961,6 +965,8 @@ impl PartialClipIndex {
                     .filter(|(id, _)| endpoints.contains(id))
                     .collect()
             };
+            let counts_ms = ms(counts.elapsed());
+            let reconstruct = std::time::Instant::now();
             for edge in &prior {
                 let m = super::reconstruct_prev_match(edge, &scene_count);
                 if scene_count.contains_key(&m.clip)
@@ -969,11 +975,22 @@ impl PartialClipIndex {
                     self.matches.insert((m.clip, m.alignment.source), m);
                 }
             }
+            let reconstruct_ms = ms(reconstruct.elapsed());
+            let delta = std::time::Instant::now();
             let mut resume = changed.clone();
             for (a, b) in PartialMihRepo::new(db.conn()).shared_credits()? {
                 resume.extend([a, b]);
             }
             self.apply_delta_db(db, &resume)?;
+            tracing::info!(
+                edges = prior.len(),
+                edges_ms,
+                counts_ms,
+                reconstruct_ms,
+                resume = resume.len(),
+                delta_ms = ms(delta.elapsed()),
+                "partial bootstrap timings"
+            );
         } else {
             if SystemMetadataRepo::new(db.conn()).contains(RECONCILED_KEY)? {
                 tracing::info!(
@@ -1173,6 +1190,7 @@ impl PartialClipIndex {
         db: &mut Database,
         now_unix_s: i64,
     ) -> Result<PartialRebuildOutcome> {
+        let write_start = std::time::Instant::now();
         let min_scenes = self.params.min_scenes();
         let results_need_full_rebuild = self.results_need_full_rebuild;
         let params_fp = self.params_fingerprint();
@@ -1260,6 +1278,8 @@ impl PartialClipIndex {
 
         let started = std::time::Instant::now();
         let durations = load_active_durations(&FilesRepo::new(db.conn()))?;
+        let audio_ms = ms(started.duration_since(write_start));
+        let opening_load = std::time::Instant::now();
 
         let candidates: Vec<FileId> = opening_scene_files(&matches, &durations)
             .into_iter()
@@ -1281,6 +1301,7 @@ impl PartialClipIndex {
                 "partial opening start"
             );
         }
+        let load_ms = ms(opening_load.elapsed());
         let (mut matches, shared_opening) = mask_shared_openings(
             &matches,
             &durations,
@@ -1399,8 +1420,11 @@ impl PartialClipIndex {
         })?;
         let commit_ms = closure_done.map_or(0, |t| ms(t.elapsed()));
 
-        tracing::debug!(
+        tracing::info!(
             stage = "partial_write",
+            audio_ms,
+            load_ms,
+            full_ms = ms(write_start.elapsed()),
             files = pending_remove.len() + pending_persist.len(),
             durations_ms,
             scene_count_ms = stage_ms[0],
@@ -1416,9 +1440,7 @@ impl PartialClipIndex {
     }
 }
 
-fn ms(duration: std::time::Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
-}
+use dupesift_core::duration_ms as ms;
 
 type ViewedScenes = (Vec<SceneHash>, Vec<CropHashes>, Vec<MirrorHashes>);
 
@@ -1493,6 +1515,7 @@ pub fn rebuild_partial_clip_groups_durable(
     index.write_to_db(db, now_unix_s)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn rebuild_partial_clip_groups_from_fingerprints(
     db: &mut Database,
     params: AnchorParams,
@@ -1573,13 +1596,7 @@ mod tests {
         assert_eq!(parse_cold_checkpoint("3:x"), None);
     }
 
-    fn splitmix64(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
+    use dupesift_core::splitmix64;
 
     fn flip_low_bits(h: u64, n: u32) -> u64 {
         if n == 0 {
@@ -2371,7 +2388,7 @@ mod tests {
             FingerprintsRepo::new(db.conn())
                 .upsert(&Fingerprint {
                     file_id: id,
-                    tier1_global: format::encode_tier1(&t1).expect("encode t1"),
+                    tier1_global: format::encode_tier1_with_crops(&t1, None).expect("encode t1"),
                     tier2_temporal: Some(format::encode_tier2(fp).expect("encode t2")),
                     format_version: u32::from(FORMAT_VERSION),
                     created_at: 0,
@@ -2595,7 +2612,7 @@ mod tests {
             fp_repo
                 .upsert(&Fingerprint {
                     file_id: id,
-                    tier1_global: format::encode_tier1(&t1).expect("encode t1"),
+                    tier1_global: format::encode_tier1_with_crops(&t1, None).expect("encode t1"),
                     tier2_temporal: Some(format::encode_tier2(&dummy_tier2).expect("encode t2")),
                     format_version: u32::from(FORMAT_VERSION),
                     created_at: 0,

@@ -3,6 +3,7 @@ import type {
   ContentCluster,
   DuplicateGroup,
   FileEntry,
+  GroupBest,
   TrustLevel,
 } from "./types";
 import { TRUST_ORDER } from "./types";
@@ -11,11 +12,43 @@ export function memberTrustLevels(cluster: ContentCluster): TrustLevel[] {
   return TRUST_ORDER.filter((t) => cluster.members.some((m) => m.trust === t));
 }
 
+function representativeGroupBest(cluster: ContentCluster): GroupBest | undefined {
+  const entries = cluster.groupBest;
+  if (!entries || entries.length === 0) return undefined;
+  if (entries.length === 1) return entries[0];
+
+  if (cluster.bestFileId !== null) {
+    const bestMember = cluster.members.find((m) => m.fileId === cluster.bestFileId);
+    if (bestMember) {
+      const match = entries.find((e) => e.groupId === bestMember.groupId);
+      if (match) return match;
+    }
+  }
+
+  let repGroupId: number | null = null;
+  for (let i = 0; i < cluster.members.length; i += 1) {
+    const m = cluster.members[i];
+    if (m.trust === cluster.representativeTrust) {
+      if (repGroupId === null || m.groupId < repGroupId) {
+        repGroupId = m.groupId;
+      }
+    }
+  }
+  if (repGroupId !== null) {
+    const match = entries.find((e) => e.groupId === repGroupId);
+    if (match) return match;
+  }
+  return entries[0];
+}
+
 export function clusterAsGroup(cluster: ContentCluster): DuplicateGroup {
+  const repBest = representativeGroupBest(cluster);
   return {
     groupId: cluster.clusterId,
     trust: cluster.representativeTrust,
     bestFileId: cluster.bestFileId,
+    bestByMode: repBest?.byMode,
+    reasonByMode: repBest?.reasonByMode,
     members: cluster.members,
     origin: cluster.origin,
     learnedGrades: cluster.learnedGrades,
@@ -134,6 +167,38 @@ function learnedGradesEqual(
   return true;
 }
 
+function groupBestEqual(
+  a: ContentCluster["groupBest"],
+  b: ContentCluster["groupBest"],
+): boolean {
+  const lenA = a?.length ?? 0;
+  const lenB = b?.length ?? 0;
+  if (lenA !== lenB) return false;
+  if (lenA === 0) return true;
+  for (let i = 0; i < lenA; i += 1) {
+    const ga = a![i];
+    const gb = b![i];
+    if (
+      ga.groupId !== gb.groupId ||
+      ga.byMode.archival !== gb.byMode.archival ||
+      ga.byMode.space_saving !== gb.byMode.space_saving ||
+      ga.byMode.max_quality !== gb.byMode.max_quality ||
+      ga.byMode.min_size !== gb.byMode.min_size ||
+      ga.byMode.compatible !== gb.byMode.compatible ||
+      ga.byMode.max_resolution !== gb.byMode.max_resolution ||
+      ga.reasonByMode.archival !== gb.reasonByMode.archival ||
+      ga.reasonByMode.space_saving !== gb.reasonByMode.space_saving ||
+      ga.reasonByMode.max_quality !== gb.reasonByMode.max_quality ||
+      ga.reasonByMode.min_size !== gb.reasonByMode.min_size ||
+      ga.reasonByMode.compatible !== gb.reasonByMode.compatible ||
+      ga.reasonByMode.max_resolution !== gb.reasonByMode.max_resolution
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function clustersEqual(
   a: readonly ContentCluster[],
   b: readonly ContentCluster[],
@@ -150,7 +215,8 @@ export function clustersEqual(
       ca.reviewStatus !== cb.reviewStatus ||
       ca.origin !== cb.origin ||
       ca.members.length !== cb.members.length ||
-      !learnedGradesEqual(ca.learnedGrades, cb.learnedGrades)
+      !learnedGradesEqual(ca.learnedGrades, cb.learnedGrades) ||
+      !groupBestEqual(ca.groupBest, cb.groupBest)
     ) {
       return false;
     }

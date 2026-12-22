@@ -415,14 +415,7 @@ fn rescale_ts(pts: i64, src_num: u64, src_den: u64, dst_num: u64, dst_den: u64) 
     i64::try_from(numer.div_euclid(denom)).unwrap_or(0)
 }
 
-fn pts_to_ms(pts: i64, tb_num: u64, tb_den: u64) -> u64 {
-    if pts <= 0 || tb_den == 0 {
-        return 0;
-    }
-    let num = u128::from(pts.unsigned_abs()) * u128::from(tb_num) * 1000;
-    let den = u128::from(tb_den);
-    u64::try_from((num + den / 2) / den).unwrap_or(u64::MAX)
-}
+use dupesift_core::pts_to_ms;
 
 enum FrameTarget<'a> {
     #[cfg(test)]

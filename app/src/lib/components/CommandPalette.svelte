@@ -66,11 +66,20 @@
       await rescanDirectory(folder);
     }
     void progressStore.refreshAfterControl();
+    errorStore.notify(
+      { key: "cmd_palette.toast_rescan_all", params: { count: folders.length } },
+      { severity: "success" },
+    );
   }
 
   async function runToggleIndexing(): Promise<void> {
-    await runCommand(isRunning ? "pause" : "start");
+    const wasRunning = isRunning;
+    await runCommand(wasRunning ? "pause" : "start");
     void progressStore.refreshAfterControl();
+    errorStore.notify(
+      { key: wasRunning ? "cmd_palette.toast_paused" : "cmd_palette.toast_resumed" },
+      { severity: "success" },
+    );
   }
 
   async function runOpenPolicyCleanup(): Promise<void> {
@@ -85,11 +94,23 @@
 
   async function runSwitchPolicy(mode: BestCopyMode): Promise<void> {
     const prev = settingsStore.current;
-    if (prev.bestCopyMode === mode) return;
+    const opt = BEST_COPY_MODE_OPTIONS.find((o) => o.value === mode);
+    const label = opt ? t(opt.labelKey) : mode;
+    if (prev.bestCopyMode === mode) {
+      errorStore.notify(
+        { key: "cmd_palette.toast_policy_already", params: { label } },
+        { severity: "info" },
+      );
+      return;
+    }
     settingsStore.update({ ...prev, bestCopyMode: mode });
     try {
       const saved = await updateSettings((current) => ({ ...current, bestCopyMode: mode }));
       settingsStore.update(saved);
+      errorStore.notify(
+        { key: "cmd_palette.toast_policy_changed", params: { label } },
+        { severity: "success" },
+      );
     } catch (err) {
       settingsStore.update(prev);
       throw err;
@@ -211,7 +232,7 @@
       label: t("cmd_palette.search_in_review", { query: trimmed }),
       keywords: trimmed,
       icon: "search",
-      run: () => goto(`/?q=${encodeURIComponent(trimmed)}`),
+      run: () => goto(`/?q=${encodeURIComponent(trimmed)}&review=ALL`),
     };
     return [searchAction, ...matched];
   });

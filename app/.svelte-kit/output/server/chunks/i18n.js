@@ -81,12 +81,13 @@ var ko = {
 	"bootstrap.checking_title": "라이브러리 확인 중",
 	"bootstrap.checking_desc": "서버와 데이터 상태를 확인하고 있습니다.",
 	"bootstrap.shutdown_btn": "서버 종료",
-	"toast.aria_stack": "오류 알림",
+	"toast.aria_stack": "알림",
 	"toast.repeat_count": "{count}회 반복",
 	"toast.copy_aria": "오류 메시지 클립보드에 복사",
 	"toast.copy_log": "로그 복사",
 	"toast.copied": "복사 완료",
 	"toast.dismiss_aria": "오류 알림 닫기",
+	"toast.dismiss_notice_aria": "알림 닫기",
 	"freshness.last_success": "최근 정상 조회",
 	"freshness.stale_warning": "갱신 실패 — 이전 데이터를 표시 중입니다.",
 	"failure_accordion.retry_single": "재시도",
@@ -293,14 +294,16 @@ var ko = {
 	"relation.keep_first_found_size": "다른 사본과 용량이 같아 먼저 찾은 파일을 골랐습니다.",
 	"relation.keep_higher_res": "다른 사본보다 해상도가 높습니다.",
 	"relation.keep_likely_original": "원본에 더 가까운 사본으로 추정됩니다. 보관 전에 영상을 직접 비교하세요.",
-	"relation.keep_highest_res_candidate": "해상도가 가장 높은 사본 중 하나입니다.",
 	"relation.keep_compatible": "여러 기기에서 바로 재생되는 형식(H.264·MP4)입니다.",
+	"relation.keep_original_encoder": "해상도가 같고 재인코딩 흔적이 없는 사본입니다.",
+	"relation.keep_higher_sharpness": "해상도가 같고 화면 선명도가 더 높습니다.",
+	"relation.keep_higher_dct": "해상도가 같고 영상 디테일이 더 풍부합니다.",
+	"relation.keep_higher_bpp": "해상도가 같고 픽셀당 비트 수(BPP)가 더 높습니다.",
 	"relation.keep_higher_bitrate": "해상도가 같고 비트레이트가 더 높습니다.",
 	"relation.keep_higher_effective_bitrate": "해상도가 같고 코덱 효율({codec})을 고려한 비트레이트가 더 높습니다.",
 	"relation.keep_larger_size": "해상도·비트레이트가 같고 용량이 더 큽니다.",
 	"relation.keep_first_found_specs": "다른 사본과 사양이 같아 먼저 찾은 파일을 골랐습니다.",
 	"relation.codec_unknown": "알 수 없음",
-	"relation.codec_h264_or_lower": "H.264 이하",
 	"relation.diff_summary_best": "보관 추천",
 	"relation.diff_summary_same": "동일 사양",
 	"progress_model.pass_finished_failed": "마지막 검사 {time} · 폴더 확인 실패",
@@ -403,6 +406,11 @@ var ko = {
 	"cmd_palette.kw_rescan_all": "rescan scan folders refresh 전체 폴더 재스캔 검색",
 	"cmd_palette.kw_toggle_indexing": "pause resume start indexing 일시정지 재개 시작 인덱싱",
 	"cmd_palette.kw_policy": "policy keep best copy 보존 정책 기준",
+	"cmd_palette.toast_rescan_all": "{count}개 폴더 재스캔을 요청했습니다.",
+	"cmd_palette.toast_paused": "인덱싱을 일시정지했습니다.",
+	"cmd_palette.toast_resumed": "인덱싱을 시작·재개했습니다.",
+	"cmd_palette.toast_policy_changed": "보존 정책을 '{label}'(으)로 전환했습니다.",
+	"cmd_palette.toast_policy_already": "이미 '{label}' 보존 정책을 사용 중입니다.",
 	"compare.best_badge": "보관 추천",
 	"compare.open_folder": "폴더 열기",
 	"compare.copy_path": "경로 복사",
@@ -417,7 +425,21 @@ var ko = {
 	"compare.decide_not_duplicate_title": "서로 다른 영상이다. 목록에서 이 관계를 뺀다.",
 	"compare.decide_hold": "보류",
 	"compare.decide_hold_title": "나중에 다시 본다. 보류로 옮긴다.",
-	"compare.best_mode_saved": "모든 그룹의 기본 기준으로 저장했고, 삭제할 파일 선택을 이 기준에 맞춰 다시 골랐습니다.",
+	"compare.policy_preview_label": "보존 정책 (미리보기)",
+	"compare.policy_preview_hint": "이 그룹에서만 미리 보고 있습니다. 기본 기준({defaultLabel})은 설정에서 바꿀 수 있습니다.",
+	"compare.policy_manual_kept": "직접 고른 삭제 선택을 유지했습니다.",
+	"compare.policy_reapply_btn": "이 정책 기준으로 다시 선택",
+	"compare.compare_scene_title": "이 사본과 일치 장면 비교",
+	"compare.compare_scene_aria": "{name}과(와) 일치 장면 비교",
+	"compare.evidence_zoom_title": "클릭해서 크게 보기",
+	"compare.evidence_zoom_aria": "{name} 일치 장면 크게 보기",
+	"compare.lightbox_side_by_side": "나란히 보기",
+	"compare.lightbox_single": "하나씩 보기",
+	"compare.lightbox_prev": "왼쪽 장면",
+	"compare.lightbox_next": "오른쪽 장면",
+	"compare.lightbox_flip": "좌우 전환",
+	"compare.lightbox_hint": "← / → · Space 좌우 전환 · Esc 닫기",
+	"compare.shortcut_scope_bulk": "일괄 선택 중({count}개): 단축키 1·2·3·Delete는 선택한 그룹에 적용됩니다.",
 	"compare.decide_reset_unreviewed": "미검토로 되돌리기",
 	"compare.timeline_unknown": "겹침 구간",
 	"compare.timeline_partial_overlap": "부분 클립 겹침",
@@ -504,6 +526,7 @@ var ko = {
 	"review.tab_very_likely_short": "재인코딩",
 	"review.tab_possible": "유사 (추정)",
 	"review.tab_possible_short": "추정",
+	"review.status_all": "전체",
 	"review.status_unreviewed": "미검토",
 	"review.status_hold": "보류",
 	"review.status_done": "완료",
@@ -518,7 +541,23 @@ var ko = {
 	"review.search_placeholder": "파일명·경로 또는 그룹 #ID 검색…",
 	"review.search_aria": "현재 탭 전체에서 파일명, 경로 또는 그룹 번호 검색",
 	"review.shortcuts": "키보드 단축키",
-	"review.shortcut_help": "J / K 다음·이전 그룹 (목록에서는 ↓ / ↑), X / Space 선택 전환, Esc 비교 닫기, Delete / Backspace 삭제 창 열기, 1 둘 다 유지, 2 중복 아님, 3 보류, ? 도움말",
+	"review.shortcut_help": "J / K 다음·이전 그룹 (목록에서는 ↓ / ↑), Ctrl+K 명령 팔레트, X / Space 선택 전환, Esc 메뉴·비교 닫기, Delete / Backspace 삭제 창 열기, 1 둘 다 보관, 2 중복 아님, 3 보류, ? 도움말",
+	"review.shortcut_cat_nav": "탐색 · 검색",
+	"review.shortcut_cat_select": "선택 · 정리",
+	"review.shortcut_cat_decide": "검토 판단",
+	"review.shortcut_col_key": "단축키",
+	"review.shortcut_col_action": "동작",
+	"review.shortcut_nav_step": "다음 · 이전 그룹 이동 (목록에서는 ↓ / ↑)",
+	"review.shortcut_cmd_palette": "빠른 실행 · 명령 팔레트 열기",
+	"review.shortcut_escape": "열린 메뉴 또는 비교 패널 닫기",
+	"review.shortcut_help_open": "단축키 도움말 열기",
+	"review.shortcut_toggle_select": "현재 그룹 일괄 선택 전환",
+	"review.shortcut_delete": "삭제 확인 창 열기",
+	"review.shortcut_decide_keep": "둘 다 보관 / 모두 보관",
+	"review.shortcut_decide_not_dup": "중복 아님",
+	"review.shortcut_decide_hold": "보류",
+	"review.shortcut_priority_note": "일괄 체크된 그룹이 있으면 1·2·3·Delete 단축키는 선택한 그룹 전체에 적용됩니다.",
+	"review.bulk_shortcut_hint": "1·2·3·Del → 선택 그룹",
 	"review.position": "그룹 {index} / {count}",
 	"review.retry_more": "이어서 다시 시도",
 	"review.more_error": "추가로 불러오지 못했습니다. 이어서 다시 시도한 뒤 전체를 불러올 수 있습니다.",
@@ -654,6 +693,8 @@ var ko = {
 	"dashboard.tile_running": "처리 중",
 	"dashboard.tile_done": "완료",
 	"dashboard.tile_failed": "실패",
+	"dashboard.tile_failed_jump_title": "클릭해서 아래 실패 목록 펼치기",
+	"dashboard.tile_failed_view_hint": "목록 보기 ↓",
 	"dashboard.folders_title": "감시 폴더 ({count})",
 	"dashboard.folders_title_empty": "감시 폴더",
 	"dashboard.folders_add": "+ 폴더 추가",
@@ -969,6 +1010,18 @@ var WIRE_REVIEW_STATUSES = [
 	"Hold",
 	"Done"
 ];
+var WIRE_BEST_COPY_REASONS = [
+	"single_copy",
+	"likely_original",
+	"pixels",
+	"encoder",
+	"sharpness",
+	"dct",
+	"bpp",
+	"bitrate",
+	"size",
+	"id"
+];
 function validateEngineStatus(raw) {
 	const cmd = "engine_status";
 	const o = expectObject(cmd, "(root)", raw);
@@ -1280,6 +1333,42 @@ function validateFileDetail(cmd, prefix, raw) {
 		thumbnail_revision: typeof o.thumbnail_revision === "string" ? o.thumbnail_revision : ""
 	};
 }
+function expectPositiveSafeIntegerOrNull(cmd, field, v) {
+	if (v === null) return null;
+	if (typeof v !== "number" || !Number.isSafeInteger(v) || v <= 0) throw new IpcValidationError(cmd, field, v);
+	return v;
+}
+function expectReasonOrNull(cmd, field, v) {
+	if (v === null) return null;
+	return expectOneOf(cmd, field, v, WIRE_BEST_COPY_REASONS);
+}
+function validateGroupBestArray(cmd, prefix, raw) {
+	return expectArray(cmd, prefix, raw).map((item, idx) => {
+		const itemPrefix = `${prefix}[${idx}]`;
+		const g = expectObject(cmd, itemPrefix, item);
+		const byModeRaw = expectObject(cmd, `${itemPrefix}.by_mode`, g.by_mode);
+		const reasonRaw = expectObject(cmd, `${itemPrefix}.reason_by_mode`, g.reason_by_mode);
+		return {
+			group_id: expectNumber(cmd, `${itemPrefix}.group_id`, g.group_id),
+			by_mode: {
+				archival: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.archival`, byModeRaw.archival),
+				space_saving: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.space_saving`, byModeRaw.space_saving),
+				max_quality: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.max_quality`, byModeRaw.max_quality),
+				min_size: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.min_size`, byModeRaw.min_size),
+				compatible: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.compatible`, byModeRaw.compatible),
+				max_resolution: expectPositiveSafeIntegerOrNull(cmd, `${itemPrefix}.by_mode.max_resolution`, byModeRaw.max_resolution)
+			},
+			reason_by_mode: {
+				archival: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.archival`, reasonRaw.archival),
+				space_saving: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.space_saving`, reasonRaw.space_saving),
+				max_quality: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.max_quality`, reasonRaw.max_quality),
+				min_size: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.min_size`, reasonRaw.min_size),
+				compatible: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.compatible`, reasonRaw.compatible),
+				max_resolution: expectReasonOrNull(cmd, `${itemPrefix}.reason_by_mode.max_resolution`, reasonRaw.max_resolution)
+			}
+		};
+	});
+}
 function clusterInteger(cmd, field, value, min = 0) {
 	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min) throw new IpcValidationError(cmd, field, value);
 	return value;
@@ -1355,6 +1444,7 @@ function validateClusterSummaryArray(cmd, raw) {
 					grade: expectOneOf(cmd, "grade", pair.grade, ["CONFIRMED", "NEEDS_REVIEW"])
 				};
 			}),
+			group_best: validateGroupBestArray(cmd, `[${i}].group_best`, o.group_best),
 			origin: o.origin === void 0 || o.origin === null ? void 0 : expectOneOf(cmd, `[${i}].origin`, o.origin, ["phash", "learned"])
 		};
 	});
@@ -1823,17 +1913,45 @@ function normalizeError(input) {
 }
 // src/lib/stores/errorStore.svelte.ts
 var MAX_ERRORS = 10;
+var MAX_NOTICES = 4;
+var DEFAULT_NOTICE_DURATION_MS = 3500;
 var nextId = 0;
 var entries = [];
+var noticeEntries = [];
+var noticeTimers = /* @__PURE__ */ new Map();
 var resolvedEntries = derived(() => entries.map((entry) => ({
 	id: entry.id,
 	message: entry.messageKey ? t(entry.messageKey, entry.messageParams) : entry.rawMessage,
 	severity: entry.severity,
 	count: entry.count
 })));
+var resolvedNotices = derived(() => noticeEntries.map((entry) => ({
+	id: entry.id,
+	message: entry.messageKey ? t(entry.messageKey, entry.messageParams) : entry.rawMessage,
+	severity: entry.severity
+})));
+function clearNoticeTimer(id) {
+	const timer = noticeTimers.get(id);
+	if (timer !== void 0) {
+		clearTimeout(timer);
+		noticeTimers.delete(id);
+	}
+}
+function scheduleNoticeTimer(id, durationMs) {
+	clearNoticeTimer(id);
+	if (durationMs <= 0) return;
+	const timer = setTimeout(() => {
+		noticeTimers.delete(id);
+		noticeEntries = noticeEntries.filter((n) => n.id !== id);
+	}, durationMs);
+	noticeTimers.set(id, timer);
+}
 var errorStore = {
 	get errors() {
 		return resolvedEntries();
+	},
+	get notices() {
+		return resolvedNotices();
 	},
 	reportError(input) {
 		const { message, severity, messageKey, messageParams } = normalizeError(input);
@@ -1858,11 +1976,56 @@ var errorStore = {
 		entries = [...entries, entry];
 		if (entries.length > MAX_ERRORS) entries = entries.slice(1);
 	},
+	notify(input, options = {}) {
+		const severity = options.severity ?? "success";
+		const durationMs = options.durationMs ?? DEFAULT_NOTICE_DURATION_MS;
+		const messageKey = typeof input === "string" ? void 0 : input.key;
+		const messageParams = typeof input === "string" ? void 0 : input.params;
+		const rawMessage = typeof input === "string" ? input : t(input.key, input.params);
+		const dedupeKey = messageKey ? `${severity}:key:${messageKey}:${messageParams ? JSON.stringify(messageParams) : ""}` : `${severity}:msg:${rawMessage}`;
+		const existing = noticeEntries.find((n) => n.dedupeKey === dedupeKey);
+		if (existing) {
+			scheduleNoticeTimer(existing.id, durationMs);
+			return existing.id;
+		}
+		const id = nextId++;
+		const entry = {
+			id,
+			dedupeKey,
+			rawMessage,
+			messageKey,
+			messageParams,
+			severity,
+			durationMs
+		};
+		let nextList = [...noticeEntries, entry];
+		while (nextList.length > MAX_NOTICES) {
+			const evicted = nextList.shift();
+			if (evicted) clearNoticeTimer(evicted.id);
+		}
+		noticeEntries = nextList;
+		scheduleNoticeTimer(id, durationMs);
+		return id;
+	},
+	pauseNotice(id) {
+		clearNoticeTimer(id);
+	},
+	resumeNotice(id) {
+		const entry = noticeEntries.find((n) => n.id === id);
+		if (entry) scheduleNoticeTimer(entry.id, entry.durationMs);
+	},
+	dismissNotice(id) {
+		clearNoticeTimer(id);
+		noticeEntries = noticeEntries.filter((n) => n.id !== id);
+	},
 	dismiss(id) {
 		entries = entries.filter((e) => e.id !== id);
 	},
 	dismissAll() {
+		for (const timer of noticeTimers.values()) clearTimeout(timer);
+		noticeTimers.clear();
 		entries = [];
+		noticeEntries = [];
 	}
 };
 // src/lib/data/safe-storage.ts

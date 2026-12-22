@@ -1,6 +1,6 @@
 import { f as attr, g as escape_html, i as derived } from "./server2.js";
 import { o as t } from "./i18n.js";
-import { j as onAuthRestored } from "./progress.js";
+import { M as onAuthRestored, w as Icon } from "./progress.js";
 import { t as delayedFlag } from "./delayed-flag.svelte.js";
 // src/lib/components/Thumbnail.svelte
 var authRestoreSeq = 0;
@@ -28,7 +28,14 @@ function Thumbnail($$renderer, $$props) {
 		if (shown()) $$renderer.push(`<!--[0--><img class="thumb__img svelte-16uaffw"${attr("src", shown())}${attr("alt", alt)} loading="lazy" decoding="async" onerror="this.__e=event"/>`);
 		else if (showPending.current) $$renderer.push(`<!--[1--><span class="thumb__placeholder thumb__placeholder--pending svelte-16uaffw"${attr("role", alt ? "img" : void 0)}${attr("aria-label", alt || void 0)}><span class="thumb__pending-dot svelte-16uaffw"></span>${escape_html(t("thumbnail.preparing"))}</span>`);
 		else if (failureText) $$renderer.push(`<!--[3--><span class="thumb__placeholder thumb__placeholder--failure svelte-16uaffw"${attr("role", alt ? "img" : void 0)}${attr("aria-label", alt ? `${alt}: ${failureText}` : void 0)}>${escape_html(failureText)}</span>`);
-		else $$renderer.push(`<!--[-1--><span class="thumb__placeholder svelte-16uaffw"${attr("role", alt ? "img" : void 0)}${attr("aria-label", alt || void 0)}>▶</span>`);
+		else {
+			$$renderer.push(`<!--[-1--><span class="thumb__placeholder svelte-16uaffw"${attr("role", alt ? "img" : void 0)}${attr("aria-label", alt || void 0)} data-testid="thumb-placeholder">`);
+			Icon($$renderer, {
+				name: "film",
+				class: "thumb__placeholder-icon"
+			});
+			$$renderer.push(`<!----></span>`);
+		}
 		$$renderer.push(`<!--]--></span>`);
 	});
 }

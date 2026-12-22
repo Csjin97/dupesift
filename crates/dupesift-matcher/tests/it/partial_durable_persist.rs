@@ -303,7 +303,7 @@ fn set_tier2(db: &Database, file_id: FileId, tier2: &Tier2Fingerprint) {
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id,
-            tier1_global: format::encode_tier1(&t1).expect("encode tier1"),
+            tier1_global: format::encode_tier1_with_crops(&t1, None).expect("encode tier1"),
             tier2_temporal: Some(format::encode_tier2(tier2).expect("encode tier2")),
             format_version: u32::from(FORMAT_VERSION),
             created_at: T0,

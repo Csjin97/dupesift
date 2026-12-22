@@ -6,12 +6,12 @@ import { t as page } from "../../../chunks/state.js";
 import { i as snapshot, n as goto, t as afterNavigate } from "../../../chunks/navigation.js";
 import { t as delayedFlag } from "../../../chunks/delayed-flag.svelte.js";
 import { n as executeDeleteRequests, r as Thumbnail, t as collectUndoableBatchIds } from "../../../chunks/delete-execution.js";
-import { n as Icon, t as createLazyComponent } from "../../../chunks/lazy-component.svelte.js";
+import { C as warnCode, S as dataSource, _ as refreshLimit, o as fetchPrefix, r as canSkipGroupRefresh, u as isScanning, w as Icon, y as shouldRefreshGroups } from "../../../chunks/progress.js";
 import { n as introOutroVisibilityStore, r as computeSpecDiff, s as TrustBadge, t as IntroOutroToggleBar } from "../../../chunks/IntroOutroToggleBar.js";
-import { _ as mergeStable, a as defaultClusterSelection, d as planBulkDeletion, f as ClusterIdTracker, g as memberTrustLevels, h as clustersEqual, i as buildClusterDeleteRequests, m as clusterOverlapGroupIds, p as clusterAsGroup, r as buildBulkDeleteRequests, v as nextClusterAfter, w as membersByQuality, y as partitionClustersByIntroOutro } from "../../../chunks/safe-delete.js";
+import { _ as mergeStable, a as defaultClusterSelection, d as planBulkDeletion, f as ClusterIdTracker, g as memberTrustLevels, h as clustersEqual, i as buildClusterDeleteRequests, m as clusterOverlapGroupIds, p as clusterAsGroup, r as buildBulkDeleteRequests, v as nextClusterAfter, x as membersByQuality, y as partitionClustersByIntroOutro } from "../../../chunks/safe-delete.js";
 import { t as settingsStore } from "../../../chunks/settingsStore.svelte.js";
+import { t as createLazyComponent } from "../../../chunks/lazy-component.svelte.js";
 import { t as ModalDialog } from "../../../chunks/ModalDialog.js";
-import { C as warnCode, S as dataSource, _ as refreshLimit, o as fetchPrefix, r as canSkipGroupRefresh, u as isScanning, y as shouldRefreshGroups } from "../../../chunks/progress.js";
 import "../../../chunks/lockStore.svelte.js";
 import { t as progressStore } from "../../../chunks/progressStore.svelte.js";
 // src/lib/model/view-query.ts
@@ -22,6 +22,7 @@ var TRUSTS = [
 	"POSSIBLE"
 ];
 var REVIEWS = [
+	"ALL",
 	"UNREVIEWED",
 	"HOLD",
 	"DONE"
@@ -675,9 +676,12 @@ function _page($$renderer, $$props) {
 			return "UNREVIEWED";
 		}
 		function saveReviewTab(next) {
-			safeStorageSet(REVIEW_TAB_KEY, next);
+			if (next !== "ALL") safeStorageSet(REVIEW_TAB_KEY, next);
 		}
 		let review = initialView.review ?? loadReviewTab();
+		function reviewArg(rev = review) {
+			return rev === "ALL" ? void 0 : rev;
+		}
 		function viewKey() {
 			return `${filter}|${review}|${serverSearch}|${serverSort() ?? ""}`;
 		}
@@ -691,7 +695,7 @@ function _page($$renderer, $$props) {
 		function listPrefix(trust, rev, count) {
 			return readClusterPrefix(dataSource, {
 				trust,
-				review: rev,
+				review: reviewArg(rev),
 				...listArgs()
 			}, count, MAX_LIST_LIMIT);
 		}
@@ -744,18 +748,24 @@ function _page($$renderer, $$props) {
 		let searchUrlTimer = null;
 		let pendingSearchUrlView = null;
 		run(() => `${filter}|${review}|${sortMode}|${onlyWithSelected}|${hideResolved}`);
+		let selfShallowSyncCount = 0;
 		function syncReviewUrlNow(view) {
 			const current = new URL(location.href);
 			const next = writeReviewView(current.searchParams, view);
 			if (next.toString() === current.searchParams.toString()) return;
 			current.search = next.toString();
+			selfShallowSyncCount += 1;
 			try {
 				goto(current, {
 					state: page.state,
 					shallow: true,
 					replace: true
-				}).catch(() => {});
-			} catch {}
+				}).catch(() => {
+					selfShallowSyncCount = Math.max(0, selfShallowSyncCount - 1);
+				});
+			} catch {
+				selfShallowSyncCount = Math.max(0, selfShallowSyncCount - 1);
+			}
 		}
 		function cancelPendingSearchUrlSync() {
 			if (searchUrlTimer !== null) {
@@ -777,9 +787,13 @@ function _page($$renderer, $$props) {
 			flushPendingSearchUrlSync();
 		});
 		afterNavigate((navigation) => {
-			if (navigation.type !== "link" && navigation.type !== "popstate") return;
+			if (navigation.type === "goto" && selfShallowSyncCount > 0) {
+				selfShallowSyncCount -= 1;
+				return;
+			}
+			if (navigation.type !== "link" && navigation.type !== "popstate" && navigation.type !== "goto") return;
 			cancelPendingSearchUrlSync();
-			const view = readReviewView(page.url.searchParams);
+			const view = readReviewView(navigation.to?.url.searchParams ?? page.url.searchParams);
 			const nextQuery = view.query ?? "";
 			const nextServerSearch = nextQuery.trim();
 			const nextFilter = view.trust ?? "ALL";
@@ -838,6 +852,7 @@ function _page($$renderer, $$props) {
 		let decisionBanner = savedBanner.decision;
 		let notice = "";
 		let shortcutsOpen = false;
+		let moreFiltersOpen = false;
 		let reviewUndo = savedBanner.reviewUndo;
 		onDestroy(() => {});
 		let bulkSelectedIds = /* @__PURE__ */ new Set();
@@ -1008,8 +1023,17 @@ function _page($$renderer, $$props) {
 			const requestId = ++tabCountRequestId;
 			try {
 				const trustArgForFilter = currentFilter === "ALL" ? void 0 : currentFilter;
-				const counts = await dataSource.clusterTabCounts(trustArgForFilter, currentReview);
-				if (requestId === tabCountRequestId && filter === currentFilter && review === currentReview) applyTabCounts(counts);
+				const counts = await dataSource.clusterTabCounts(trustArgForFilter, currentReview === "ALL" ? "UNREVIEWED" : currentReview);
+				if (requestId === tabCountRequestId && filter === currentFilter && review === currentReview) {
+					if (currentReview === "ALL") {
+						trustCounts = {};
+						reviewCounts = {
+							UNREVIEWED: counts.unreviewed,
+							HOLD: counts.hold,
+							DONE: counts.done
+						};
+					} else applyTabCounts(counts);
+				}
 			} catch {}
 		}
 		async function reload(options = {}) {
@@ -1036,16 +1060,17 @@ function _page($$renderer, $$props) {
 					selectedConflicts = [];
 				}
 				const args = listArgs();
-				const [nextTotal, nextClusters] = await Promise.all([dataSource.countClusters(requestedTrust, review, args.search), readClusterPage(dataSource, {
+				const requestedReview = reviewArg();
+				const [nextTotal, nextClusters] = await Promise.all([dataSource.countClusters(requestedTrust, requestedReview, args.search), readClusterPage(dataSource, {
 					trust: requestedTrust,
-					review,
+					review: requestedReview,
 					limit: PAGE_SIZE,
 					offset: 0,
 					...args
 				})]);
 				if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return;
 				total = nextClusters.view?.total ?? nextTotal;
-				if (!args.search) {
+				if (!args.search && review !== "ALL") {
 					trustCounts = {
 						...trustCounts,
 						[filter]: total
@@ -1098,15 +1123,16 @@ function _page($$renderer, $$props) {
 			if (!revisionChanged && selectedCluster !== null) return;
 			const stale = () => generation !== groupLoadGeneration || requestedFilter !== viewKey();
 			const args = listArgs();
+			const requestedReview = reviewArg();
 			const baseline = serverWindow;
 			loading = true;
 			try {
 				let window = null;
 				let counts;
-				if (revisionChanged && baseline?.view) try {
+				if (revisionChanged && baseline?.view && requestedReview !== void 0) try {
 					const change = await dataSource.clusterChanges({
 						trust: requestedTrust,
-						review,
+						review: requestedReview,
 						...args
 					}, baseline.view.token);
 					if (stale() || baseline !== serverWindow) return;
@@ -1115,7 +1141,7 @@ function _page($$renderer, $$props) {
 				} catch {}
 				if (stale()) return;
 				if (!window) {
-					const newTotal = await dataSource.countClusters(requestedTrust, review, args.search);
+					const newTotal = await dataSource.countClusters(requestedTrust, requestedReview, args.search);
 					if (stale()) return;
 					const scanning = progressSnapshot() ? isScanning(progressSnapshot()) : false;
 					if (!revisionChanged && !shouldRefreshGroups(total, newTotal, scanning, selectedCluster !== null, false)) {
@@ -1159,7 +1185,7 @@ function _page($$renderer, $$props) {
 			try {
 				const page = await readClusterPage(dataSource, {
 					trust: requestedTrust,
-					review,
+					review: reviewArg(),
 					limit: PAGE_SIZE,
 					offset,
 					...listArgs()
@@ -1207,7 +1233,7 @@ function _page($$renderer, $$props) {
 				await progressStore.refreshAfterControl(false);
 				if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return false;
 				const requestedRevision = progressSnapshot()?.groupsRevision ?? null;
-				const [nextTotal, nextClusters] = await Promise.all([dataSource.countClusters(requestedTrust, requestedReview, listArgs().search), listPrefix(requestedTrust, requestedReview, refreshLimit(PAGE_SIZE, clusters.length))]);
+				const [nextTotal, nextClusters] = await Promise.all([dataSource.countClusters(requestedTrust, reviewArg(requestedReview), listArgs().search), listPrefix(requestedTrust, requestedReview, refreshLimit(PAGE_SIZE, clusters.length))]);
 				if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return false;
 				total = nextClusters.view?.total ?? nextTotal;
 				replaceClusters(nextClusters.rows, generation);
@@ -1548,6 +1574,8 @@ function _page($$renderer, $$props) {
 			});
 			ModalDialog($$renderer, {
 				titleId: "shortcut-title",
+				class: "shortcut-modal",
+				testId: "shortcut-dialog",
 				get open() {
 					return shortcutsOpen;
 				},
@@ -1556,7 +1584,7 @@ function _page($$renderer, $$props) {
 					$$settled = false;
 				},
 				children: ($$renderer) => {
-					$$renderer.push(`<h2 id="shortcut-title" class="dlg__title svelte-h7bcrl">${escape_html(t("review.shortcuts"))}</h2> <p class="dlg__desc svelte-h7bcrl">${escape_html(t("review.shortcut_help"))}</p> <div class="dlg__actions svelte-h7bcrl"><button type="button" class="btn btn--outline svelte-h7bcrl">${escape_html(t("compare.close_btn"))}</button></div>`);
+					$$renderer.push(`<h2 id="shortcut-title" class="dlg__title svelte-h7bcrl">${escape_html(t("review.shortcuts"))}</h2> <div class="shortcut-sections svelte-h7bcrl"><section class="shortcut-section svelte-h7bcrl"><h3 class="shortcut-section__title svelte-h7bcrl">${escape_html(t("review.shortcut_cat_nav"))}</h3> <table class="shortcut-table svelte-h7bcrl"><thead class="sr-only svelte-h7bcrl"><tr class="svelte-h7bcrl"><th scope="col" class="svelte-h7bcrl">${escape_html(t("review.shortcut_col_key"))}</th><th scope="col" class="svelte-h7bcrl">${escape_html(t("review.shortcut_col_action"))}</th></tr></thead><tbody class="svelte-h7bcrl"><tr class="svelte-h7bcrl"><td class="shortcut-table__keys svelte-h7bcrl"><kbd class="shortcut-kbd svelte-h7bcrl">J</kbd> / <kbd class="shortcut-kbd svelte-h7bcrl">K</kbd></td><td class="svelte-h7bcrl">${escape_html(t("review.shortcut_nav_step"))}</td></tr><tr class="svelte-h7bcrl"><td class="shortcut-table__keys svelte-h7bcrl"><kbd class="shortcut-kbd svelte-h7bcrl">Ctrl</kbd>+<kbd class="shortcut-kbd svelte-h7bcrl">K</kbd></td><td class="svelte-h7bcrl">${escape_html(t("review.shortcut_cmd_palette"))}</td></tr><tr class="svelte-h7bcrl"><td class="shortcut-table__keys svelte-h7bcrl"><kbd class="shortcut-kbd svelte-h7bcrl">Esc</kbd></td><td class="svelte-h7bcrl">${escape_html(t("review.shortcut_escape"))}</td></tr><tr class="svelte-h7bcrl"><td class="shortcut-table__keys svelte-h7bcrl"><kbd class="shortcut-kbd svelte-h7bcrl">?</kbd></td><td class="svelte-h7bcrl">${escape_html(t("review.shortcut_help_open"))}</td></tr></tbody></table></section> <section class="shortcut-section svelte-h7bcrl"><h3 class="shortcut-section__title svelte-h7bcrl">${escape_html(t("review.shortcut_cat_select"))}</h3> <table class="shortcut-table svelte-h7bcrl"><thead class="sr-only svelte-h7bcrl"><tr class="svelte-h7bcrl"><th scope="col" class="svelte-h7bcrl">${escape_html(t("review.shortcut_col_key"))}</th><th scope="col" class="svelte-h7bcrl">${escape_html(t("review.shortcut_col_action"))}</th></tr></thead><tbody class="svelte-h7bcrl"><tr class="svelte-h7bcrl"><td class="shortcut-table__keys svelte-h7bcrl"><kbd class="shortcut-kbd svelte-h7bcrl">X</kbd> / <kbd class="shortcut-kbd svelte-h7bcrl">Space</kbd></td><td class="svelte-h7bcrl">${escape_html(t("review.shortcut_toggle_select"))}</td></tr><tr class="svelte-h7bcrl"><td class="shortcut-table__keys svelte-h7bcrl"><kbd class="shortcut-kbd svelte-h7bcrl">Delete</kbd> / <kbd class="shortcut-kbd svelte-h7bcrl">Backspace</kbd></td><td class="svelte-h7bcrl">${escape_html(t("review.shortcut_delete"))}</td></tr></tbody></table></section> <section class="shortcut-section svelte-h7bcrl"><h3 class="shortcut-section__title svelte-h7bcrl">${escape_html(t("review.shortcut_cat_decide"))}</h3> <table class="shortcut-table svelte-h7bcrl"><thead class="sr-only svelte-h7bcrl"><tr class="svelte-h7bcrl"><th scope="col" class="svelte-h7bcrl">${escape_html(t("review.shortcut_col_key"))}</th><th scope="col" class="svelte-h7bcrl">${escape_html(t("review.shortcut_col_action"))}</th></tr></thead><tbody class="svelte-h7bcrl"><tr class="svelte-h7bcrl"><td class="shortcut-table__keys svelte-h7bcrl"><kbd class="shortcut-kbd svelte-h7bcrl">1</kbd></td><td class="svelte-h7bcrl">${escape_html(t("review.shortcut_decide_keep"))}</td></tr><tr class="svelte-h7bcrl"><td class="shortcut-table__keys svelte-h7bcrl"><kbd class="shortcut-kbd svelte-h7bcrl">2</kbd></td><td class="svelte-h7bcrl">${escape_html(t("review.shortcut_decide_not_dup"))}</td></tr><tr class="svelte-h7bcrl"><td class="shortcut-table__keys svelte-h7bcrl"><kbd class="shortcut-kbd svelte-h7bcrl">3</kbd></td><td class="svelte-h7bcrl">${escape_html(t("review.shortcut_decide_hold"))}</td></tr></tbody></table></section></div> <p class="shortcut-priority-note svelte-h7bcrl">${escape_html(t("review.shortcut_priority_note"))}</p> <div class="dlg__actions svelte-h7bcrl"><button type="button" class="btn btn--outline svelte-h7bcrl" data-initial-focus="">${escape_html(t("compare.close_btn"))}</button></div>`);
 				},
 				$$slots: { default: true }
 			});
@@ -1614,7 +1642,10 @@ function _page($$renderer, $$props) {
 					else $$renderer.push("<!--[-1-->");
 					$$renderer.push(`<!--]--></span></button>`);
 				}
-				$$renderer.push(`<!--]--></div> <div role="group" class="review__tabs review__tabs--status svelte-h7bcrl"${attr("aria-label", t("review.status_tabs_aria"))}><!--[-->`);
+				$$renderer.push(`<!--]--></div> <div role="group" class="review__tabs review__tabs--status svelte-h7bcrl"${attr("aria-label", t("review.status_tabs_aria"))}>`);
+				if (review === "ALL") $$renderer.push(`<!--[0--><button class="tab tab--small tab--current svelte-h7bcrl" type="button" aria-pressed="true" data-testid="review-tab-all"><span class="svelte-h7bcrl">${escape_html(t("review.status_all"))}</span></button>`);
+				else $$renderer.push("<!--[-1-->");
+				$$renderer.push(`<!--]--> <!--[-->`);
 				const each_array_1 = ensure_array_like(reviewTabs);
 				for (let $$index_1 = 0, $$length = each_array_1.length; $$index_1 < $$length; $$index_1++) {
 					let tab = each_array_1[$$index_1];
@@ -1702,10 +1733,13 @@ function _page($$renderer, $$props) {
 					total: formatNumber(total)
 				}))}</button>`);
 				else $$renderer.push("<!--[-1-->");
-				$$renderer.push(`<!--]--> <details class="review__more-filters svelte-h7bcrl"><summary${attr_class("btn btn--ghost review__more-toggle svelte-h7bcrl", void 0, { "review__chip--active": activeExtraFilterCount() > 0 })}>${escape_html(activeExtraFilterCount() > 0 ? t("review.more_filters_active", { count: formatNumber(activeExtraFilterCount()) }) : t("review.more_filters"))}</summary> <div class="review__more-panel svelte-h7bcrl"><button${attr_class("btn btn--ghost review__chip svelte-h7bcrl", void 0, { "review__chip--active": onlyWithSelected })} type="button"${attr("aria-pressed", onlyWithSelected)} data-testid="filter-only-selected"${attr("title", t("review.filter_only_selected_title"))}>${escape_html(t("review.filter_only_selected"))}</button> <button${attr_class("btn btn--ghost review__chip svelte-h7bcrl", void 0, { "review__chip--active": hideResolved })} type="button"${attr("aria-pressed", hideResolved)} data-testid="filter-hide-resolved"${attr("title", t("review.filter_hide_resolved_title"))}>${escape_html(t("review.filter_hide_resolved"))}</button> `);
-				if (displayedClusters().length > 0) $$renderer.push(`<!--[0--><button class="btn btn--ghost review__chip svelte-h7bcrl" type="button"${attr("disabled", bulkBusy || openingBulk, true)} data-testid="open-policy-bulk-cleanup"${attr("title", t("review.policy_cleanup_title"))}>${escape_html(t("review.policy_cleanup"))}</button>`);
-				else $$renderer.push("<!--[-1-->");
-				$$renderer.push(`<!--]--> <button class="btn btn--ghost review__chip svelte-h7bcrl" type="button" data-testid="export-csv"${attr("title", t("review.export_csv_title"))}>${escape_html(t("review.export_csv"))}</button></div></details></search>`);
+				$$renderer.push(`<!--]--> `);
+				if (displayedClusters().length > 0) {
+					$$renderer.push(`<!--[0--><button class="btn btn--outline review__policy-btn svelte-h7bcrl" type="button"${attr("disabled", bulkBusy || openingBulk, true)} data-testid="open-policy-bulk-cleanup"${attr("title", t("review.policy_cleanup_title"))}>`);
+					Icon($$renderer, { name: "sliders" });
+					$$renderer.push(`<!----> <span class="svelte-h7bcrl">${escape_html(t("review.policy_cleanup"))}</span></button>`);
+				} else $$renderer.push("<!--[-1-->");
+				$$renderer.push(`<!--]--> <details class="review__more-filters svelte-h7bcrl"${attr("open", moreFiltersOpen, true)}><summary${attr_class("btn btn--ghost review__more-toggle svelte-h7bcrl", void 0, { "review__chip--active": activeExtraFilterCount() > 0 })}>${escape_html(activeExtraFilterCount() > 0 ? t("review.more_filters_active", { count: formatNumber(activeExtraFilterCount()) }) : t("review.more_filters"))}</summary> <div class="review__more-panel svelte-h7bcrl"><button${attr_class("btn btn--ghost review__chip svelte-h7bcrl", void 0, { "review__chip--active": onlyWithSelected })} type="button"${attr("aria-pressed", onlyWithSelected)} data-testid="filter-only-selected"${attr("title", t("review.filter_only_selected_title"))}>${escape_html(t("review.filter_only_selected"))}</button> <button${attr_class("btn btn--ghost review__chip svelte-h7bcrl", void 0, { "review__chip--active": hideResolved })} type="button"${attr("aria-pressed", hideResolved)} data-testid="filter-hide-resolved"${attr("title", t("review.filter_hide_resolved_title"))}>${escape_html(t("review.filter_hide_resolved"))}</button> <button class="btn btn--ghost review__chip svelte-h7bcrl" type="button" data-testid="export-csv"${attr("title", t("review.export_csv_title"))}>${escape_html(t("review.export_csv"))}</button></div></details></search>`);
 			} else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--> `);
 			IntroOutroToggleBar($$renderer, { hiddenCount: hiddenIntroOutroCount() });
@@ -1765,10 +1799,10 @@ function _page($$renderer, $$props) {
 			}
 			$$renderer.push(`<!--]--></div> `);
 			if (bulkSelectedIds.size > 0) {
-				$$renderer.push(`<!--[0--><div class="bulk-bar svelte-h7bcrl" data-testid="bulk-action-bar"><span class="bulk-bar__count svelte-h7bcrl">${escape_html(t("review.bulk_count", { count: formatNumber(bulkSelectedIds.size) }))}</span> <button class="btn btn--ghost bulk-bar__clear svelte-h7bcrl" type="button"${attr("disabled", bulkBusy, true)}>${escape_html(t("review.bulk_deselect"))}</button> <button class="btn btn--outline svelte-h7bcrl" type="button"${attr("disabled", bulkBusy, true)} data-testid="bulk-decide-keep"${attr("title", t("review.bulk_keep_all_title"))}>${escape_html(t("review.bulk_keep_all"))}</button> <button class="btn btn--outline svelte-h7bcrl" type="button"${attr("disabled", bulkBusy, true)} data-testid="bulk-decide-not-dup"${attr("title", t("review.bulk_not_dup_title"))}>${escape_html(t("review.bulk_not_dup"))}</button> <button class="btn btn--outline svelte-h7bcrl" type="button"${attr("disabled", bulkBusy, true)} data-testid="bulk-decide-hold"${attr("title", t("review.bulk_hold_title"))}>${escape_html(t("review.bulk_hold"))}</button> `);
+				$$renderer.push(`<!--[0--><div class="bulk-bar svelte-h7bcrl" data-testid="bulk-action-bar"><span class="bulk-bar__count svelte-h7bcrl">${escape_html(t("review.bulk_count", { count: formatNumber(bulkSelectedIds.size) }))}</span> <span class="bulk-bar__scope svelte-h7bcrl" data-testid="bulk-shortcut-scope">${escape_html(t("review.bulk_shortcut_hint"))}</span> <button class="btn btn--ghost bulk-bar__clear svelte-h7bcrl" type="button"${attr("disabled", bulkBusy, true)}>${escape_html(t("review.bulk_deselect"))}</button> <button class="btn btn--outline svelte-h7bcrl" type="button"${attr("disabled", bulkBusy, true)} aria-keyshortcuts="1" data-testid="bulk-decide-keep"${attr("title", t("review.bulk_keep_all_title"))}>${escape_html(t("review.bulk_keep_all"))}<kbd class="bulk-bar__key svelte-h7bcrl" aria-hidden="true">1</kbd></button> <button class="btn btn--outline svelte-h7bcrl" type="button"${attr("disabled", bulkBusy, true)} aria-keyshortcuts="2" data-testid="bulk-decide-not-dup"${attr("title", t("review.bulk_not_dup_title"))}>${escape_html(t("review.bulk_not_dup"))}<kbd class="bulk-bar__key svelte-h7bcrl" aria-hidden="true">2</kbd></button> <button class="btn btn--outline svelte-h7bcrl" type="button"${attr("disabled", bulkBusy, true)} aria-keyshortcuts="3" data-testid="bulk-decide-hold"${attr("title", t("review.bulk_hold_title"))}>${escape_html(t("review.bulk_hold"))}<kbd class="bulk-bar__key svelte-h7bcrl" aria-hidden="true">3</kbd></button> `);
 				if (review !== "UNREVIEWED") $$renderer.push(`<!--[0--><button class="btn btn--ghost svelte-h7bcrl" type="button"${attr("disabled", bulkBusy, true)} data-testid="bulk-decide-unreviewed">${escape_html(t("review.bulk_unreviewed"))}</button>`);
 				else $$renderer.push("<!--[-1-->");
-				$$renderer.push(`<!--]--> <button class="btn btn--outline bulk-bar__cleanup svelte-h7bcrl" type="button"${attr("disabled", bulkBusy || openingBulk, true)} data-testid="bulk-delete-trash">${escape_html(t("review.bulk_open_dialog"))}</button></div>`);
+				$$renderer.push(`<!--]--> <button class="btn btn--outline bulk-bar__cleanup svelte-h7bcrl" type="button"${attr("disabled", bulkBusy || openingBulk, true)} aria-keyshortcuts="Delete Backspace" data-testid="bulk-delete-trash">${escape_html(t("review.bulk_open_dialog"))}<kbd class="bulk-bar__key svelte-h7bcrl" aria-hidden="true">Del</kbd></button></div>`);
 			} else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--></section> `);
 			if (selectedCluster) {
@@ -1790,6 +1824,7 @@ function _page($$renderer, $$props) {
 							onnextgroup: () => stepSelectedCluster(1),
 							hasPrevGroup: selectedDisplayedIndex() > 0,
 							hasNextGroup: selectedDisplayedIndex() >= 0 && selectedDisplayedIndex() + 1 < displayedClusters().length,
+							bulkSelectionCount: bulkSelectedIds.size,
 							singlePane: isSinglePane(),
 							resolveThumbnailUrl,
 							fetchThumbnail: loadThumbnail,

@@ -39,7 +39,7 @@ app/
 ## Development
 
 ### Prerequisites
-* **Node.js 24.14+** (or later LTS)
+* **Node.js 24.15+** (or later LTS)
 * **Rust 1.92+** (for building `dupesift-server`)
 
 ### Commands

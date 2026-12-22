@@ -1,0 +1,1 @@
+import{V as e,at as t,it as n}from"./ilz0i6fA.js";function r(r){let i=t(null),a=null;return{get component(){return e(i)},ensure:function(){return e(i)?Promise.resolve(e(i)):a||=r().then(e=>(n(i,e),e)).catch(e=>{throw a=null,e})}}}export{r as t};

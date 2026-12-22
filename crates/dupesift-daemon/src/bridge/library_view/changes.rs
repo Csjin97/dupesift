@@ -29,6 +29,7 @@ impl LibraryViewSnapshot {
         for row in &self.summaries {
             bytes += row.members.capacity() * size_of::<super::ClusterMemberDetail>()
                 + row.learned_grades.capacity() * size_of::<dupesift_ipc::LearnedPairGrade>()
+                + row.group_best.capacity() * size_of::<dupesift_ipc::GroupBest>()
                 + row.origin.as_ref().map_or(0, String::capacity);
             for member in &row.members {
                 let file = &member.file;

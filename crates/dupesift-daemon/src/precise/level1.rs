@@ -176,6 +176,54 @@ fn load_sequences(
     Ok(out)
 }
 
+type VerifyChunkData = (
+    HashMap<FileId, LearnedSequence>,
+    HashMap<FileId, AudioFingerprint>,
+    HashMap<FileId, f64>,
+);
+
+fn load_verify_chunk(
+    db: &Mutex<Database>,
+    model_id: &str,
+    files: &[FileId],
+) -> Result<VerifyChunkData> {
+    let (embedding_rows, signal_rows, preview_rows) = {
+        let guard = lock(db);
+        let embeddings = LearnedEmbeddingsRepo::new(guard.conn()).get_by_ids(files, model_id)?;
+        let signals = FingerprintSignalsRepo::new(guard.conn()).get_by_ids(files)?;
+        let previews =
+            dupesift_db::repo::FilesRepo::new(guard.conn()).list_active_previews_by_ids(files)?;
+        (embeddings, signals, previews)
+    };
+    let sequences = embedding_rows
+        .into_par_iter()
+        .map(|row| {
+            (
+                row.file_id,
+                LearnedSequence::from_int8(&row.blob, row.dims as usize, row.scale, row.phashes),
+            )
+        })
+        .collect();
+    let audio = signal_rows
+        .into_par_iter()
+        .filter_map(|signal| {
+            let fingerprint = signal
+                .audio_fingerprint
+                .as_deref()
+                .and_then(AudioFingerprint::decode)?;
+            Some((signal.file_id, fingerprint))
+        })
+        .collect();
+    let ratios = preview_rows
+        .into_iter()
+        .filter_map(|f| {
+            let r = f.resolution?;
+            (r.width > 0 && r.height > 0).then(|| (f.id, f64::from(r.width) / f64::from(r.height)))
+        })
+        .collect();
+    Ok((sequences, audio, ratios))
+}
+
 fn audio_evidence_from_map(
     audio: &HashMap<FileId, AudioFingerprint>,
     a: FileId,
@@ -904,45 +952,7 @@ pub(super) fn run_pass_with_revision_bumps(
         }
         let files: Vec<FileId> = chunk.iter().flat_map(|&((a, b), _)| [a, b]).collect();
         let read_started = Instant::now();
-        let (sequences, audio, ratios) = {
-            let guard = lock(db);
-            let sequences = LearnedEmbeddingsRepo::new(guard.conn())
-                .get_by_ids(&files, cfg.model_id)?
-                .into_iter()
-                .map(|row| {
-                    (
-                        row.file_id,
-                        LearnedSequence::from_int8(
-                            &row.blob,
-                            row.dims as usize,
-                            row.scale,
-                            row.phashes,
-                        ),
-                    )
-                })
-                .collect();
-            let audio = FingerprintSignalsRepo::new(guard.conn())
-                .get_by_ids(&files)?
-                .into_iter()
-                .filter_map(|signal| {
-                    let fingerprint = signal
-                        .audio_fingerprint
-                        .as_deref()
-                        .and_then(AudioFingerprint::decode)?;
-                    Some((signal.file_id, fingerprint))
-                })
-                .collect();
-            let ratios = dupesift_db::repo::FilesRepo::new(guard.conn())
-                .list_active_previews_by_ids(&files)?
-                .into_iter()
-                .filter_map(|f| {
-                    let r = f.resolution?;
-                    (r.width > 0 && r.height > 0)
-                        .then(|| (f.id, f64::from(r.width) / f64::from(r.height)))
-                })
-                .collect();
-            (sequences, audio, ratios)
-        };
+        let (sequences, audio, ratios) = load_verify_chunk(db, cfg.model_id, &files)?;
         add_elapsed_nanos(&verify_db_read_nanos, read_started);
         let mut rows: Vec<LearnedRelation> = chunk
             .par_iter()
@@ -1975,5 +1985,93 @@ mod tests {
             capped.pairs().iter().copied().collect::<Vec<_>>(),
             vec![(FileId(3), FileId(4))]
         );
+    }
+
+    #[test]
+    fn load_verify_chunk_decodes_outside_lock_with_identical_results() {
+        let db = Mutex::new(dupesift_db::open_in_memory().unwrap());
+        let (f1, f2, f3) = {
+            let guard = lock(&db);
+            let conn = guard.conn();
+            let f1 = add_file(conn, "/synth/a.mp4", &rows(1, 20), 10);
+            let f2 = add_file(conn, "/synth/b.mp4", &rows(2, 20), 10);
+            let f3 = add_file(conn, "/synth/c.mp4", &rows(3, 20), 10);
+            conn.execute(
+                "UPDATE files SET width_px = 1920, height_px = 1080 WHERE id = ?1",
+                [f1.0],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE files SET width_px = 0, height_px = 720 WHERE id = ?1",
+                [f2.0],
+            )
+            .unwrap();
+            let valid_audio = AudioFingerprint {
+                duration_ms: 3_000,
+                words: vec![0x1122_3344, 0x5566_7788, 0x99AA_BBCC],
+                valid: vec![true, true, true],
+            };
+            FingerprintSignalsRepo::new(conn)
+                .upsert(&dupesift_db::repo::FingerprintSignals {
+                    file_id: f1,
+                    edge_hash: 1,
+                    center_crop_phash: 2,
+                    audio_fingerprint: Some(valid_audio.encode()),
+                })
+                .unwrap();
+            FingerprintSignalsRepo::new(conn)
+                .upsert(&dupesift_db::repo::FingerprintSignals {
+                    file_id: f2,
+                    edge_hash: 3,
+                    center_crop_phash: 4,
+                    audio_fingerprint: Some(vec![0xFF, 0x00]),
+                })
+                .unwrap();
+            (f1, f2, f3)
+        };
+        let requested = [f1, f2, f1, f3];
+        let (sequences, audio, ratios) = load_verify_chunk(&db, MODEL_ID, &requested).unwrap();
+
+        let guard = lock(&db);
+        let expected_seqs: HashMap<FileId, LearnedSequence> =
+            LearnedEmbeddingsRepo::new(guard.conn())
+                .get_by_ids(&requested, MODEL_ID)
+                .unwrap()
+                .into_iter()
+                .map(|row| {
+                    (
+                        row.file_id,
+                        LearnedSequence::from_int8(
+                            &row.blob,
+                            row.dims as usize,
+                            row.scale,
+                            row.phashes,
+                        ),
+                    )
+                })
+                .collect();
+        assert_eq!(sequences.len(), expected_seqs.len());
+        for (id, want) in &expected_seqs {
+            let got = &sequences[id];
+            assert_eq!(got.len(), want.len());
+            assert_eq!(got.dims(), want.dims());
+            assert_eq!(got.has_phashes(), want.has_phashes());
+            assert_eq!(got.informative_bounds(), want.informative_bounds());
+            for i in 0..want.len() {
+                assert_eq!(
+                    got.cosine(i, got, i).to_bits(),
+                    got.cosine(i, want, i).to_bits()
+                );
+            }
+        }
+        assert_eq!(audio.len(), 1);
+        assert_eq!(
+            audio[&f1].words,
+            vec![0x1122_3344, 0x5566_7788, 0x99AA_BBCC]
+        );
+        assert!(!audio.contains_key(&f2));
+        assert!(!audio.contains_key(&f3));
+        assert_eq!(ratios.len(), 1);
+        assert_eq!(ratios[&f1].to_bits(), (1920.0_f64 / 1080.0).to_bits());
     }
 }

@@ -174,6 +174,15 @@ function form_field_invalid_name(_values) {
 	throw new Error("https://svelte.dev/e/kit/form_field_invalid_name");
 }
 /**
+* Form field `%name%` has too many missing array indexes
+* @param {{ "name": string }} _values
+* @returns {never}
+*/
+function form_field_too_many_gaps(_values) {
+	if (verbose) throw_error("form_field_too_many_gaps", `Form field \`${_values.name}\` has too many missing array indexes`, form_field_too_many_gaps);
+	throw new Error("https://svelte.dev/e/kit/form_field_too_many_gaps");
+}
+/**
 * Form contained a field that wasn't created with `form.fields.as(...)`: `%name%`
 * @param {{ "name": string }} _values
 * @returns {never}
@@ -532,9 +541,39 @@ function convert_formdata(form_id, data) {
 	}
 	return result;
 }
+/**
+* Browsers don't submit unchecked checkboxes, unselected radio buttons or disabled controls, so
+* indexed fields like `items[3].done` can leave gaps in arrays. To prevent a small request from
+* creating huge arrays — whose cost is paid by anything that iterates over them, like a schema
+* validator — the total number of gaps across all arrays in a submission is limited
+*/
+var MAX_GAPS = 1e3;
+/**
+* Throws if arrays in form data converted from `FormData` have too many gaps
+* @param {Record<string, any>} data
+*/
+function check_gaps(data) {
+	let gaps = 0;
+	/** @type {Array<[value: unknown, name: string]>} */
+	const stack = [[data, ""]];
+	while (stack.length > 0) {
+		const [value, name] = stack.pop();
+		if (Array.isArray(value)) {
+			const keys = Object.keys(value);
+			gaps += value.length - keys.length;
+			if (gaps > MAX_GAPS) form_field_too_many_gaps({ name });
+			for (const key of keys) stack.push([value[key], `${name}[${key}]`]);
+		} else if (value !== null && typeof value === "object") {
+			if (Object.getPrototypeOf(value) !== Object.prototype) continue;
+			for (const [key, entry] of Object.entries(value)) stack.push([entry, name === "" ? key : `${name}.${key}`]);
+		}
+	}
+}
 var BINARY_FORM_CONTENT_TYPE = "application/x-sveltekit-formdata";
 var BINARY_FORM_VERSION = 0;
 var HEADER_BYTES = 7;
+/** Smaller reads from the request body are combined until they reach this size */
+var MIN_CHUNK_SIZE = 16384;
 /**
 * @param {Request} request
 * @param {string} form_id
@@ -543,8 +582,10 @@ var HEADER_BYTES = 7;
 async function deserialize_binary_form(request, form_id) {
 	if (request.headers.get("content-type") !== "application/x-sveltekit-formdata") {
 		const form_data = await request.formData();
+		const data = convert_formdata(form_id, form_data);
+		check_gaps(data);
 		return {
-			data: convert_formdata(form_id, form_data),
+			data,
 			meta: {},
 			form_data
 		};
@@ -554,6 +595,33 @@ async function deserialize_binary_form(request, form_id) {
 	/** @type {Array<Promise<Uint8Array<ArrayBuffer> | undefined>>} */
 	const chunks = [];
 	/**
+	* Reads the next chunk, combining small reads so that the number of stored
+	* chunks is bounded by the body size rather than by how the body was split up
+	* @returns {Promise<Uint8Array<ArrayBuffer> | undefined>}
+	*/
+	async function read_chunk() {
+		const first = await reader.read();
+		if (first.done) return void 0;
+		if (first.value.byteLength >= MIN_CHUNK_SIZE) return first.value;
+		/** @type {Uint8Array<ArrayBuffer>[]} */
+		const parts = [first.value];
+		let size = first.value.byteLength;
+		while (size < MIN_CHUNK_SIZE) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			parts.push(value);
+			size += value.byteLength;
+		}
+		if (parts.length === 1) return parts[0];
+		const chunk = new Uint8Array(size);
+		let cursor = 0;
+		for (const part of parts) {
+			chunk.set(part, cursor);
+			cursor += part.byteLength;
+		}
+		return chunk;
+	}
+	/**
 	* @param {number} index
 	* @returns {Promise<Uint8Array<ArrayBuffer> | undefined>}
 	*/
@@ -562,7 +630,7 @@ async function deserialize_binary_form(request, form_id) {
 		let i = chunks.length;
 		while (i <= index) {
 			const previous = chunks[i - 1] ?? Promise.resolve(void 0);
-			chunks[i] = previous.then(() => reader.read()).then((chunk) => chunk.value);
+			chunks[i] = previous.then(read_chunk);
 			i++;
 		}
 		return chunks[index];
@@ -612,6 +680,8 @@ async function deserialize_binary_form(request, form_id) {
 	}
 	/** @type {Array<{ offset: number, size: number }>} */
 	const file_spans = [];
+	/** @type {unknown[][]} */
+	const arrays = [];
 	const [data, meta] = devalue.parse(text_decoder.decode(data_buffer), { File: ([name, type, size, last_modified, index]) => {
 		if (typeof name !== "string" || typeof type !== "string" || !Number.isSafeInteger(size) || size < 0 || !Number.isSafeInteger(last_modified) || !Number.isSafeInteger(index) || index < 0 || file_offsets === void 0) throw deserialize_error("invalid file metadata");
 		let offset = file_offsets[index];
@@ -625,7 +695,21 @@ async function deserialize_binary_form(request, form_id) {
 		return new Proxy(new LazyFile(name, type, size, last_modified, get_chunk, offset), { getPrototypeOf() {
 			return File.prototype;
 		} });
+	} }, { operations: {
+		createArray: (length) => {
+			const array = devalue.defaultParseOperations.createArray(length);
+			arrays.push(array);
+			return array;
+		},
+		createSparseArray: (length) => {
+			const array = devalue.defaultParseOperations.createSparseArray(length);
+			arrays.push(array);
+			return array;
+		}
 	} });
+	let gaps = 0;
+	for (const array of arrays) gaps += array.length - Object.keys(array).length;
+	if (gaps > MAX_GAPS) throw deserialize_error("too many missing array indexes");
 	file_spans.sort((a, b) => a.offset - b.offset || a.size - b.size);
 	for (let i = 1; i < file_spans.length; i++) {
 		const previous = file_spans[i - 1];
@@ -737,13 +821,17 @@ var LazyFile = class LazyFile {
 		return text_decoder.decode(await this.arrayBuffer());
 	}
 };
-var path_regex = /^[a-zA-Z_$]\w*(\.[a-zA-Z_$]\w*|\[\d+\])*$/;
+var path_regex = /^[a-zA-Z_$]\w*(\.[a-zA-Z_$]\w*|\[(?:0|[1-9]\d*)\])*$/;
+/** The largest valid array index */
+var MAX_ARRAY_INDEX = 2 ** 32 - 2;
 /**
 * @param {string} path
 */
 function split_path(path) {
 	if (!path_regex.test(path)) form_field_invalid_name({ name: path });
-	return path.split(/\.|\[|\]/).filter(Boolean);
+	const keys = path.split(/\.|\[|\]/).filter(Boolean);
+	if (keys.some((key) => /^\d/.test(key) && Number(key) > MAX_ARRAY_INDEX)) form_field_invalid_name({ name: path });
+	return keys;
 }
 /**
 * Check if a property key is dangerous and could lead to prototype pollution
@@ -802,12 +890,17 @@ function normalize_issue(issue, server = false) {
 	}
 	return normalized;
 }
+/** @type {WeakMap<InternalRemoteFormIssue[], Record<string, InternalRemoteFormIssue[]>>} */
+var flattened_issues = /* @__PURE__ */ new WeakMap();
 /**
 * @param {InternalRemoteFormIssue[]} issues
 */
 function flatten_issues(issues) {
+	const cached = flattened_issues.get(issues);
+	if (cached) return cached;
 	/** @type {Record<string, InternalRemoteFormIssue[]>} */
 	const result = Object.create(null);
+	flattened_issues.set(issues, result);
 	for (const issue of issues) {
 		(result.$ ??= []).push(issue);
 		let name = "";
@@ -1092,6 +1185,7 @@ function is_form_content_type(request) {
 }
 // node_modules/@sveltejs/kit/src/runtime/app/internal/transport.js
 /** @import { Transport } from '@sveltejs/kit/hooks' */
+/** @import { UnevalReplacer } from 'devalue' */
 /** @type {(thing: any) => string} */
 var uneval = () => {
 	throw new Error("");
@@ -1110,21 +1204,53 @@ var encoders = {};
 var decoders = {};
 var has_custom_transporters = false;
 /**
+* Whether we're running with `devalue` 5, which passes `uneval` replacers a nested
+* `uneval` and expects a string back, rather than the `js` tag `devalue` 6 passes.
+*
+* A server build can load the app's copy of `devalue` instead of ours, and
+* that copy is `devalue` 5 when the app has a version of Svelte older than 5.59.2.
+*
+* TODO remove once https://github.com/vitejs/vite/issues/24218 is fixed
+*/
+var is_devalue_5 = false;
+/**
+* Turns a value with a custom transporter into an `app.decode(...)` call
+* @type {UnevalReplacer}
+*/
+var replacer = (thing, js) => {
+	for (const key of Object.keys(encoders)) {
+		const encoded = encoders[key](thing);
+		if (encoded) return js`app.decode(${key}, ${encoded})`;
+	}
+};
+/**
+* The `devalue` 5 equivalent of `replacer`
+* @param {unknown} thing
+* @param {(value: any) => string} uneval
+*/
+function devalue_5_replacer(thing, uneval) {
+	for (const key of Object.keys(encoders)) {
+		const encoded = encoders[key](thing);
+		if (encoded) return `app.decode(${uneval(key)}, ${uneval(encoded)})`;
+	}
+}
+/**
 *
 * @param {Transport} transport
 */
 function init_transport(transport) {
 	const transporters = Object.entries(transport);
 	has_custom_transporters = transporters.length > 0;
-	/** @param {unknown} thing */
-	const replacer = (thing) => {
-		for (const key of Object.keys(transport)) {
-			const encoded = transport[key].encode(thing);
-			if (encoded) return `app.decode('${key}', ${devalue.uneval(encoded, replacer)})`;
-		}
-	};
 	encoders = Object.fromEntries(transporters.map(([k, v]) => [k, v.encode]));
 	decoders = Object.fromEntries(transporters.map(([k, v]) => [k, v.decode]));
+	devalue.uneval({}, (_, js) => {
+		try {
+			is_devalue_5 = typeof js(0) === "string";
+		} catch {
+			is_devalue_5 = false;
+		}
+	});
+	if (is_devalue_5) replacer = devalue_5_replacer;
 	uneval = (data) => devalue.uneval(data, replacer);
 	stringify = (data) => devalue.stringify(data, encoders);
 	parse = (data) => devalue.parse(data, decoders);
@@ -1552,7 +1678,7 @@ function is_prerendering(state) {
 * @param {Response} response
 */
 function with_version_header(response) {
-	response.headers.set("x-sveltekit-version", "1797832852922");
+	response.headers.set("x-sveltekit-version", "1797928850783");
 	return response;
 }
 /**
@@ -1951,13 +2077,21 @@ async function get_remote_function(id, manifest) {
 	}
 	const remotes = manifest.remotes;
 	if (!Object.hasOwn(remotes, hash)) return;
-	const module = await remotes[hash]();
+	const module = await with_request_store(null, () => remotes[hash]());
 	if (!Object.hasOwn(module.default, name)) return;
 	return {
 		fn: module.default[name],
 		name,
 		additional_args
 	};
+}
+/**
+* @param {RequestEvent} event
+* @param {string} type
+* @param {'GET' | 'POST'} method
+*/
+function check_method(event, type, method) {
+	if (event.request.method !== method) throw new SvelteKitError(405, "Method Not Allowed", `\`${type}\` functions must be invoked via ${method} request, not ${event.request.method}`);
 }
 /**
 * @param {RequestEvent} event
@@ -1972,7 +2106,8 @@ async function handle_remote_call_internal(event, state, id) {
 	const internals = fn.__;
 	event.tracing.current.setAttributes({
 		"sveltekit.remote.call.type": internals.type,
-		"sveltekit.remote.call.name": internals.name
+		"sveltekit.remote.call.name": internals.name,
+		"sveltekit.remote.call.file": internals.file
 	});
 	/** @type {HeadersInit | undefined} */
 	const headers = state.prerendering ? void 0 : { "cache-control": "private, no-store" };
@@ -1981,10 +2116,10 @@ async function handle_remote_call_internal(event, state, id) {
 		const data = {};
 		switch (internals.type) {
 			case "query_live":
-				if (event.request.method !== "GET") throw new SvelteKitError(405, "Method Not Allowed", `\`query.live\` functions must be invoked via GET request, not ${event.request.method}`);
+				check_method(event, "query.live", "GET");
 				return create_live_query_response(event, state, internals, parse_remote_arg(new URL(event.request.url).searchParams.get("payload")));
 			case "query_batch": {
-				if (event.request.method !== "POST") throw new SvelteKitError(405, "Method Not Allowed", `\`query.batch\` functions must be invoked via POST request, not ${event.request.method}`);
+				check_method(event, "query.batch", "POST");
 				/** @type {{ payloads: string[] }} */
 				const { payloads } = await event.request.json();
 				const args = await Promise.all(payloads.map((payload) => parse_remote_arg(payload)));
@@ -1995,7 +2130,7 @@ async function handle_remote_call_internal(event, state, id) {
 				break;
 			}
 			case "form": {
-				if (event.request.method !== "POST") throw new SvelteKitError(405, "Method Not Allowed", `\`form\` functions must be invoked via POST request, not ${event.request.method}`);
+				check_method(event, "form", "POST");
 				if (!is_form_content_type(event.request)) throw new SvelteKitError(415, "Unsupported Media Type", `\`form\` functions expect form-encoded data — received ${event.request.headers.get("content-type")}`);
 				const { data: input, meta, form_data } = await deserialize_binary_form(event.request, internals.id);
 				state.remote.requested = create_requested_map(meta.remote_refreshes);
@@ -2015,6 +2150,7 @@ async function handle_remote_call_internal(event, state, id) {
 				break;
 			}
 			case "command": {
+				check_method(event, "command", "POST");
 				/** @type {{ payload: string, refreshes?: string[] }} */
 				const { payload, refreshes } = await event.request.json();
 				state.remote.requested = create_requested_map(refreshes);
@@ -2029,12 +2165,14 @@ async function handle_remote_call_internal(event, state, id) {
 				break;
 			}
 			case "prerender":
+				check_method(event, "prerender", "GET");
 				data._ = await with_request_store({
 					event,
 					state
 				}, () => fn(parse_remote_arg(additional_args)));
 				break;
 			case "query": {
+				check_method(event, "query", "GET");
 				const payload = new URL(event.request.url).searchParams.get("payload");
 				data._ = await with_request_store({
 					event,
@@ -2132,12 +2270,15 @@ async function collect_remote_data(data, event, state) {
 	return data;
 }
 /**
-* @param {string[] | undefined} refreshes
+* @param {unknown} refreshes
 */
 function create_requested_map(refreshes) {
 	/** @type {Map<string, Set<string>>} */
 	const requested = /* @__PURE__ */ new Map();
-	for (const key of refreshes ?? []) {
+	if (refreshes === void 0) return requested;
+	if (!Array.isArray(refreshes)) throw new SvelteKitError(400, "Bad Request", "Invalid refreshes");
+	for (const key of refreshes) {
+		if (typeof key !== "string" || !key.includes("/")) throw new SvelteKitError(400, "Bad Request", "Invalid refreshes");
 		const parts = split_remote_key(key);
 		const existing = requested.get(parts.id);
 		if (existing) existing.add(parts.payload);
@@ -2235,8 +2376,15 @@ var relative = cwd ? (file) => path.relative(cwd, file) : (file) => file;
 */
 var fix_stack_trace = (error) => {
 	if (!error.stack || !fs) return;
+	let header;
+	try {
+		header = Error.prototype.toString.call(error);
+	} catch {
+		return;
+	}
+	if (!error.stack.startsWith(header + "\n")) return;
 	let end = 0;
-	set_error_stack(error, error.stack.split("\n").map((line, i) => {
+	const frames = error.stack.slice(header.length + 1).split("\n").map((line, i) => {
 		const match = line.match(/^ {4}at.+(file:\/\/\/.*):(\d+):(\d+)(\)?)$/);
 		if (!match) {
 			if (!line.includes("node:internal/")) end = i + 1;
@@ -2252,7 +2400,8 @@ var fix_stack_trace = (error) => {
 		}
 		if (traced) return `${line.replace(match[1], relative(file))} [${traced.file}]`;
 		return line;
-	}).slice(0, end).join("\n"));
+	}).slice(0, end);
+	set_error_stack(error, [header, ...frames].join("\n"));
 };
 /**
 * Override the implementation of fix_stack_trace (for using during dev)
@@ -2271,6 +2420,10 @@ function get_source_map(file) {
 	try {
 		let source;
 		let directory = path.dirname(file);
+		if (!is_file(file)) {
+			source_maps.set(file, null);
+			return null;
+		}
 		const code = fs.readFileSync(file, "utf8");
 		const url = Array.from(code.matchAll(/\/\/[#@]\s*sourceMappingURL=(\S+)/g)).at(-1)?.[1];
 		if (url?.startsWith("data:")) {
@@ -2280,7 +2433,7 @@ function get_source_map(file) {
 			source = metadata.endsWith(";base64") ? Buffer.from(data, "base64").toString() : decodeURIComponent(data);
 		} else {
 			const map_file = url ? path.resolve(path.dirname(file), decodeURIComponent(url)) : `${file}.map`;
-			if (fs.existsSync(map_file)) {
+			if (is_file(map_file)) {
 				directory = path.dirname(map_file);
 				source = fs.readFileSync(map_file, "utf8");
 			}
@@ -2296,6 +2449,13 @@ function get_source_map(file) {
 	} catch {}
 	source_maps.set(file, null);
 	return null;
+}
+/**
+* @param {string} file
+* @returns {boolean}
+*/
+function is_file(file) {
+	return fs.statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
 }
 /**
 *
@@ -2359,6 +2519,17 @@ function set_manifest(value) {
 	manifest = value;
 }
 /**
+* The headers of a response for a server asset. Its type is left out when unknown
+* @param {string} file
+*/
+function server_asset_headers(file) {
+	/** @type {Record<string, string>} */
+	const headers = { "Content-Length": "" + manifest.server_assets[file] };
+	const type = manifest.mime_types[file.slice(file.lastIndexOf("."))];
+	if (type) headers["Content-Type"] = type;
+	return headers;
+}
+/**
 * @param {ServerHooks} value
 */
 function set_hooks(value) {
@@ -2411,6 +2582,6 @@ async function format_response(status, request, manifest) {
 	} else log += `${request.method} ${requested}`;
 	return log;
 }
-export { create_field_proxy as $, IN_WEBCONTAINER as A, TRAILING_SLASH_PARAM as B, method_not_allowed as C, text_encoder as Ct, with_version_header as D, enable_verbose_errors as Dt, throw_devalue_error as E, set_assets as Et, default_handle_error as F, encoders as G, fetch_cache_url as H, handle_error_and_jsonify as I, parse as J, has_custom_transporters as K, get_status as L, PAGE_METHODS as M, REROUTED_URL_HEADER as N, BODY_DEPENDENT_METHODS as O, SVELTE_KIT_ASSETS as P, negotiate as Q, normalize_error as R, is_prerendering as S, stream_text as St, serialize_uses as T, assets as Tt, parse_remote_arg as U, create_remote_key as V, stringify_remote_arg as W, uneval as X, stringify as Y, is_form_content_type as Z, is_action_json_request as _, has_data_suffix as _t, set_hooks as a, split_path as at, get_node_type as b, strip_resolution_suffix as bt, set_fix_stack_trace as c, make_trackable as ct, get_remote_id as d, resolve as dt, deep_set as et, handle_remote_call as f, find_route as ft, handle_action_request as g, add_resolution_suffix as gt, handle_action_json_request as h, add_data_suffix as ht, read_implementation as i, parse_form_key as it, MUTATIVE_METHODS as j, ENDPOINT_METHODS as k, collect_remote_data as l, normalize_path as lt, action_json_redirect as m, invalid_export_location as mt, hooks as n, group_formdata as nt, set_manifest as o, decode_pathname as ot, handle_remote_form_post as p, invalid_export as pt, init_transport as q, manifest as r, normalize_issue as rt, set_read_implementation as s, disable_search as st, format_response as t, flatten_issues as tt, get_remote_action as u, relative_pathname as ut, is_action_request as v, has_resolution_suffix as vt, redirect_response as w, app_dir as wt, has_prerendered_path as x, base64_encode as xt, uneval_action_response as y, strip_data_suffix as yt, INVALIDATED_PARAM as z };
+export { uneval as $, ENDPOINT_METHODS as A, set_assets as At, INVALIDATED_PARAM as B, is_prerendering as C, strip_data_suffix as Ct, throw_devalue_error as D, text_encoder as Dt, serialize_uses as E, stream_text as Et, SVELTE_KIT_ASSETS as F, stringify_remote_arg as G, create_remote_key as H, default_handle_error as I, init_transport as J, encoders as K, handle_error_and_jsonify as L, MUTATIVE_METHODS as M, PAGE_METHODS as N, with_version_header as O, app_dir as Ot, REROUTED_URL_HEADER as P, stringify as Q, get_status as R, has_prerendered_path as S, has_resolution_suffix as St, redirect_response as T, base64_encode as Tt, fetch_cache_url as U, TRAILING_SLASH_PARAM as V, parse_remote_arg as W, parse as X, is_devalue_5 as Y, replacer as Z, handle_action_request as _, invalid_export as _t, server_asset_headers as a, flatten_issues as at, uneval_action_response as b, add_resolution_suffix as bt, set_read_implementation as c, parse_form_key as ct, get_remote_action as d, disable_search as dt, is_form_content_type as et, get_remote_id as f, make_trackable as ft, handle_action_json_request as g, find_route as gt, action_json_redirect as h, resolve as ht, read_implementation as i, deep_set as it, IN_WEBCONTAINER as j, enable_verbose_errors as jt, BODY_DEPENDENT_METHODS as k, assets as kt, set_fix_stack_trace as l, split_path as lt, handle_remote_form_post as m, relative_pathname as mt, hooks as n, negotiate as nt, set_hooks as o, group_formdata as ot, handle_remote_call as p, normalize_path as pt, has_custom_transporters as q, manifest as r, create_field_proxy as rt, set_manifest as s, normalize_issue as st, format_response as t, matches_content_type as tt, collect_remote_data as u, decode_pathname as ut, is_action_json_request as v, invalid_export_location as vt, method_not_allowed as w, strip_resolution_suffix as wt, get_node_type as x, has_data_suffix as xt, is_action_request as y, add_data_suffix as yt, normalize_error as z };
 
 //# sourceMappingURL=internal.js.map

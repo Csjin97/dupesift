@@ -80,28 +80,22 @@ describe("describeRelation", () => {
 });
 
 describe("keepReason", () => {
-  it("does not claim a server archival pick has the highest specs when it does not", () => {
-    const best = file({ fileId: 1 });
-    for (const other of [
-      file({ fileId: 2, width: 3840, height: 2160 }),
-      file({ fileId: 2, bitrateBps: 9_000_000 }),
-    ]) {
-      expect(keepReason(best, [other], "archival")).toContain("원본에 더 가까운");
-    }
-  });
-
-  it("names the first criterion that separated the recommended copy", () => {
-    const best = file({ fileId: 1 });
-    expect(keepReason(best, [file({ fileId: 2, width: 1280, height: 720 })], "archival")).toBe(
-      "다른 사본보다 해상도가 높습니다.",
-    );
-    expect(keepReason(best, [file({ fileId: 2, bitrateBps: 2_000_000 })], "archival")).toBe(
-      "해상도가 같고 비트레이트가 더 높습니다.",
-    );
-    expect(keepReason(file({ fileId: 1, sizeBytes: 10 }), [file({ fileId: 2 })], "min_size")).toBe(
-      "다른 사본보다 용량이 작습니다.",
-    );
-    expect(keepReason(best, [file({ fileId: 2 })], "archival")).toContain("사양이 같아");
+  it("formats every server BestCopyReason accurately per mode", () => {
+    const best = file({ fileId: 1, codec: "h265" });
+    expect(keepReason("single_copy", "archival", best)).toBe("남은 사본이 하나뿐입니다.");
+    expect(keepReason("likely_original", "archival", best)).toContain("원본에 더 가까운");
+    expect(keepReason("pixels", "archival", best)).toBe("다른 사본보다 해상도가 높습니다.");
+    expect(keepReason("encoder", "archival", best)).toContain("재인코딩 흔적이 없는");
+    expect(keepReason("encoder", "compatible", best)).toContain("H.264·MP4");
+    expect(keepReason("sharpness", "archival", best)).toContain("선명도");
+    expect(keepReason("dct", "archival", best)).toContain("디테일");
+    expect(keepReason("bpp", "archival", best)).toContain("BPP");
+    expect(keepReason("bitrate", "archival", best)).toBe("해상도가 같고 비트레이트가 더 높습니다.");
+    expect(keepReason("bitrate", "space_saving", best)).toContain("h265");
+    expect(keepReason("size", "archival", best)).toContain("용량이 더 큽니다");
+    expect(keepReason("size", "min_size", best)).toBe("다른 사본보다 용량이 작습니다.");
+    expect(keepReason("id", "archival", best)).toContain("사양이 같아");
+    expect(keepReason("id", "min_size", best)).toContain("용량이 같아");
   });
 });
 

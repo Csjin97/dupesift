@@ -77,17 +77,39 @@ describe("memberTrustLevels", () => {
 });
 
 describe("clusterAsGroup", () => {
-  it("projects a cluster onto the DuplicateGroup shape", () => {
+  it("projects a cluster onto the DuplicateGroup shape including representative groupBest", () => {
+    const repBest = {
+      groupId: 5,
+      byMode: {
+        archival: 3,
+        space_saving: 3,
+        max_quality: 3,
+        min_size: 4,
+        compatible: 3,
+        max_resolution: 3,
+      },
+      reasonByMode: {
+        archival: "pixels" as const,
+        space_saving: "pixels" as const,
+        max_quality: "pixels" as const,
+        min_size: "size" as const,
+        compatible: "pixels" as const,
+        max_resolution: "pixels" as const,
+      },
+    };
     const cluster: ContentCluster = {
       clusterId: 5,
       representativeTrust: "EXACT",
       bestFileId: 3,
+      groupBest: [repBest],
       members: [trustMember(3, "EXACT", 5), trustMember(4, "EXACT", 5)],
     };
     const projected = clusterAsGroup(cluster);
     expect(projected.groupId).toBe(cluster.clusterId);
     expect(projected.trust).toBe("EXACT");
     expect(projected.bestFileId).toBe(3);
+    expect(projected.bestByMode).toEqual(repBest.byMode);
+    expect(projected.reasonByMode).toEqual(repBest.reasonByMode);
     expect(projected.members).toBe(cluster.members);
   });
 });
@@ -242,7 +264,7 @@ describe("clustersEqual", () => {
     expect(clustersEqual([cluster(1)], [cluster(1), cluster(2)])).toBe(false);
   });
 
-  it("is false when a cluster's id, trust, best copy, or intro/outro flag differs", () => {
+  it("is false when a cluster's id, trust, best copy, intro/outro flag, or groupBest differs", () => {
     const base = cluster(1);
     expect(clustersEqual([base], [{ ...base, clusterId: 2 }])).toBe(false);
     expect(
@@ -250,6 +272,19 @@ describe("clustersEqual", () => {
     ).toBe(false);
     expect(clustersEqual([base], [{ ...base, bestFileId: 1 }])).toBe(false);
     expect(clustersEqual([base], [{ ...base, introOutro: true }])).toBe(false);
+    expect(
+      clustersEqual(
+        [base],
+        [{
+          ...base,
+          groupBest: [{
+            groupId: 1,
+            byMode: { archival: 1, space_saving: 1, max_quality: 1, min_size: 1, compatible: 1, max_resolution: 1 },
+            reasonByMode: { archival: "id", space_saving: "id", max_quality: "id", min_size: "id", compatible: "id", max_resolution: "id" },
+          }],
+        }],
+      ),
+    ).toBe(false);
   });
 
   it("is false when member order differs (a real reorder must not be swallowed)", () => {

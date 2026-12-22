@@ -4,9 +4,9 @@ import { t as DataFreshness } from "../../../../chunks/DataFreshness.js";
 import "../../../../chunks/index-server.js";
 import { t as createCopyFeedback } from "../../../../chunks/copyFeedback.svelte.js";
 import { t as delayedFlag } from "../../../../chunks/delayed-flag.svelte.js";
-import { n as Icon, t as createLazyComponent } from "../../../../chunks/lazy-component.svelte.js";
-import { D as forceRescanDirectory, S as dataSource, b as sparklinePath, c as isFolderScanning, d as lastPassLabel, f as partialFailedTotal, h as partialSkippedTotal, i as dashboardPercent, l as isPassOpen, m as partialSkippedBreakdown, n as ProgressHistory, p as partialOutstanding, s as formatRelativeActivity, t as EtaEstimator, u as isScanning, v as remaining, x as totalTasks } from "../../../../chunks/progress.js";
+import { O as forceRescanDirectory, S as dataSource, b as sparklinePath, c as isFolderScanning, d as lastPassLabel, f as partialFailedTotal, h as partialSkippedTotal, i as dashboardPercent, l as isPassOpen, m as partialSkippedBreakdown, n as ProgressHistory, p as partialOutstanding, s as formatRelativeActivity, t as EtaEstimator, u as isScanning, v as remaining, w as Icon, x as totalTasks } from "../../../../chunks/progress.js";
 import { r as loadMissingHoldsDialog } from "../../../../chunks/lazy-shell.js";
+import { t as createLazyComponent } from "../../../../chunks/lazy-component.svelte.js";
 import "../../../../chunks/settingsStore.svelte.js";
 import { t as progressStore } from "../../../../chunks/progressStore.svelte.js";
 // src/lib/components/FailureAccordion.svelte
@@ -466,7 +466,7 @@ function _page($$renderer, $$props) {
 			$$renderer.push(`<!--]--> <div class="dash__hero-foot svelte-1tyszyy">`);
 			if (view().runState === "running" || view().runState === "paused") $$renderer.push(`<!--[0--><p class="dash__caption dash__stop-hint svelte-1tyszyy">${escape_html(t("dashboard.stop_hint"))}</p>`);
 			else $$renderer.push("<!--[-1-->");
-			$$renderer.push(`<!--]--> <div class="dash__tools svelte-1tyszyy"><label class="dash__poll svelte-1tyszyy"><span>${escape_html(t("dashboard.poll_interval"))}</span> `);
+			$$renderer.push(`<!--]--> <div class="dash__tools svelte-1tyszyy"><div class="dash__tools-poll svelte-1tyszyy"><label class="dash__poll svelte-1tyszyy"><span>${escape_html(t("dashboard.poll_interval"))}</span> `);
 			$$renderer.select({
 				value: pollMs === null ? "auto" : String(pollMs),
 				onchange: onPollChange,
@@ -483,7 +483,7 @@ function _page($$renderer, $$props) {
 				}
 				$$renderer.push(`<!--]-->`);
 			}, "svelte-1tyszyy");
-			$$renderer.push(`</label> <button class="btn btn--ghost" type="button"${attr("disabled", refreshing, true)}${attr("aria-busy", refreshing)}>${escape_html(t("dashboard.btn_refresh"))}</button> `);
+			$$renderer.push(`</label> <button class="btn btn--ghost" type="button"${attr("disabled", refreshing, true)}${attr("aria-busy", refreshing)}>${escape_html(t("dashboard.btn_refresh"))}</button></div> <div class="dash__tools-run svelte-1tyszyy">`);
 			if (view().runState === "running") $$renderer.push(`<!--[0--><button class="btn btn--outline" type="button"${attr("disabled", controlBusy(), true)}${attr("aria-busy", false)}>${escape_html(t("dashboard.btn_pause"))}</button>`);
 			else {
 				$$renderer.push("<!--[-1-->");
@@ -491,21 +491,34 @@ function _page($$renderer, $$props) {
 				$$renderer.push("<!--[-1-->");
 				$$renderer.push(`<!--]-->`);
 			}
-			$$renderer.push(`<!--]--> <button class="btn btn--ghost" type="button"${attr("disabled", snapshot() === null || controlBusy() || view().runState === "idle" || view().runState === "stopping", true)}${attr("aria-busy", false)}>${escape_html(t("dashboard.btn_stop_all"))}</button></div></div></header> <section class="panel dash__queue svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.panel_queue"))}</h2> <div class="dash__tiles svelte-1tyszyy"><!--[-->`);
+			$$renderer.push(`<!--]--> <button class="btn btn--ghost dash__stop-btn svelte-1tyszyy" type="button"${attr("disabled", snapshot() === null || controlBusy() || view().runState === "idle" || view().runState === "stopping", true)}${attr("aria-busy", false)}>${escape_html(t("dashboard.btn_stop_all"))}</button></div></div></div></header> <section class="panel dash__queue svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.panel_queue"))}</h2> <div class="dash__tiles svelte-1tyszyy"><!--[-->`);
 			const each_array_1 = ensure_array_like(tiles());
 			for (let $$index_1 = 0, $$length = each_array_1.length; $$index_1 < $$length; $$index_1++) {
 				let tile = each_array_1[$$index_1];
-				$$renderer.push(`<div${attr_class(`tile tile--${stringify(tile.key)}`, "svelte-1tyszyy", {
-					"tile--alert": tile.alert,
-					"tile--nonzero": tile.value > 0
-				})}${attr("data-testid", `dashboard-tile-${stringify(tile.key)}`)}>`);
-				Icon($$renderer, {
-					name: tile.icon,
-					class: "tile__icon"
-				});
-				$$renderer.push(`<!----><span class="tile__label svelte-1tyszyy">${escape_html(tile.label)}</span><p class="tile__value svelte-1tyszyy">${escape_html(formatNumber(tile.value))}</p></div>`);
+				if (tile.key === "failed" && tile.value > 0) {
+					$$renderer.push(`<!--[0--><button type="button"${attr_class(`tile tile--${stringify(tile.key)} tile--action`, "svelte-1tyszyy", {
+						"tile--alert": tile.alert,
+						"tile--nonzero": tile.value > 0
+					})} aria-controls="dashboard-failures"${attr("aria-expanded", failuresOpen)}${attr("title", t("dashboard.tile_failed_jump_title"))}${attr("data-testid", `dashboard-tile-${stringify(tile.key)}`)}>`);
+					Icon($$renderer, {
+						name: tile.icon,
+						class: "tile__icon"
+					});
+					$$renderer.push(`<!----> <span class="tile__label svelte-1tyszyy">${escape_html(tile.label)}</span> <span class="tile__value svelte-1tyszyy">${escape_html(formatNumber(tile.value))}</span> <span class="tile__jump svelte-1tyszyy">${escape_html(t("dashboard.tile_failed_view_hint"))}</span></button>`);
+				} else {
+					$$renderer.push(`<!--[-1--><div${attr_class(`tile tile--${stringify(tile.key)}`, "svelte-1tyszyy", {
+						"tile--alert": tile.alert,
+						"tile--nonzero": tile.value > 0
+					})}${attr("data-testid", `dashboard-tile-${stringify(tile.key)}`)}>`);
+					Icon($$renderer, {
+						name: tile.icon,
+						class: "tile__icon"
+					});
+					$$renderer.push(`<!----> <span class="tile__label svelte-1tyszyy">${escape_html(tile.label)}</span> <span class="tile__value svelte-1tyszyy">${escape_html(formatNumber(tile.value))}</span></div>`);
+				}
+				$$renderer.push(`<!--]-->`);
 			}
-			$$renderer.push(`<!--]--></div> <div class="dash__queue-foot svelte-1tyszyy"><div class="dash__queue-reclaim svelte-1tyszyy"><span class="dash__queue-reclaim-label svelte-1tyszyy">${escape_html(t("dashboard.panel_reclaimable"))}</span> <strong class="dash__queue-reclaim-val num-unit svelte-1tyszyy" data-testid="dashboard-reclaimable">${escape_html(formatBytes(reclaimable))}</strong></div> <a class="panel__link svelte-1tyszyy" href="/">${escape_html(t("dashboard.goto_review"))}</a></div></section></div> `);
+			$$renderer.push(`<!--]--></div> <div class="dash__queue-foot svelte-1tyszyy"><div class="dash__queue-reclaim svelte-1tyszyy"><span class="dash__queue-reclaim-label svelte-1tyszyy">${escape_html(t("dashboard.panel_reclaimable"))}</span> <strong class="dash__queue-reclaim-val num-unit svelte-1tyszyy" data-testid="dashboard-reclaimable">${escape_html(formatBytes(reclaimable))}</strong></div> <a class="panel__link svelte-1tyszyy" href="/">${escape_html(t("dashboard.goto_review"))}</a></div></section></div> <div id="dashboard-failures">`);
 			FailureAccordion($$renderer, {
 				tasks: failedTasks,
 				loading: failuresLoading,
@@ -522,7 +535,7 @@ function _page($$renderer, $$props) {
 				open: failuresOpen,
 				ontoggle: () => void toggleFailures()
 			});
-			$$renderer.push(`<!----> `);
+			$$renderer.push(`<!----></div> `);
 			if (folders.length > 0) {
 				$$renderer.push(`<!--[0--><section class="panel folders svelte-1tyszyy" data-testid="dashboard-folders"><div class="folders__head svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.folders_title", { count: folders.length }))}</h2> <button class="chip-btn" type="button"${attr("disabled", addingFolder, true)}>${escape_html(t("dashboard.folders_add"))}</button></div> `);
 				$$renderer.push("<!--[-1-->");
@@ -537,7 +550,7 @@ function _page($$renderer, $$props) {
 				}
 				$$renderer.push(`<!--]--></dl></section>`);
 			} else $$renderer.push("<!--[-1-->");
-			$$renderer.push(`<!--]--> <div class="dash__grid svelte-1tyszyy"><section class="panel svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.panel_throughput"))}</h2><p class="panel__value svelte-1tyszyy" data-testid="dashboard-speed">${escape_html(speedText())}</p>`);
+			$$renderer.push(`<!--]--> <div class="dash__grid svelte-1tyszyy"><section class="panel svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.panel_throughput"))}</h2><p${attr_class("panel__value svelte-1tyszyy", void 0, { "panel__value--text": true })} data-testid="dashboard-speed">${escape_html(speedText())}</p>`);
 			ProgressSparkline($$renderer, {
 				values: throughput,
 				width: 480,

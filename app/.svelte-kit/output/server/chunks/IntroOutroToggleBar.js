@@ -1,6 +1,6 @@
 import { f as attr, g as escape_html, i as derived, l as stringify, t as attr_class } from "./server2.js";
 import { E as trustShortLabel, T as trustLabel, g as formatByteMagnitude, m as fileName, o as t, r as formatNumber, v as formatDuration, w as trustClass } from "./i18n.js";
-import { C as effectiveBitrate, S as compatibilityScore, T as pixelCount, b as shouldShowIntroOutroBar, x as codecEfficiency } from "./safe-delete.js";
+import { b as shouldShowIntroOutroBar } from "./safe-delete.js";
 // src/lib/components/TrustBadge.svelte
 function TrustBadge($$renderer, $$props) {
 	$$renderer.component(($$renderer) => {
@@ -76,19 +76,19 @@ function describePartial(group, overlaps) {
 		})
 	};
 }
-function keepReason(best, others, mode) {
-	if (others.length === 0) return t("relation.keep_single_copy");
-	if (mode === "min_size") return others.every((o) => o.sizeBytes > best.sizeBytes) ? t("relation.keep_smaller_size") : t("relation.keep_first_found_size");
-	if (mode === "archival" && others.some((o) => pixelCount(o) > pixelCount(best) || pixelCount(o) === pixelCount(best) && o.bitrateBps > best.bitrateBps)) return t("relation.keep_likely_original");
-	if (others.every((o) => pixelCount(o) < pixelCount(best))) return t("relation.keep_higher_res");
-	if (others.some((o) => pixelCount(o) !== pixelCount(best))) return t("relation.keep_highest_res_candidate");
-	if (mode === "compatible" && others.every((o) => compatibilityScore(o) < compatibilityScore(best))) return t("relation.keep_compatible");
-	if (others.every((o) => effectiveBitrate(o, mode) < effectiveBitrate(best, mode))) return effectiveBitrate(best, mode) === best.bitrateBps ? t("relation.keep_higher_bitrate") : t("relation.keep_higher_effective_bitrate", { codec: codecLabel(best) });
-	if (others.every((o) => o.sizeBytes < best.sizeBytes)) return t("relation.keep_larger_size");
-	return t("relation.keep_first_found_specs");
-}
-function codecLabel(file) {
-	return codecEfficiency(file.codec) > 200 ? file.codec ?? t("relation.codec_unknown") : t("relation.codec_h264_or_lower");
+function keepReason(reason, mode, best) {
+	switch (reason) {
+		case "single_copy": return t("relation.keep_single_copy");
+		case "likely_original": return t("relation.keep_likely_original");
+		case "pixels": return t("relation.keep_higher_res");
+		case "encoder": return mode === "compatible" ? t("relation.keep_compatible") : t("relation.keep_original_encoder");
+		case "sharpness": return t("relation.keep_higher_sharpness");
+		case "dct": return t("relation.keep_higher_dct");
+		case "bpp": return t("relation.keep_higher_bpp");
+		case "bitrate": return mode === "space_saving" || mode === "max_quality" ? t("relation.keep_higher_effective_bitrate", { codec: best?.codec || t("relation.codec_unknown") }) : t("relation.keep_higher_bitrate");
+		case "size": return mode === "min_size" ? t("relation.keep_smaller_size") : t("relation.keep_larger_size");
+		case "id": return mode === "min_size" ? t("relation.keep_first_found_size") : t("relation.keep_first_found_specs");
+	}
 }
 var DURATION_TOLERANCE_MS = 1e3;
 function differingSpecs(members, folderOf) {

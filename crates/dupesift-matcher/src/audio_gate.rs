@@ -1847,7 +1847,8 @@ mod tests {
             FingerprintsRepo::new(db.conn())
                 .upsert(&Fingerprint {
                     file_id,
-                    tier1_global: format::encode_tier1(&tier1).expect("encode tier1"),
+                    tier1_global: format::encode_tier1_with_crops(&tier1, None)
+                        .expect("encode tier1"),
                     tier2_temporal: Some(format::encode_tier2(&scenes).expect("encode tier2")),
                     format_version: u32::from(FORMAT_VERSION),
                     created_at: 0,

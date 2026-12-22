@@ -1,15 +1,14 @@
 import { a as ensure_array_like, f as attr, g as escape_html, h as run, i as derived, l as stringify, n as attr_style, r as bind_props, s as props_id, t as attr_class } from "./server2.js";
 import { t as ModalDialog } from "./ModalDialog.js";
 import { t as DeleteModeSelect } from "./DeleteModeSelect.js";
-import { C as splitFileName, S as shortParentDir, _ as formatBytes, b as parentDir, f as errorStore, h as formatBitrate, m as fileName, o as t, p as normalizeError, r as formatNumber, v as formatDuration, y as formatResolution } from "./i18n.js";
-import { E as resolveAllModeBestIds, a as defaultClusterSelection, c as deleteModeConfirmLabel, g as memberTrustLevels, n as assessDeletion, o as defaultSelection, s as deleteModeActionLabel, t as assessClusterDeletion, w as membersByQuality } from "./safe-delete.js";
-import { n as Icon } from "./lazy-component.svelte.js";
+import { C as splitFileName, S as shortParentDir, _ as formatBytes, b as parentDir, h as formatBitrate, m as fileName, o as t, p as normalizeError, r as formatNumber, v as formatDuration, y as formatResolution } from "./i18n.js";
+import { S as resolveAllModeBestIds, a as defaultClusterSelection, c as deleteModeConfirmLabel, g as memberTrustLevels, n as assessDeletion, o as defaultSelection, s as deleteModeActionLabel, t as assessClusterDeletion, x as membersByQuality } from "./safe-delete.js";
+import { w as Icon, z as rejectMessage } from "./progress.js";
 import { a as differingSpecs, i as describeRelation, n as introOutroVisibilityStore, o as keepReason, r as computeSpecDiff, s as TrustBadge, t as IntroOutroToggleBar } from "./IntroOutroToggleBar.js";
 import { r as Thumbnail } from "./delete-execution.js";
-import { R as rejectMessage } from "./progress.js";
 import "./index-server.js";
 import { t as createCopyFeedback } from "./copyFeedback.svelte.js";
-import { c as updateSettings, n as BEST_COPY_MODE_OPTIONS, t as settingsStore } from "./settingsStore.svelte.js";
+import { n as BEST_COPY_MODE_OPTIONS, t as settingsStore } from "./settingsStore.svelte.js";
 import { t as delayedFlag } from "./delayed-flag.svelte.js";
 // src/lib/components/DeleteDialog.svelte
 function DeleteDialog($$renderer, $$props) {
@@ -286,7 +285,7 @@ function OverlapTimeline($$renderer, $$props) {
 // src/lib/components/CompareView.svelte
 function CompareView($$renderer, $$props) {
 	$$renderer.component(($$renderer) => {
-		let { group, cluster = null, overlaps = [], conflicts = [], onclose, onexecute, ondecide, onnavigategroup, onprevgroup, onnextgroup, hasPrevGroup = false, hasNextGroup = false, singlePane = void 0, resolveThumbnailUrl, fetchThumbnail, fetchComparisonEvidence } = $$props;
+		let { group, cluster = null, overlaps = [], conflicts = [], onclose, onexecute, ondecide, onnavigategroup, onprevgroup, onnextgroup, hasPrevGroup = false, hasNextGroup = false, bulkSelectionCount = 0, singlePane = void 0, resolveThumbnailUrl, fetchThumbnail, fetchComparisonEvidence } = $$props;
 		const DECISIONS = [
 			{
 				value: "keep_both",
@@ -370,6 +369,11 @@ function CompareView($$renderer, $$props) {
 				return label;
 			} };
 		});
+		let previewMode = null;
+		let manualSelectionKeptNotice = false;
+		let lightboxOpen = false;
+		let lightboxView = "side-by-side";
+		let lightboxSide = "left";
 		let selected = run(() => initialSelection());
 		let diffOnly = false;
 		let mode = "trash";
@@ -381,10 +385,15 @@ function CompareView($$renderer, $$props) {
 		run(() => group.groupId);
 		let isNarrowViewport = false;
 		const isSinglePane = derived(() => singlePane ?? isNarrowViewport);
-		const activeMode = derived(() => settingsStore.current.bestCopyMode ?? "archival");
-		const modeBestIds = derived(() => resolveAllModeBestIds(group, activeMode()));
+		const defaultMode = derived(() => settingsStore.current.bestCopyMode ?? "archival");
+		const defaultModeLabel = derived(() => {
+			const opt = BEST_COPY_MODE_OPTIONS.find((o) => o.value === defaultMode());
+			return opt ? t(opt.labelKey) : defaultMode();
+		});
+		const activeMode = derived(() => previewMode ?? defaultMode());
+		const modeBestIds = derived(() => resolveAllModeBestIds(group, defaultMode()));
 		const bestId = derived(() => modeBestIds()[activeMode()]);
-		const ordered = derived(() => membersByQuality(group, activeMode()));
+		const ordered = derived(() => membersByQuality(group, activeMode(), defaultMode()));
 		const pagedMembers = derived(() => ordered().length <= MEMBER_PAGE_SIZE ? ordered() : ordered().slice(memberOffset, 60));
 		const clusterGroupByFileId = derived(() => {
 			const map = /* @__PURE__ */ new Map();
@@ -431,11 +440,14 @@ function CompareView($$renderer, $$props) {
 		const canFilterDiffOnly = derived(() => SPEC_ROW_KEYS.some((k) => diffs().has(k)) && SPEC_ROW_KEYS.some((k) => !diffs().has(k)));
 		const hideSameSpecs = derived(() => diffOnly);
 		const bestMember = derived(() => group.members.find((m) => m.fileId === bestId()));
-		const comparisonMember = derived(() => group.members.find((m) => m.fileId === selectedMemberId && m.fileId !== bestId()) ?? ordered().find((m) => m.fileId !== bestId()));
-		const selectedGrade = derived(() => group.learnedGrades?.find((pair) => pair.fileA === bestMember()?.fileId && pair.fileB === comparisonMember()?.fileId || pair.fileB === bestMember()?.fileId && pair.fileA === comparisonMember()?.fileId)?.grade);
+		const evidenceLeftMember = derived(() => bestMember() ?? overlapSource() ?? ordered()[0]);
+		const comparisonMember = derived(() => group.members.find((m) => m.fileId === selectedMemberId && m.fileId !== evidenceLeftMember()?.fileId) ?? ordered().find((m) => m.fileId !== evidenceLeftMember()?.fileId));
+		const selectedGrade = derived(() => group.learnedGrades?.find((pair) => pair.fileA === evidenceLeftMember()?.fileId && pair.fileB === comparisonMember()?.fileId || pair.fileB === evidenceLeftMember()?.fileId && pair.fileA === comparisonMember()?.fileId)?.grade);
 		let evidencePending = false;
 		let evidenceError = false;
 		const exactGroup = derived(() => group.trust === "EXACT" && (!cluster || cluster.members.every((member) => member.trust === "EXACT" && member.groupId === cluster.members[0]?.groupId)));
+		const hasOverlapPerspective = derived(() => perspective() !== null);
+		const canSwitchSceneTarget = derived(() => !exactGroup() && !hasOverlapPerspective() && group.members.length > 2);
 		const isPossibleOnly = derived(() => group.trust === "POSSIBLE" && (!cluster || cluster.members.every((member) => member.trust === "POSSIBLE")));
 		const memberPaths = derived(() => group.members.map((m) => m.path));
 		const evidenceLoading = delayedFlag(() => evidencePending);
@@ -446,52 +458,55 @@ function CompareView($$renderer, $$props) {
 			const best = bestMember();
 			if (!best) return null;
 			if (exactGroup()) return t("compare.keep_exact");
+			const reason = group.reasonByMode?.[activeMode()] ?? null;
+			if (!reason) return null;
 			const opt = BEST_COPY_MODE_OPTIONS.find((o) => o.value === activeMode());
 			const label = opt ? t(opt.labelKey) : activeMode();
-			const others = group.members.filter((m) => m.fileId !== bestId());
 			return t("compare.keep_reason_desc", {
 				label,
-				reason: keepReason(best, others, activeMode())
+				reason: keepReason(reason, activeMode(), best)
 			});
 		});
 		const conflictsByFileId = derived(() => new Map((conflicts ?? []).map((c) => [c.fileId, c])));
 		const assessment = derived(() => cluster ? assessClusterDeletion(cluster, selected, mode, conflicts, activeMode()) : assessDeletion(group, selected, mode, conflicts, activeMode()));
 		const blockingError = derived(() => assessment().issues.find((i) => i.level === "error") ?? null);
 		const blockingHint = derived(() => assessment().issues.find((i) => i.level === "hint") ?? null);
-		let modeChangeRequestId = 0;
-		let confirmedBestCopyMode = null;
-		let modeSavedNotice = false;
-		async function handleModeChange(newMode) {
-			const requestId = ++modeChangeRequestId;
-			if (confirmedBestCopyMode === null) confirmedBestCopyMode = settingsStore.current.bestCopyMode;
-			settingsStore.update({
-				...settingsStore.current,
-				bestCopyMode: newMode
-			});
+		function handleModeChange(newMode) {
+			previewMode = newMode === defaultMode() ? null : newMode;
 			selected = initialSelection(newMode);
-			try {
-				const saved = await updateSettings((fresh) => ({
-					...fresh,
-					bestCopyMode: newMode
-				}));
-				confirmedBestCopyMode = saved.bestCopyMode;
-				if (requestId === modeChangeRequestId) {
-					settingsStore.update(saved);
-					confirmedBestCopyMode = null;
-					modeSavedNotice = true;
+			manualSelectionKeptNotice = false;
+		}
+		function flipLightboxSide() {
+			if (lightboxView === "side-by-side") {
+				lightboxView = "single";
+				lightboxSide = lightboxSide === "left" ? "right" : "left";
+			} else lightboxSide = lightboxSide === "left" ? "right" : "left";
+		}
+		function handleLightboxKeydown(event) {
+			if (event.altKey || event.ctrlKey || event.metaKey) return;
+			if (event.key === "ArrowLeft") {
+				event.preventDefault();
+				if (lightboxView === "single") lightboxSide = lightboxSide === "left" ? "right" : "left";
+				else {
+					lightboxView = "single";
+					lightboxSide = "left";
 				}
-			} catch (err) {
-				if (requestId === modeChangeRequestId) {
-					const rollbackMode = confirmedBestCopyMode ?? settingsStore.current.bestCopyMode;
-					confirmedBestCopyMode = null;
-					settingsStore.update({
-						...settingsStore.current,
-						bestCopyMode: rollbackMode
-					});
-					selected = initialSelection(rollbackMode);
-					modeSavedNotice = false;
+				return;
+			}
+			if (event.key === "ArrowRight") {
+				event.preventDefault();
+				if (lightboxView === "single") lightboxSide = lightboxSide === "right" ? "left" : "right";
+				else {
+					lightboxView = "single";
+					lightboxSide = "right";
 				}
-				errorStore.reportError(err);
+				return;
+			}
+			if (event.key === " ") {
+				const target = event.target;
+				if (target?.closest("button") && !target.closest("[data-testid=\"lightbox-flip\"]")) return;
+				event.preventDefault();
+				flipLightboxSide();
 			}
 		}
 		function selectMember(fileId) {
@@ -541,12 +556,12 @@ function CompareView($$renderer, $$props) {
 				Icon($$renderer, { name: "chevron-right" });
 				$$renderer.push(`<!----></button></div>`);
 			} else $$renderer.push("<!--[-1-->");
-			$$renderer.push(`<!--]--> <button class="btn btn--ghost compare__close svelte-17zgfxi" type="button">${escape_html(isSinglePane() ? t("compare.back_to_list") : t("compare.close_btn"))}</button></div></header> <div class="compare__scroll svelte-17zgfxi"><div class="relation svelte-17zgfxi" data-testid="relation-summary"><div class="relation__header svelte-17zgfxi"><div class="relation__info svelte-17zgfxi"><p class="relation__headline svelte-17zgfxi">${escape_html(relation().headline)}</p> <p class="relation__detail svelte-17zgfxi">${escape_html(relation().detail)}</p></div> <div class="relation__mode svelte-17zgfxi"><label class="relation__mode-label svelte-17zgfxi" for="compare-best-mode">${escape_html(t("options.best_copy_policy_label"))}</label> `);
+			$$renderer.push(`<!--]--> <button class="btn btn--ghost compare__close svelte-17zgfxi" type="button">${escape_html(isSinglePane() ? t("compare.back_to_list") : t("compare.close_btn"))}</button></div></header> <div class="compare__scroll svelte-17zgfxi"><div class="relation svelte-17zgfxi" data-testid="relation-summary"><div class="relation__header svelte-17zgfxi"><div class="relation__info svelte-17zgfxi"><p class="relation__headline svelte-17zgfxi">${escape_html(relation().headline)}</p> <p class="relation__detail svelte-17zgfxi">${escape_html(relation().detail)}</p></div> <div class="relation__mode svelte-17zgfxi"><label class="relation__mode-label svelte-17zgfxi" for="compare-best-mode">${escape_html(t("compare.policy_preview_label"))}</label> `);
 			$$renderer.select({
 				id: "compare-best-mode",
 				class: "input relation__mode-select",
 				value: activeMode(),
-				onchange: (e) => void handleModeChange(e.currentTarget.value)
+				onchange: (e) => handleModeChange(e.currentTarget.value)
 			}, ($$renderer) => {
 				$$renderer.push(`<!--[-->`);
 				const each_array = ensure_array_like(BEST_COPY_MODE_OPTIONS);
@@ -559,7 +574,10 @@ function CompareView($$renderer, $$props) {
 				$$renderer.push(`<!--]-->`);
 			}, "svelte-17zgfxi");
 			$$renderer.push(` `);
-			if (modeSavedNotice) $$renderer.push(`<!--[0--><p class="relation__mode-note svelte-17zgfxi" role="status" data-testid="best-mode-saved">${escape_html(t("compare.best_mode_saved"))}</p>`);
+			if (previewMode !== null) $$renderer.push(`<!--[0--><p class="relation__mode-note svelte-17zgfxi" role="status" data-testid="best-mode-preview-hint">${escape_html(t("compare.policy_preview_hint", { defaultLabel: defaultModeLabel() }))}</p>`);
+			else $$renderer.push("<!--[-1-->");
+			$$renderer.push(`<!--]--> `);
+			if (manualSelectionKeptNotice) $$renderer.push(`<!--[0--><div class="relation__mode-manual svelte-17zgfxi" role="status" data-testid="policy-manual-notice"><span>${escape_html(t("compare.policy_manual_kept"))}</span> <button type="button" class="chip-btn" data-testid="policy-reapply-selection">${escape_html(t("compare.policy_reapply_btn"))}</button></div>`);
 			else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--></div></div> `);
 			if (ondecide) {
@@ -567,12 +585,18 @@ function CompareView($$renderer, $$props) {
 				const each_array_1 = ensure_array_like(DECISIONS);
 				for (let $$index_1 = 0, $$length = each_array_1.length; $$index_1 < $$length; $$index_1++) {
 					let d = each_array_1[$$index_1];
-					$$renderer.push(`<button class="btn btn--outline" type="button"${attr("title", d.title())}${attr("aria-keyshortcuts", d.key)}${attr("disabled", deciding, true)}>${escape_html(d.value === "keep_both" && group.members.length === 2 ? t("compare.decide_keep_both_two") : d.label())} <kbd class="decide__key svelte-17zgfxi" aria-hidden="true">${escape_html(d.key)}</kbd></button>`);
+					$$renderer.push(`<button class="btn btn--outline" type="button"${attr("title", d.title())}${attr("aria-keyshortcuts", bulkSelectionCount > 0 ? void 0 : d.key)}${attr("disabled", deciding, true)}>${escape_html(d.value === "keep_both" && group.members.length === 2 ? t("compare.decide_keep_both_two") : d.label())} `);
+					if (bulkSelectionCount === 0) $$renderer.push(`<!--[0--><kbd class="decide__key svelte-17zgfxi" aria-hidden="true">${escape_html(d.key)}</kbd>`);
+					else $$renderer.push("<!--[-1-->");
+					$$renderer.push(`<!--]--></button>`);
 				}
 				$$renderer.push(`<!--]--> `);
 				if (cluster?.reviewStatus && cluster.reviewStatus !== "UNREVIEWED") $$renderer.push(`<!--[0--><button class="btn btn--ghost" type="button"${attr("disabled", deciding, true)}>${escape_html(t("compare.decide_reset_unreviewed"))}</button>`);
 				else $$renderer.push("<!--[-1-->");
-				$$renderer.push(`<!--]--></div>`);
+				$$renderer.push(`<!--]--></div> `);
+				if (bulkSelectionCount > 0) $$renderer.push(`<!--[0--><p class="compare__shortcut-scope svelte-17zgfxi" data-testid="compare-shortcut-scope">${escape_html(t("compare.shortcut_scope_bulk", { count: formatNumber(bulkSelectionCount) }))}</p>`);
+				else $$renderer.push("<!--[-1-->");
+				$$renderer.push(`<!--]-->`);
 			} else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--></div> `);
 			IntroOutroToggleBar($$renderer, { hiddenCount: introOutroPartition().hidden.length });
@@ -591,7 +615,7 @@ function CompareView($$renderer, $$props) {
 				});
 			} else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--> `);
-			if (bestMember() && comparisonMember()) {
+			if (evidenceLeftMember() && comparisonMember()) {
 				$$renderer.push(`<!--[0--><section class="evidence svelte-17zgfxi"${attr("aria-label", t("compare.evidence_heading"))} data-testid="comparison-evidence"${attr("aria-busy", evidencePending)}>`);
 				if (exactGroup()) $$renderer.push(`<!--[0--><p>${escape_html(t("compare.evidence_exact"))}</p>`);
 				else {
@@ -604,7 +628,7 @@ function CompareView($$renderer, $$props) {
 					$$renderer.push("<!--[-1-->");
 					$$renderer.push(`<!--]--> <div class="evidence__frames svelte-17zgfxi"><!--[-->`);
 					const each_array_2 = ensure_array_like([{
-						member: bestMember(),
+						member: evidenceLeftMember(),
 						side: void 0,
 						name: "left"
 					}, {
@@ -615,7 +639,7 @@ function CompareView($$renderer, $$props) {
 					for (let $$index_2 = 0, $$length = each_array_2.length; $$index_2 < $$length; $$index_2++) {
 						let item = each_array_2[$$index_2];
 						$$renderer.push(`<figure${attr("data-testid", `comparison-frame-${item.name}`)} class="svelte-17zgfxi">`);
-						$$renderer.push(`<!--[-1--><!---->`);
+						$$renderer.push(`<!--[-1--><button type="button" class="evidence__frame-btn svelte-17zgfxi"${attr("data-testid", `evidence-zoom-${item.name}`)}${attr("title", t("compare.evidence_zoom_title"))}${attr("aria-label", t("compare.evidence_zoom_aria", { name: fileName(item.member.path) }))}><!---->`);
 						Thumbnail($$renderer, {
 							src: item.side ? null : item.member.thumbnailUrl,
 							fileId: item.member.fileId,
@@ -627,7 +651,7 @@ function CompareView($$renderer, $$props) {
 							onfail: () => true,
 							alt: t("compare.thumb_alt", { fileId: item.member.fileId })
 						});
-						$$renderer.push(`<!---->`);
+						$$renderer.push(`<!----></button>`);
 						$$renderer.push(`<!--]--> <figcaption class="svelte-17zgfxi"><span class="evidence__filename svelte-17zgfxi" translate="no"${attr("title", item.member.path)}>${escape_html(fileName(item.member.path))}</span> `);
 						if (item.side) {
 							$$renderer.push(`<!--[0--><span class="evidence__time svelte-17zgfxi">${escape_html(sceneTime(item.side.timestampMs))}`);
@@ -649,12 +673,15 @@ function CompareView($$renderer, $$props) {
 			else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--> <div class="compare__grid svelte-17zgfxi"><!--[-->`);
 			const each_array_3 = ensure_array_like(pagedMembers());
-			for (let $$index_4 = 0, $$length = each_array_3.length; $$index_4 < $$length; $$index_4++) {
-				let member = each_array_3[$$index_4];
+			for (let $$index_5 = 0, $$length = each_array_3.length; $$index_5 < $$length; $$index_5++) {
+				let member = each_array_3[$$index_5];
 				const isBest = !isPossibleOnly() && member.fileId === bestId();
 				const altBadges = isPossibleOnly() ? [] : getAltBadges(member.fileId);
-				const isFocused = member.fileId === selectedMemberId;
+				const isFocused = hasOverlapPerspective() && member.fileId === selectedMemberId;
 				const isComparingRight = !exactGroup() && comparisonMember()?.fileId === member.fileId;
+				const canFocusOverlap = hasOverlapPerspective();
+				const canSwitchCompare = canSwitchSceneTarget() && member.fileId !== evidenceLeftMember()?.fileId;
+				const isInteractiveMedia = canFocusOverlap || canSwitchCompare;
 				const fileConflict = conflictsByFileId().get(member.fileId);
 				const ownGroupId = cluster ? clusterGroupByFileId().get(member.fileId) ?? group.groupId : group.groupId;
 				const extraSimilarCount = extraSimilarByFileId().get(member.fileId) ?? 0;
@@ -664,30 +691,59 @@ function CompareView($$renderer, $$props) {
 				$$renderer.push(`<article${attr_class("member svelte-17zgfxi", void 0, {
 					"member--best": isBest,
 					"member--focused": isFocused
-				})}><button type="button" class="member__focus svelte-17zgfxi"${attr("aria-pressed", isFocused)}${attr("title", t("compare.focus_title"))}><span class="sr-only">${escape_html(t("compare.focus_aria", { name: fileName(member.path) }))}</span> <span class="member__thumb svelte-17zgfxi">`);
-				Thumbnail($$renderer, {
-					src: member.thumbnailUrl,
-					fileId: member.fileId,
-					revision: member.thumbnailRevision,
-					resolveThumbnailUrl,
-					fetchThumbnail,
-					alt: t("compare.thumb_alt", { fileId: member.fileId })
-				});
-				$$renderer.push(`<!----> `);
-				if (isBest) $$renderer.push(`<!--[0--><span class="member__bestflag svelte-17zgfxi">${escape_html(t("compare.best_badge"))}</span>`);
-				else if (altBadges.length > 0) {
-					$$renderer.push(`<!--[1--><span class="member__altbadges svelte-17zgfxi"><!--[-->`);
-					const each_array_4 = ensure_array_like(altBadges);
-					for (let $$index_3 = 0, $$length = each_array_4.length; $$index_3 < $$length; $$index_3++) {
-						let badge = each_array_4[$$index_3];
-						$$renderer.push(`<span class="member__altbestflag svelte-17zgfxi">${escape_html(badge)}</span>`);
-					}
-					$$renderer.push(`<!--]--></span>`);
-				} else $$renderer.push("<!--[-1-->");
-				$$renderer.push(`<!--]--> `);
-				if (isComparingRight) $$renderer.push(`<!--[0--><span class="member__comparing-flag svelte-17zgfxi" data-testid="member-comparing-badge">${escape_html(t("compare.comparing_badge"))}</span>`);
-				else $$renderer.push("<!--[-1-->");
-				$$renderer.push(`<!--]--></span></button> <p class="member__preview-label svelte-17zgfxi" data-testid="representative-thumbnail-label">${escape_html(t("compare.representative_image"))}</p> <h3 class="member__name filename-ellipsis svelte-17zgfxi" translate="no"${attr("title", member.path)}><span class="filename-ellipsis__stem">${escape_html(memberNameParts.stem)}</span>${escape_html(memberNameParts.ext)}</h3> <p${attr_class("member__path svelte-17zgfxi", void 0, { "member__path--diff": diffs().has("folder") })} translate="no"${attr("title", member.path)}>${escape_html(shortParentDir(member.path, memberPaths()))}</p> `);
+				})}>`);
+				if (isInteractiveMedia) {
+					$$renderer.push(`<!--[0--><button type="button" class="member__focus svelte-17zgfxi"${attr("aria-pressed", canFocusOverlap ? isFocused : isComparingRight)}${attr("title", canFocusOverlap ? t("compare.focus_title") : t("compare.compare_scene_title"))}><span class="sr-only">${escape_html(canFocusOverlap ? t("compare.focus_aria", { name: fileName(member.path) }) : t("compare.compare_scene_aria", { name: fileName(member.path) }))}</span> <span class="member__thumb svelte-17zgfxi">`);
+					Thumbnail($$renderer, {
+						src: member.thumbnailUrl,
+						fileId: member.fileId,
+						revision: member.thumbnailRevision,
+						resolveThumbnailUrl,
+						fetchThumbnail,
+						alt: t("compare.thumb_alt", { fileId: member.fileId })
+					});
+					$$renderer.push(`<!----> `);
+					if (isBest) $$renderer.push(`<!--[0--><span class="member__bestflag svelte-17zgfxi">${escape_html(t("compare.best_badge"))}</span>`);
+					else if (altBadges.length > 0) {
+						$$renderer.push(`<!--[1--><span class="member__altbadges svelte-17zgfxi"><!--[-->`);
+						const each_array_4 = ensure_array_like(altBadges);
+						for (let $$index_3 = 0, $$length = each_array_4.length; $$index_3 < $$length; $$index_3++) {
+							let badge = each_array_4[$$index_3];
+							$$renderer.push(`<span class="member__altbestflag svelte-17zgfxi">${escape_html(badge)}</span>`);
+						}
+						$$renderer.push(`<!--]--></span>`);
+					} else $$renderer.push("<!--[-1-->");
+					$$renderer.push(`<!--]--> `);
+					if (isComparingRight) $$renderer.push(`<!--[0--><span class="member__comparing-flag svelte-17zgfxi" data-testid="member-comparing-badge">${escape_html(t("compare.comparing_badge"))}</span>`);
+					else $$renderer.push("<!--[-1-->");
+					$$renderer.push(`<!--]--></span></button>`);
+				} else {
+					$$renderer.push(`<!--[-1--><div class="member__media svelte-17zgfxi"><span class="member__thumb svelte-17zgfxi">`);
+					Thumbnail($$renderer, {
+						src: member.thumbnailUrl,
+						fileId: member.fileId,
+						revision: member.thumbnailRevision,
+						resolveThumbnailUrl,
+						fetchThumbnail,
+						alt: t("compare.thumb_alt", { fileId: member.fileId })
+					});
+					$$renderer.push(`<!----> `);
+					if (isBest) $$renderer.push(`<!--[0--><span class="member__bestflag svelte-17zgfxi">${escape_html(t("compare.best_badge"))}</span>`);
+					else if (altBadges.length > 0) {
+						$$renderer.push(`<!--[1--><span class="member__altbadges svelte-17zgfxi"><!--[-->`);
+						const each_array_5 = ensure_array_like(altBadges);
+						for (let $$index_4 = 0, $$length = each_array_5.length; $$index_4 < $$length; $$index_4++) {
+							let badge = each_array_5[$$index_4];
+							$$renderer.push(`<span class="member__altbestflag svelte-17zgfxi">${escape_html(badge)}</span>`);
+						}
+						$$renderer.push(`<!--]--></span>`);
+					} else $$renderer.push("<!--[-1-->");
+					$$renderer.push(`<!--]--> `);
+					if (isComparingRight) $$renderer.push(`<!--[0--><span class="member__comparing-flag svelte-17zgfxi" data-testid="member-comparing-badge">${escape_html(t("compare.comparing_badge"))}</span>`);
+					else $$renderer.push("<!--[-1-->");
+					$$renderer.push(`<!--]--></span></div>`);
+				}
+				$$renderer.push(`<!--]--> <p class="member__preview-label svelte-17zgfxi" data-testid="representative-thumbnail-label">${escape_html(t("compare.representative_image"))}</p> <h3 class="member__name filename-ellipsis svelte-17zgfxi" translate="no"${attr("title", member.path)}><span class="filename-ellipsis__stem">${escape_html(memberNameParts.stem)}</span>${escape_html(memberNameParts.ext)}</h3> <p${attr_class("member__path svelte-17zgfxi", void 0, { "member__path--diff": diffs().has("folder") })} translate="no"${attr("title", member.path)}>${escape_html(shortParentDir(member.path, memberPaths()))}</p> `);
 				if (isBest && keep()) $$renderer.push(`<!--[0--><p class="member__reason svelte-17zgfxi" data-testid="keep-reason">${escape_html(keep())}</p>`);
 				else $$renderer.push("<!--[-1-->");
 				$$renderer.push(`<!--]--> <dl class="member__specs svelte-17zgfxi"><div${attr_class("svelte-17zgfxi", void 0, {
@@ -752,12 +808,71 @@ function CompareView($$renderer, $$props) {
 				$$renderer.push(`<!--]--></span>`);
 			} else if (blockingError()) $$renderer.push(`<!--[1--><span class="compare__blocked svelte-17zgfxi" data-testid="compare-blocked-error">${escape_html(blockingError().message)}</span>`);
 			else $$renderer.push(`<!--[-1--><span class="compare__hint svelte-17zgfxi" data-testid="compare-selection-hint">${escape_html(blockingHint()?.message ?? rejectMessage("NONE_SELECTED"))}</span>`);
-			$$renderer.push(`<!--]--> <button${attr_class(`btn compare__delete-btn ${mode === "permanent" ? "btn--danger" : "btn--caution"}`, "svelte-17zgfxi")} type="button" data-testid="compare-delete-trigger" aria-keyshortcuts="Delete"${attr("disabled", busy || !assessment().canProceed, true)}${attr("title", mode === "permanent" ? t("compare.btn_permanent") : mode === "hard_link" || mode === "symbolic_link" ? t("compare.btn_link") : t("compare.btn_trash"))}${attr("aria-label", deleteModeActionLabel(mode))}>`);
+			$$renderer.push(`<!--]--> <button${attr_class(`btn compare__delete-btn ${mode === "permanent" ? "btn--danger" : "btn--caution"}`, "svelte-17zgfxi")} type="button" data-testid="compare-delete-trigger"${attr("aria-keyshortcuts", bulkSelectionCount > 0 ? void 0 : "Delete")}${attr("disabled", busy || !assessment().canProceed, true)}${attr("title", mode === "permanent" ? t("compare.btn_permanent") : mode === "hard_link" || mode === "symbolic_link" ? t("compare.btn_link") : t("compare.btn_trash"))}${attr("aria-label", deleteModeActionLabel(mode))}>`);
 			Icon($$renderer, {
 				name: "trash",
 				class: "cmp__icon"
 			});
 			$$renderer.push(`<!----> <span class="cmp__label">${escape_html(deleteModeActionLabel(mode))}</span></button></div></footer> `);
+			if (evidenceLeftMember() && comparisonMember() && !exactGroup()) {
+				$$renderer.push("<!--[0-->");
+				const leftFrame = {
+					member: evidenceLeftMember(),
+					side: void 0,
+					name: "left"
+				};
+				const rightFrame = {
+					member: comparisonMember(),
+					side: void 0,
+					name: "right"
+				};
+				const visibleLightboxFrames = lightboxView === "side-by-side" ? [leftFrame, rightFrame] : [lightboxSide === "left" ? leftFrame : rightFrame];
+				ModalDialog($$renderer, {
+					titleId: "evidence-lightbox-title",
+					class: "evidence-lightbox",
+					testId: "evidence-lightbox",
+					onkeydown: handleLightboxKeydown,
+					get open() {
+						return lightboxOpen;
+					},
+					set open($$value) {
+						lightboxOpen = $$value;
+						$$settled = false;
+					},
+					children: ($$renderer) => {
+						$$renderer.push(`<div class="lightbox__head svelte-17zgfxi"><h2 id="evidence-lightbox-title" class="lightbox__title svelte-17zgfxi">${escape_html(t("compare.evidence_heading"))}</h2> <div class="lightbox__controls svelte-17zgfxi"><div class="lightbox__modes svelte-17zgfxi" role="group"${attr("aria-label", t("compare.evidence_heading"))}><button type="button"${attr_class("btn btn--outline lightbox__mode-btn svelte-17zgfxi", void 0, { "lightbox__mode-btn--active": lightboxView === "side-by-side" })}${attr("aria-pressed", lightboxView === "side-by-side")} data-testid="lightbox-mode-side">${escape_html(t("compare.lightbox_side_by_side"))}</button> <button type="button"${attr_class("btn btn--outline lightbox__mode-btn svelte-17zgfxi", void 0, { "lightbox__mode-btn--active": lightboxView === "single" })}${attr("aria-pressed", lightboxView === "single")} data-testid="lightbox-mode-single">${escape_html(t("compare.lightbox_single"))}</button></div> <button type="button" class="btn btn--outline lightbox__flip-btn svelte-17zgfxi" data-initial-focus="" data-testid="lightbox-flip">`);
+						Icon($$renderer, { name: "chevron-left" });
+						$$renderer.push(`<!----> <span>${escape_html(t("compare.lightbox_flip"))}</span> `);
+						Icon($$renderer, { name: "chevron-right" });
+						$$renderer.push(`<!----></button> <button type="button" class="btn btn--ghost" data-testid="lightbox-close">${escape_html(t("compare.close_btn"))}</button></div></div> <div${attr_class("lightbox__stage svelte-17zgfxi", void 0, { "lightbox__stage--single": lightboxView === "single" })} data-testid="lightbox-stage"><!--[-->`);
+						const each_array_6 = ensure_array_like(visibleLightboxFrames);
+						for (let $$index_6 = 0, $$length = each_array_6.length; $$index_6 < $$length; $$index_6++) {
+							let item = each_array_6[$$index_6];
+							$$renderer.push(`<figure class="lightbox__figure svelte-17zgfxi"${attr("data-testid", `lightbox-frame-${item.name}`)}><!---->`);
+							Thumbnail($$renderer, {
+								src: item.side ? null : item.member.thumbnailUrl,
+								fileId: item.member.fileId,
+								revision: item.side?.thumbnailRevision ?? item.member.thumbnailRevision,
+								timestampMs: item.side?.timestampMs,
+								resolveThumbnailUrl,
+								fetchThumbnail,
+								failureText: item.side ? t("compare.evidence_image_error") : void 0,
+								alt: t("compare.thumb_alt", { fileId: item.member.fileId })
+							});
+							$$renderer.push(`<!----> <figcaption class="lightbox__caption svelte-17zgfxi"><span class="lightbox__badge svelte-17zgfxi">${escape_html(item.name === "left" ? t("compare.lightbox_prev") : t("compare.lightbox_next"))}</span> <span class="lightbox__filename svelte-17zgfxi" translate="no"${attr("title", item.member.path)}>${escape_html(fileName(item.member.path))}</span> `);
+							if (item.side) {
+								$$renderer.push(`<!--[0--><span class="evidence__time svelte-17zgfxi">${escape_html(sceneTime(item.side.timestampMs))}`);
+								$$renderer.push("<!--[-1-->");
+								$$renderer.push(`<!--]--></span>`);
+							} else $$renderer.push(`<!--[-1--><span>${escape_html(t("compare.representative_image"))}</span>`);
+							$$renderer.push(`<!--]--></figcaption></figure>`);
+						}
+						$$renderer.push(`<!--]--></div> <p class="lightbox__hint svelte-17zgfxi">${escape_html(t("compare.lightbox_hint"))}</p>`);
+					},
+					$$slots: { default: true }
+				});
+			} else $$renderer.push("<!--[-1-->");
+			$$renderer.push(`<!--]--> `);
 			DeleteDialog($$renderer, {
 				recommendation: keep() && bestId() != null ? {
 					fileId: bestId(),

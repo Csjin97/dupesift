@@ -61,11 +61,34 @@ import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
 import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
 import { t } from "#lib/i18n/index.ts";
 
+function makeGroupBest(groupId: number, bestId: number, minSizeId: number) {
+  return {
+    groupId,
+    byMode: {
+      archival: bestId,
+      space_saving: bestId,
+      max_quality: bestId,
+      min_size: minSizeId,
+      compatible: bestId,
+      max_resolution: bestId,
+    },
+    reasonByMode: {
+      archival: "pixels" as const,
+      space_saving: "pixels" as const,
+      max_quality: "pixels" as const,
+      min_size: "size" as const,
+      compatible: "pixels" as const,
+      max_resolution: "pixels" as const,
+    },
+  };
+}
+
 function makeCluster(id: number): ContentCluster {
   return {
     clusterId: id,
     representativeTrust: "EXACT",
     bestFileId: id * 10 + 1,
+    groupBest: [makeGroupBest(id, id * 10 + 1, id * 10 + 2)],
     members: [
       {
         fileId: id * 10 + 1,
@@ -106,6 +129,10 @@ function makeMultiGroupCluster(id: number): ContentCluster {
   const cluster = makeCluster(id);
   return {
     ...cluster,
+    groupBest: [
+      ...(cluster.groupBest ?? []),
+      makeGroupBest(id + 100, id * 10 + 3, id * 10 + 4),
+    ],
     members: [
       ...cluster.members,
       {
@@ -571,7 +598,11 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     await fireEvent.keyDown(step, { key: "ArrowDown" });
     expect(card).toHaveAttribute("aria-pressed", "true");
     await fireEvent.keyDown(window, { key: "?" });
-    expect(await screen.findByText(t("review.shortcut_help"))).toBeVisible();
+    const shortcutDialog = await screen.findByTestId("shortcut-dialog");
+    expect(shortcutDialog).toBeVisible();
+    expect(shortcutDialog).toHaveTextContent("둘 다 보관");
+    expect(shortcutDialog).toHaveTextContent("Ctrl");
+    expect(shortcutDialog.querySelectorAll("kbd.shortcut-kbd").length).toBeGreaterThanOrEqual(8);
   });
 
   it("유사도 필터 그룹에 접근성 라벨과 aria-pressed를 제공하고 검색 영역에 search 랜드마크를 쓴다", async () => {
@@ -1863,5 +1894,50 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     await tick();
 
     expect(errorStore.errors).toHaveLength(0);
+  });
+
+  it("places policy bulk cleanup outside more-filters and closes more-filters on outside click and Escape before closing compare view", async () => {
+    const { container } = render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+
+    const policyBtn = screen.getByTestId("open-policy-bulk-cleanup");
+    expect(policyBtn).toBeVisible();
+    const details = container.querySelector<HTMLDetailsElement>("details.review__more-filters")!;
+    expect(details).not.toBeNull();
+    expect(details.contains(policyBtn)).toBe(false);
+
+    await fireEvent.click(document.querySelector<HTMLButtonElement>('button.card[data-cluster-id="1"]')!);
+    await waitFor(() => expect(screen.getByTestId("compare-delete-trigger")).toBeInTheDocument());
+
+    const summary = details.querySelector("summary")!;
+    await fireEvent.click(summary);
+    expect(details.open).toBe(true);
+
+    await fireEvent.keyDown(window, { key: "Escape" });
+    expect(details.open).toBe(false);
+    expect(screen.getByTestId("compare-delete-trigger")).toBeInTheDocument();
+
+    await fireEvent.click(summary);
+    expect(details.open).toBe(true);
+    await fireEvent.pointerDown(document.body);
+    expect(details.open).toBe(false);
+  });
+
+  it("applies 1/2/3 and Delete consistently to bulk selection when both bulk checkboxes and CompareView are active", async () => {
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+
+    await fireEvent.click(document.querySelector<HTMLButtonElement>('button.card[data-cluster-id="1"]')!);
+    await waitFor(() => expect(screen.getByTestId("compare-delete-trigger")).toBeInTheDocument());
+    await fireEvent.click(screen.getByTestId("select-all-checkbox"));
+
+    expect(screen.getByTestId("bulk-shortcut-scope")).toBeInTheDocument();
+    expect(screen.getByTestId("compare-shortcut-scope")).toBeInTheDocument();
+
+    await fireEvent.keyDown(window, { key: "3" });
+    await waitFor(() => expect(mocks.bulkSetReviewDecision).toHaveBeenCalledTimes(1));
+    expect(mocks.setReviewDecision).not.toHaveBeenCalled();
+    expect(mocks.bulkSetReviewDecision.mock.calls[0][1]).toBe("hold");
+    expect(mocks.bulkSetReviewDecision.mock.calls[0][0]).toHaveLength(2);
   });
 });

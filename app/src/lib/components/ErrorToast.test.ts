@@ -195,4 +195,26 @@ describe("ErrorToast", () => {
       delete (HTMLElement.prototype as { showPopover?: unknown }).showPopover;
     }
   });
+
+  it("renders auto-dismissing success/info status toasts without copy-log button and pauses dismissal on hover", async () => {
+    vi.useFakeTimers();
+    try {
+      errorStore.notify("재스캔을 요청했습니다.", { severity: "success", durationMs: 3000 });
+      const { container } = render(ErrorToast);
+      const toast = screen.getByTestId("status-toast");
+      expect(toast).toHaveTextContent("재스캔을 요청했습니다.");
+      expect(container.querySelector(".toast--success")).not.toBeNull();
+      expect(screen.queryByLabelText("오류 메시지 클립보드에 복사")).toBeNull();
+
+      await fireEvent.pointerEnter(toast);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(screen.getByTestId("status-toast")).toBeInTheDocument();
+
+      await fireEvent.pointerLeave(toast);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(screen.queryByTestId("status-toast")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

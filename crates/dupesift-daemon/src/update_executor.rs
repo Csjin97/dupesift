@@ -585,7 +585,8 @@ mod tests {
                         &[],
                         &[],
                     );
-                    let mut base = dupesift_fingerprint::format::encode_tier1(&t1).unwrap();
+                    let mut base =
+                        dupesift_fingerprint::format::encode_tier1_with_crops(&t1, None).unwrap();
                     let mut partial = dupesift_fingerprint::format::encode_tier2(
                         &dupesift_fingerprint::Tier2Fingerprint::default(),
                     )

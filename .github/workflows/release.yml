@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       use_ffmpeg_mirror:
-        description: "FFmpeg를 업스트림 대신 비공개 미러(Release)에서 받는다(미러 점검용)"
+        description: "FFmpeg를 업스트림 대신 미러(Release)에서 받는다(미러 점검용)"
         type: boolean
         default: false
   push:
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "24.14"
+          node-version: "24.15"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
@@ -91,7 +91,7 @@ jobs:
       - name: Fetch FFmpeg binaries
         shell: pwsh
         env:
-          # 업스트림 빌드가 지워졌을 때 비공개 미러(Release 자산)를 gh로 받기 위한 토큰.
+          # 업스트림 빌드가 지워졌을 때 미러(Release 자산)를 gh로 받기 위한 토큰.
           GH_TOKEN: ${{ github.token }}
         run: |
           if ("${{ inputs.use_ffmpeg_mirror }}" -eq "true") {

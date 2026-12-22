@@ -855,22 +855,6 @@ impl<'a> FilesRepo<'a> {
         Ok(out)
     }
 
-    pub fn list_active_size_peers(
-        &self,
-        size_bytes: i64,
-        exclude: &NormalizedPath,
-    ) -> Result<Vec<FileRecord>> {
-        let sql = SELECT_ALL_ACTIVE.replace(
-            "WHERE deleted_at IS NULL ORDER BY id ASC",
-            "WHERE deleted_at IS NULL AND size_bytes = ?1 AND path_key <> ?2 ORDER BY id ASC",
-        );
-        let mut stmt = self.conn.prepare_cached(&sql).map_err(map_err)?;
-        stmt.query_map(params![size_bytes, exclude.compare_key()], row_to_record)
-            .map_err(map_err)?
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .map_err(map_err)
-    }
-
     pub fn has_active_size_peer(&self, size_bytes: i64, exclude: &NormalizedPath) -> Result<bool> {
         self.conn
             .prepare_cached(

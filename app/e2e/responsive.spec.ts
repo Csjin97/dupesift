@@ -18,6 +18,27 @@ const CLUSTERS = [
     learned_grades: [{ file_a: 1, file_b: 2, grade: "NEEDS_REVIEW" }],
     representative_trust: "VeryLikely",
     best_file_id: 1,
+    group_best: [
+      {
+        group_id: 1,
+        by_mode: {
+          archival: 1,
+          space_saving: 1,
+          max_quality: 1,
+          min_size: 2,
+          compatible: 1,
+          max_resolution: 1,
+        },
+        reason_by_mode: {
+          archival: "pixels",
+          space_saving: "pixels",
+          max_quality: "pixels",
+          min_size: "size",
+          compatible: "pixels",
+          max_resolution: "pixels",
+        },
+      },
+    ],
     member_count: 3,
     member_trust_levels: ["VeryLikely", "Possible"],
     intro_outro: false,
@@ -501,6 +522,27 @@ test.describe("responsive regressions (2026-12-11 consensus)", () => {
             ...CLUSTERS[0],
             cluster_id: 2,
             best_file_id: 11,
+            group_best: [
+              {
+                group_id: 2,
+                by_mode: {
+                  archival: 11,
+                  space_saving: 11,
+                  max_quality: 11,
+                  min_size: 12,
+                  compatible: 11,
+                  max_resolution: 11,
+                },
+                reason_by_mode: {
+                  archival: "pixels",
+                  space_saving: "pixels",
+                  max_quality: "pixels",
+                  min_size: "size",
+                  compatible: "pixels",
+                  max_resolution: "pixels",
+                },
+              },
+            ],
             members: CLUSTERS[0].members.map((m, idx) => ({
               ...m,
               group_id: 2,

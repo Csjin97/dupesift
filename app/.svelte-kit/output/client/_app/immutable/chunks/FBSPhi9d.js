@@ -1,0 +1,1 @@
+import{V as e,Y as t,at as n,it as r}from"./ilz0i6fA.js";function i(i,a=200,o=300){let s=n(!1),c=0;return t(()=>{let t=i(),n;return t&&!e(s)?n=setTimeout(()=>{r(s,!0),c=Date.now()},a):!t&&e(s)&&(n=setTimeout(()=>{r(s,!1)},Math.max(0,o-(Date.now()-c)))),()=>clearTimeout(n)}),{get current(){return e(s)}}}export{i as t};

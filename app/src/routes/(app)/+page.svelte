@@ -3,7 +3,7 @@
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { page } from "$app/state";
   import { afterNavigate, goto, snapshot } from "$app/navigation";
-  import { readReviewView, writeReviewView, type SortMode } from "#lib/model/view-query.ts";
+  import { readReviewView, writeReviewView, type ReviewFilter, type SortMode } from "#lib/model/view-query.ts";
   import { delayedFlag } from "#lib/model/delayed-flag.svelte.ts";
   import ClusterCard from "#lib/components/ClusterCard.svelte";
   import { loadBulkDeleteDialog, loadCompareView } from "#lib/components/lazy-review.ts";
@@ -103,10 +103,14 @@
     return "UNREVIEWED";
   }
 
-  function saveReviewTab(next: ReviewStatus): void {
-    safeStorageSet(REVIEW_TAB_KEY, next);
+  function saveReviewTab(next: ReviewFilter): void {
+    if (next !== "ALL") safeStorageSet(REVIEW_TAB_KEY, next);
   }
-  let review = $state<ReviewStatus>(initialView.review ?? loadReviewTab());
+  let review = $state<ReviewFilter>(initialView.review ?? loadReviewTab());
+
+  function reviewArg(rev: ReviewFilter = review): ReviewStatus | undefined {
+    return rev === "ALL" ? undefined : rev;
+  }
 
   function viewKey(): string {
     return `${filter}|${review}|${serverSearch}|${serverSort ?? ""}`;
@@ -118,8 +122,8 @@
 
   const MAX_LIST_LIMIT = 10_000;
 
-  function listPrefix(trust: TrustLevel | undefined, rev: ReviewStatus, count: number) {
-    return readClusterPrefix(dataSource, { trust, review: rev, ...listArgs() }, count, MAX_LIST_LIMIT);
+  function listPrefix(trust: TrustLevel | undefined, rev: ReviewFilter, count: number) {
+    return readClusterPrefix(dataSource, { trust, review: reviewArg(rev), ...listArgs() }, count, MAX_LIST_LIMIT);
   }
 
   let pageView: ClusterView | undefined;
@@ -203,7 +207,7 @@
   let searchUrlTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingSearchUrlView: {
     trust: Filter;
-    review: ReviewStatus;
+    review: ReviewFilter;
     query: string;
     sort: SortMode;
     onlyWithSelected: boolean;
@@ -212,10 +216,11 @@
   let lastSyncedNonQueryKey = untrack(
     () => `${filter}|${review}|${sortMode}|${onlyWithSelected}|${hideResolved}`,
   );
+  let selfShallowSyncCount = 0;
 
   function syncReviewUrlNow(view: {
     trust: Filter;
-    review: ReviewStatus;
+    review: ReviewFilter;
     query: string;
     sort: SortMode;
     onlyWithSelected: boolean;
@@ -225,10 +230,14 @@
     const next = writeReviewView(current.searchParams, view);
     if (next.toString() === current.searchParams.toString()) return;
     current.search = next.toString();
+    selfShallowSyncCount += 1;
     try {
 
-      goto(current, { state: page.state, shallow: true, replace: true }).catch(() => {});
+      goto(current, { state: page.state, shallow: true, replace: true }).catch(() => {
+        selfShallowSyncCount = Math.max(0, selfShallowSyncCount - 1);
+      });
     } catch {
+      selfShallowSyncCount = Math.max(0, selfShallowSyncCount - 1);
 
     }
   }
@@ -296,9 +305,16 @@
   });
 
   afterNavigate((navigation) => {
-    if (navigation.type !== "link" && navigation.type !== "popstate") return;
+    if (navigation.type === "goto" && selfShallowSyncCount > 0) {
+      selfShallowSyncCount -= 1;
+      return;
+    }
+    if (navigation.type !== "link" && navigation.type !== "popstate" && navigation.type !== "goto") {
+      return;
+    }
     cancelPendingSearchUrlSync();
-    const view = readReviewView(page.url.searchParams);
+    const targetParams = navigation.to?.url.searchParams ?? page.url.searchParams;
+    const view = readReviewView(targetParams);
     const nextQuery = view.query ?? "";
     const nextServerSearch = nextQuery.trim();
     const nextFilter = view.trust ?? "ALL";
@@ -485,6 +501,24 @@
   let decisionBanner = $state(savedBanner.decision);
   let notice = $state("");
   let shortcutsOpen = $state(false);
+  let moreFiltersOpen = $state(false);
+  let moreFiltersEl: HTMLDetailsElement | undefined = $state();
+  let moreFiltersSummaryEl: HTMLElement | undefined = $state();
+
+  $effect(() => {
+    const el = moreFiltersEl;
+    if (!el || typeof window === "undefined") return;
+    const onPointerDown = (event: PointerEvent): void => {
+      if ((moreFiltersOpen || el.open) && event.target instanceof Node && !el.contains(event.target)) {
+        moreFiltersOpen = false;
+        el.open = false;
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+    };
+  });
 
   let reviewUndo = $state.raw<ReviewUndo | null>(savedBanner.reviewUndo);
   $effect(() => {
@@ -717,14 +751,26 @@
 
   async function refreshTabCounts(
     currentFilter: Filter,
-    currentReview: ReviewStatus,
+    currentReview: ReviewFilter,
   ): Promise<void> {
     const requestId = ++tabCountRequestId;
     try {
       const trustArgForFilter = currentFilter === "ALL" ? undefined : currentFilter;
-      const counts = await dataSource.clusterTabCounts(trustArgForFilter, currentReview);
+      const counts = await dataSource.clusterTabCounts(
+        trustArgForFilter,
+        currentReview === "ALL" ? "UNREVIEWED" : currentReview,
+      );
       if (requestId === tabCountRequestId && filter === currentFilter && review === currentReview) {
-        applyTabCounts(counts);
+        if (currentReview === "ALL") {
+          trustCounts = {};
+          reviewCounts = {
+            UNREVIEWED: counts.unreviewed,
+            HOLD: counts.hold,
+            DONE: counts.done,
+          };
+        } else {
+          applyTabCounts(counts);
+        }
       }
     } catch {
 
@@ -773,11 +819,12 @@
         selectedConflicts = [];
       }
       const args = listArgs();
+      const requestedReview = reviewArg();
       const [nextTotal, nextClusters] = await Promise.all([
-        dataSource.countClusters(requestedTrust, review, args.search),
+        dataSource.countClusters(requestedTrust, requestedReview, args.search),
         readClusterPage(dataSource, {
           trust: requestedTrust,
-          review,
+          review: requestedReview,
           limit: PAGE_SIZE,
           offset: 0,
           ...args,
@@ -786,7 +833,7 @@
       if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return;
       total = nextClusters.view?.total ?? nextTotal;
 
-      if (!args.search) {
+      if (!args.search && review !== "ALL") {
         trustCounts = { ...trustCounts, [filter]: total };
         reviewCounts = { ...reviewCounts, [review]: total };
       }
@@ -845,15 +892,16 @@
 
     const stale = () => generation !== groupLoadGeneration || requestedFilter !== viewKey();
     const args = listArgs();
+    const requestedReview = reviewArg();
     const baseline = serverWindow;
     loading = true;
     try {
       let window: ClusterWindow | null = null;
       let counts: ClusterTabCounts | undefined;
-      if (revisionChanged && baseline?.view) {
+      if (revisionChanged && baseline?.view && requestedReview !== undefined) {
         try {
           const change = await dataSource.clusterChanges(
-            { trust: requestedTrust, review, ...args }, baseline.view.token,
+            { trust: requestedTrust, review: requestedReview, ...args }, baseline.view.token,
           );
           if (stale() || baseline !== serverWindow) return;
           window = applyClusterChanges(baseline, change);
@@ -864,7 +912,7 @@
       }
       if (stale()) return;
       if (!window) {
-        const newTotal = await dataSource.countClusters(requestedTrust, review, args.search);
+        const newTotal = await dataSource.countClusters(requestedTrust, requestedReview, args.search);
         if (stale()) return;
         const scanning = progressSnapshot ? isScanning(progressSnapshot) : false;
         if (!revisionChanged && !shouldRefreshGroups(total, newTotal, scanning, selectedCluster !== null, false)) {
@@ -918,7 +966,7 @@
     try {
       const page = await readClusterPage(dataSource, {
         trust: requestedTrust,
-        review,
+        review: reviewArg(),
         limit: PAGE_SIZE,
         offset,
         ...listArgs(),
@@ -977,7 +1025,7 @@
     await reload();
   }
 
-  async function setReview(next: ReviewStatus): Promise<void> {
+  async function setReview(next: ReviewFilter): Promise<void> {
     if (next === review) return;
     review = next;
     saveReviewTab(next);
@@ -1015,7 +1063,7 @@
       if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return false;
       const requestedRevision = progressSnapshot?.groupsRevision ?? null;
       const [nextTotal, nextClusters] = await Promise.all([
-        dataSource.countClusters(requestedTrust, requestedReview, listArgs().search),
+        dataSource.countClusters(requestedTrust, reviewArg(requestedReview), listArgs().search),
         listPrefix(requestedTrust, requestedReview, refreshLimit(PAGE_SIZE, clusters.length)),
       ]);
       if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return false;
@@ -1296,7 +1344,7 @@
       while (!listError && loadedCount < total) {
         const page = await readClusterPage(dataSource, {
           trust: requestedTrust,
-          review,
+          review: reviewArg(),
           limit: LOAD_ALL_PAGE_SIZE,
           offset: loadedCount,
           ...listArgs(),
@@ -1805,6 +1853,13 @@
 
   function handleKeydown(event: KeyboardEvent): void {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === "Escape" && (moreFiltersOpen || moreFiltersEl?.open)) {
+      moreFiltersOpen = false;
+      if (moreFiltersEl) moreFiltersEl.open = false;
+      moreFiltersSummaryEl?.focus();
+      event.preventDefault();
+      return;
+    }
     const target = event.target as HTMLElement | null;
     if (
       target &&
@@ -1869,7 +1924,10 @@
     }
 
     if (event.key === "1") {
-      if (selectedCluster) {
+      if (bulkSelectedIds.size > 0) {
+        event.preventDefault();
+        void bulkDecide("keep_both");
+      } else if (selectedCluster) {
         event.preventDefault();
         void decide("keep_both");
       }
@@ -1877,7 +1935,10 @@
     }
 
     if (event.key === "2") {
-      if (selectedCluster) {
+      if (bulkSelectedIds.size > 0) {
+        event.preventDefault();
+        void bulkDecide("not_duplicate");
+      } else if (selectedCluster) {
         event.preventDefault();
         void decide("not_duplicate");
       }
@@ -1885,7 +1946,10 @@
     }
 
     if (event.key === "3") {
-      if (selectedCluster) {
+      if (bulkSelectedIds.size > 0) {
+        event.preventDefault();
+        void bulkDecide("hold");
+      } else if (selectedCluster) {
         event.preventDefault();
         void decide("hold");
       }
@@ -1920,11 +1984,88 @@
 <svelte:head><title>{t("nav.review")} · dupesift</title></svelte:head>
 <svelte:window onkeydown={handleKeydown} />
 
-<ModalDialog bind:open={shortcutsOpen} titleId="shortcut-title">
+<ModalDialog bind:open={shortcutsOpen} titleId="shortcut-title" class="shortcut-modal" testId="shortcut-dialog">
   <h2 id="shortcut-title" class="dlg__title">{t("review.shortcuts")}</h2>
-  <p class="dlg__desc">{t("review.shortcut_help")}</p>
+  <div class="shortcut-sections">
+    <section class="shortcut-section">
+      <h3 class="shortcut-section__title">{t("review.shortcut_cat_nav")}</h3>
+      <table class="shortcut-table">
+        <thead class="sr-only">
+          <tr>
+            <th scope="col">{t("review.shortcut_col_key")}</th>
+            <th scope="col">{t("review.shortcut_col_action")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="shortcut-table__keys"><kbd class="shortcut-kbd">J</kbd> / <kbd class="shortcut-kbd">K</kbd></td>
+            <td>{t("review.shortcut_nav_step")}</td>
+          </tr>
+          <tr>
+            <td class="shortcut-table__keys"><kbd class="shortcut-kbd">Ctrl</kbd>+<kbd class="shortcut-kbd">K</kbd></td>
+            <td>{t("review.shortcut_cmd_palette")}</td>
+          </tr>
+          <tr>
+            <td class="shortcut-table__keys"><kbd class="shortcut-kbd">Esc</kbd></td>
+            <td>{t("review.shortcut_escape")}</td>
+          </tr>
+          <tr>
+            <td class="shortcut-table__keys"><kbd class="shortcut-kbd">?</kbd></td>
+            <td>{t("review.shortcut_help_open")}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    <section class="shortcut-section">
+      <h3 class="shortcut-section__title">{t("review.shortcut_cat_select")}</h3>
+      <table class="shortcut-table">
+        <thead class="sr-only">
+          <tr>
+            <th scope="col">{t("review.shortcut_col_key")}</th>
+            <th scope="col">{t("review.shortcut_col_action")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="shortcut-table__keys"><kbd class="shortcut-kbd">X</kbd> / <kbd class="shortcut-kbd">Space</kbd></td>
+            <td>{t("review.shortcut_toggle_select")}</td>
+          </tr>
+          <tr>
+            <td class="shortcut-table__keys"><kbd class="shortcut-kbd">Delete</kbd> / <kbd class="shortcut-kbd">Backspace</kbd></td>
+            <td>{t("review.shortcut_delete")}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+    <section class="shortcut-section">
+      <h3 class="shortcut-section__title">{t("review.shortcut_cat_decide")}</h3>
+      <table class="shortcut-table">
+        <thead class="sr-only">
+          <tr>
+            <th scope="col">{t("review.shortcut_col_key")}</th>
+            <th scope="col">{t("review.shortcut_col_action")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="shortcut-table__keys"><kbd class="shortcut-kbd">1</kbd></td>
+            <td>{t("review.shortcut_decide_keep")}</td>
+          </tr>
+          <tr>
+            <td class="shortcut-table__keys"><kbd class="shortcut-kbd">2</kbd></td>
+            <td>{t("review.shortcut_decide_not_dup")}</td>
+          </tr>
+          <tr>
+            <td class="shortcut-table__keys"><kbd class="shortcut-kbd">3</kbd></td>
+            <td>{t("review.shortcut_decide_hold")}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+  <p class="shortcut-priority-note">{t("review.shortcut_priority_note")}</p>
   <div class="dlg__actions">
-    <button type="button" class="btn btn--outline" onclick={() => (shortcutsOpen = false)}>{t("compare.close_btn")}</button>
+    <button type="button" class="btn btn--outline" data-initial-focus onclick={() => (shortcutsOpen = false)}>{t("compare.close_btn")}</button>
   </div>
 </ModalDialog>
 
@@ -2030,6 +2171,17 @@
       </div>
 
       <div role="group" class="review__tabs review__tabs--status" aria-label={t("review.status_tabs_aria")}>
+        {#if review === "ALL"}
+          <button
+            class="tab tab--small tab--current"
+            type="button"
+            aria-pressed="true"
+            data-testid="review-tab-all"
+            onclick={() => setReview("ALL")}
+          >
+            <span>{t("review.status_all")}</span>
+          </button>
+        {/if}
         {#each reviewTabs as tab (tab.id)}
           {@const reviewCount = reviewCounts[tab.id]}
           <button
@@ -2121,8 +2273,29 @@
             {t("review.fetch_all", { count: formatNumber(clusters.length), total: formatNumber(total) })}
           </button>
         {/if}
-        <details class="review__more-filters">
-          <summary class="btn btn--ghost review__more-toggle" class:review__chip--active={activeExtraFilterCount > 0}>
+        {#if displayedClusters.length > 0}
+          <button
+            class="btn btn--outline review__policy-btn"
+            type="button"
+            disabled={bulkBusy || openingBulk}
+            data-testid="open-policy-bulk-cleanup"
+            title={t("review.policy_cleanup_title")}
+            onclick={() => void openPolicyBulkCleanup()}
+          >
+            <Icon name="sliders" />
+            <span>{t("review.policy_cleanup")}</span>
+          </button>
+        {/if}
+        <details
+          class="review__more-filters"
+          bind:this={moreFiltersEl}
+          bind:open={moreFiltersOpen}
+        >
+          <summary
+            bind:this={moreFiltersSummaryEl}
+            class="btn btn--ghost review__more-toggle"
+            class:review__chip--active={activeExtraFilterCount > 0}
+          >
             {activeExtraFilterCount > 0
               ? t("review.more_filters_active", { count: formatNumber(activeExtraFilterCount) })
               : t("review.more_filters")}
@@ -2150,24 +2323,15 @@
             >
               {t("review.filter_hide_resolved")}
             </button>
-            {#if displayedClusters.length > 0}
-              <button
-                class="btn btn--ghost review__chip"
-                type="button"
-                disabled={bulkBusy || openingBulk}
-                data-testid="open-policy-bulk-cleanup"
-                title={t("review.policy_cleanup_title")}
-                onclick={() => void openPolicyBulkCleanup()}
-              >
-                {t("review.policy_cleanup")}
-              </button>
-            {/if}
             <button
               class="btn btn--ghost review__chip"
               type="button"
               data-testid="export-csv"
               title={t("review.export_csv_title")}
-              onclick={handleExportCsv}
+              onclick={() => {
+                moreFiltersOpen = false;
+                handleExportCsv();
+              }}
             >
               {t("review.export_csv")}
             </button>
@@ -2314,6 +2478,7 @@
     {#if bulkSelectedIds.size > 0}
       <div class="bulk-bar" data-testid="bulk-action-bar">
         <span class="bulk-bar__count">{t("review.bulk_count", { count: formatNumber(bulkSelectedIds.size) })}</span>
+        <span class="bulk-bar__scope" data-testid="bulk-shortcut-scope">{t("review.bulk_shortcut_hint")}</span>
         <button
           class="btn btn--ghost bulk-bar__clear"
           type="button"
@@ -2324,26 +2489,29 @@
           class="btn btn--outline"
           type="button"
           disabled={bulkBusy}
+          aria-keyshortcuts="1"
           data-testid="bulk-decide-keep"
           title={t("review.bulk_keep_all_title")}
           onclick={() => void bulkDecide("keep_both")}
-        >{t("review.bulk_keep_all")}</button>
+        >{t("review.bulk_keep_all")}<kbd class="bulk-bar__key" aria-hidden="true">1</kbd></button>
         <button
           class="btn btn--outline"
           type="button"
           disabled={bulkBusy}
+          aria-keyshortcuts="2"
           data-testid="bulk-decide-not-dup"
           title={t("review.bulk_not_dup_title")}
           onclick={() => void bulkDecide("not_duplicate")}
-        >{t("review.bulk_not_dup")}</button>
+        >{t("review.bulk_not_dup")}<kbd class="bulk-bar__key" aria-hidden="true">2</kbd></button>
         <button
           class="btn btn--outline"
           type="button"
           disabled={bulkBusy}
+          aria-keyshortcuts="3"
           data-testid="bulk-decide-hold"
           title={t("review.bulk_hold_title")}
           onclick={() => void bulkDecide("hold")}
-        >{t("review.bulk_hold")}</button>
+        >{t("review.bulk_hold")}<kbd class="bulk-bar__key" aria-hidden="true">3</kbd></button>
         {#if review !== "UNREVIEWED"}
           <button
             class="btn btn--ghost"
@@ -2357,9 +2525,10 @@
           class="btn btn--outline bulk-bar__cleanup"
           type="button"
           disabled={bulkBusy || openingBulk}
+          aria-keyshortcuts="Delete Backspace"
           data-testid="bulk-delete-trash"
           onclick={() => openBulkDialog("trash")}
-        >{t("review.bulk_open_dialog")}</button>
+        >{t("review.bulk_open_dialog")}<kbd class="bulk-bar__key" aria-hidden="true">Del</kbd></button>
       </div>
     {/if}
   </section>
@@ -2396,6 +2565,7 @@
           onnextgroup={() => stepSelectedCluster(1)}
           hasPrevGroup={selectedDisplayedIndex > 0}
           hasNextGroup={selectedDisplayedIndex >= 0 && selectedDisplayedIndex + 1 < displayedClusters.length}
+          bulkSelectionCount={bulkSelectedIds.size}
           singlePane={isSinglePane}
           {resolveThumbnailUrl}
           fetchThumbnail={loadThumbnail}
@@ -2623,6 +2793,71 @@
     font-size: var(--type-body-sm-size);
     max-width: 100%;
   }
+  .review__policy-btn {
+    min-height: 36px;
+    padding: var(--space-xxxs) var(--space-xs);
+    font-size: var(--type-body-sm-size);
+    white-space: nowrap;
+  }
+  .shortcut-sections {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+  }
+  .shortcut-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .shortcut-section__title {
+    margin: 0;
+    color: var(--color-muted);
+    font-size: var(--type-caption-uppercase-size);
+    font-weight: var(--type-caption-uppercase-weight);
+    letter-spacing: var(--type-caption-uppercase-tracking);
+    text-transform: var(--type-caption-uppercase-transform);
+  }
+  .shortcut-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--type-body-sm-size);
+  }
+  .shortcut-table tr {
+    border-bottom: 1px solid var(--color-hairline);
+  }
+  .shortcut-table tr:last-child {
+    border-bottom: none;
+  }
+  .shortcut-table td {
+    padding: 6px 0;
+    color: var(--color-body);
+    vertical-align: middle;
+  }
+  .shortcut-table__keys {
+    width: 42%;
+    padding-right: var(--space-xs);
+    white-space: nowrap;
+    color: var(--color-muted);
+  }
+  .shortcut-kbd {
+    display: inline-block;
+    padding: 2px 6px;
+    background: var(--color-canvas-soft);
+    border: 1px solid var(--color-hairline-strong);
+    border-radius: var(--radius-xs);
+    font-family: var(--font-mono);
+    font-size: var(--type-caption-size);
+    color: var(--color-ink);
+    line-height: 1.3;
+  }
+  .shortcut-priority-note {
+    margin: 0;
+    padding-top: var(--space-xxs);
+    border-top: 1px solid var(--color-hairline);
+    color: var(--color-muted);
+    font-size: var(--type-caption-size);
+    line-height: 1.45;
+  }
   .review__more-filters {
     display: inline-flex;
     flex-wrap: wrap;
@@ -2695,6 +2930,8 @@
     display: flex;
     align-items: center;
     gap: var(--space-xxxs);
+    min-block-size: 28px;
+    padding-block: 4px;
     color: var(--color-body);
     font-size: var(--type-body-sm-size);
     white-space: nowrap;
@@ -2723,9 +2960,30 @@
     border-color: var(--color-hairline-strong);
   }
   .bulk-bar__count {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     font-weight: var(--font-weight-strong);
+  }
+  .bulk-bar__scope {
+    font-size: var(--type-caption-size);
+    color: var(--color-info-text);
+    white-space: nowrap;
+  }
+  .bulk-bar__key {
+    margin-left: 2px;
+    padding: 1px 5px;
+    background: var(--color-canvas);
+    border: 1px solid var(--color-hairline-strong);
+    border-radius: var(--radius-xs);
+    font-family: var(--font-mono);
+    font-size: var(--type-caption-size);
+    color: var(--color-muted);
+  }
+  @media (pointer: coarse), (max-width: 720px) {
+    .bulk-bar__key,
+    .bulk-bar__scope {
+      display: none;
+    }
   }
   .bulk-bar__clear {
     margin-right: auto;
@@ -2821,6 +3079,14 @@
     color: var(--color-muted);
     font-size: var(--type-body-sm-size);
   }
+  .empty__hint a {
+    color: var(--color-info-text);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .empty__hint a:hover {
+    color: var(--color-ink);
+  }
   .empty__status {
     color: var(--color-success-text);
     font-size: var(--type-body-sm-size);
@@ -2856,36 +3122,51 @@
   }
   @container (max-width: 470px) {
     .review__header {
-      padding-bottom: 4px;
+      padding: 6px var(--space-xs) 2px;
       gap: 6px;
     }
     .review__tabs:not(.review__tabs--status) {
-      margin: 0 var(--space-xs) 6px;
-      padding: 3px;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+      margin: 0 var(--space-xs) 4px;
+      padding: 2px;
       gap: 2px;
     }
+    .review__tabs:not(.review__tabs--status)::-webkit-scrollbar {
+      display: none;
+    }
     .review__tabs:not(.review__tabs--status) .tab {
-      padding: 4px 7px;
+      padding: 4px 8px;
       gap: 3px;
       font-size: var(--type-caption-size);
     }
     .review__tabs--status {
-      padding: 0 var(--space-xs) var(--space-xxs);
-      gap: var(--space-xxxs);
+      padding: 0 var(--space-xs) 6px;
+      gap: 6px 8px;
     }
     .review__select-all {
+      font-size: var(--type-caption-size);
+      min-block-size: 28px;
+      padding-block: 4px;
       white-space: normal;
     }
     .review__controls {
-      padding: var(--space-xxs) var(--space-xs);
+      padding: 6px var(--space-xs);
       gap: 6px;
     }
     .review__search {
-      flex: 1 1 100%;
+      flex: 1 1 155px;
     }
     .review__sort {
-      flex: 1 1 auto;
-      min-width: 0;
+      flex: 0 1 130px;
+      min-width: 112px;
+    }
+    .review__policy-btn,
+    .review__more-toggle {
+      padding: 4px 10px;
+      font-size: var(--type-caption-size);
     }
     .review__chip {
       padding: 4px 10px;
@@ -2922,6 +3203,15 @@
     }
   }
   @media (max-width: 720px) {
+    .review__header > div {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 2px var(--space-xxs);
+    }
+    .review__subtitle {
+      display: none;
+    }
     .review__list:has(.bulk-bar) {
       scroll-padding-bottom: 76px;
     }
@@ -2942,6 +3232,7 @@
     .review__search,
     .review__sort,
     .review__chip,
+    .review__policy-btn,
     .review__more-toggle,
     .review__load-all {
       min-block-size: 44px;
@@ -2953,6 +3244,7 @@
     .review__search,
     .review__sort,
     .review__chip,
+    .review__policy-btn,
     .review__more-toggle,
     .review__load-all {
       min-inline-size: 44px;

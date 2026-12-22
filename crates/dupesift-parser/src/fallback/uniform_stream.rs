@@ -12,11 +12,9 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 use dupesift_core::{Error, Result};
 
-use super::FfmpegBinaries;
 use super::decode::{append_raw_gray_thread_limits, format_seconds, video_decode_threads};
-use super::timeout::{
-    FfmpegExecutionBudget, file_execution_budget, run_with_timeout_cancellable_budgeted,
-};
+use super::timeout::{FfmpegExecutionBudget, file_execution_budget};
+use super::{FfmpegBinaries, ReservedMatrix};
 use crate::cancel::{Cancel, ReadPacer};
 use crate::sparse::GrayscaleFrame;
 
@@ -333,11 +331,10 @@ fn probe_head_anchor(
     if cancel.fired() {
         return Err(Error::Cancelled);
     }
-    let mut cmd = Command::new(bins.ffmpeg());
-    cmd.args(uniform_head_anchor_args(path))
-        .stdin(Stdio::null());
-    let output = run_with_timeout_cancellable_budgeted(
-        &mut cmd,
+    let output = super::matrix::run_video(
+        bins,
+        path,
+        uniform_head_anchor_args(path),
         STALL_TIMEOUT,
         cancel,
         "uniform_head_anchor",
@@ -378,11 +375,10 @@ fn run_anchored_seek_framecrc(
     if cancel.fired() {
         return Err(Error::Cancelled);
     }
-    let mut cmd = Command::new(bins.ffmpeg());
-    cmd.args(uniform_anchored_seek_args(path, seek_saz_ms, min_raw_pts))
-        .stdin(Stdio::null());
-    let output = run_with_timeout_cancellable_budgeted(
-        &mut cmd,
+    let output = super::matrix::run_video(
+        bins,
+        path,
+        uniform_anchored_seek_args(path, seek_saz_ms, min_raw_pts),
         STALL_TIMEOUT,
         cancel,
         "uniform_anchored_seek",
@@ -451,8 +447,50 @@ fn run_near_start_framecrc(
     if cancel.fired() {
         return Err(Error::Cancelled);
     }
+    let run = |fix| {
+        near_start_once(
+            bins,
+            path,
+            width,
+            height,
+            frame_len,
+            target_ms,
+            cancel,
+            budget_started,
+            budget_limit,
+            fix,
+        )
+    };
+    let first = run(None);
+    if matches!(&first, Err(Error::Decode(message)) if message == NEAR_START_FAILED)
+        && let Some(fix) = ReservedMatrix::probe(bins, path, cancel)?
+    {
+        return run(Some(fix));
+    }
+    first
+}
+
+const NEAR_START_FAILED: &str = "canonical seek: near-start decode failed";
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn near_start_once(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    width: u32,
+    height: u32,
+    frame_len: usize,
+    target_ms: u64,
+    cancel: Cancel<'_>,
+    budget_started: Instant,
+    budget_limit: Duration,
+    fix: Option<ReservedMatrix>,
+) -> Result<Option<GrayscaleFrame>> {
     let mut cmd = Command::new(bins.ffmpeg());
-    cmd.args(uniform_near_start_args(path, target_ms))
+    let mut args = uniform_near_start_args(path, target_ms);
+    if let Some(fix) = fix {
+        fix.apply(&mut args);
+    }
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -578,9 +616,7 @@ fn run_near_start_framecrc(
         }
         let frame = outcome?;
         if frame.is_none() && !stopped_early && !status.map_err(Error::Io)?.success() {
-            return Err(Error::Decode(
-                "canonical seek: near-start decode failed".into(),
-            ));
+            return Err(Error::Decode(NEAR_START_FAILED.into()));
         }
         Ok(frame)
     })
@@ -770,11 +806,10 @@ pub(crate) fn decode_uniform_samples_from_multi_seek(
         .iter()
         .map(|&(_, _, seek_saz_ms, min_raw_pts)| (seek_saz_ms, min_raw_pts))
         .collect();
-    let mut cmd = Command::new(bins.ffmpeg());
-    cmd.args(uniform_multi_seek_args(path, &seek_targets))
-        .stdin(Stdio::null());
-    let output = run_with_timeout_cancellable_budgeted(
-        &mut cmd,
+    let output = super::matrix::run_video(
+        bins,
+        path,
+        uniform_multi_seek_args(path, &seek_targets),
         STALL_TIMEOUT,
         cancel,
         "uniform_multi_seek",
@@ -916,14 +951,7 @@ fn parse_time_base(line: &str) -> Option<(u64, u64)> {
     (num > 0 && den > 0).then_some((num, den))
 }
 
-fn pts_to_ms(pts: i64, tb_num: u64, tb_den: u64) -> u64 {
-    if pts <= 0 || tb_den == 0 {
-        return 0;
-    }
-    let num = u128::from(pts.unsigned_abs()) * u128::from(tb_num) * 1000;
-    let den = u128::from(tb_den);
-    u64::try_from((num + den / 2) / den).unwrap_or(u64::MAX)
-}
+use dupesift_core::pts_to_ms;
 
 fn parse_pts_raw(line: &str) -> Option<i64> {
     let rest = line.split("pts:").nth(1)?;
@@ -973,19 +1001,25 @@ where
 
     let size_bytes = std::fs::metadata(path).map_or(0, |meta| meta.len());
     let mut pacer = ReadPacer::new(cancel.read_throttle, size_bytes, duration_ms);
-    let first = decode_uniform_stream_once(
-        bins,
-        path,
-        duration_ms,
-        width,
-        height,
-        &timestamps,
-        cancel,
-        use_hw,
-        display_transform,
-        &mut pacer,
-        on_frame,
-    );
+    let mut run = |hw, fix: Option<ReservedMatrix>| {
+        let mut args = uniform_stream_args(path, &timestamps, hw, display_transform);
+        if let Some(fix) = fix {
+            fix.apply(&mut args);
+        }
+        decode_uniform_stream_once(
+            bins,
+            path,
+            duration_ms,
+            width,
+            height,
+            &timestamps,
+            cancel,
+            args,
+            &mut pacer,
+            on_frame,
+        )
+    };
+    let first = run(use_hw, None);
     let retry_in_software = use_hw
         && match &first {
             Ok(count) => *count == 0,
@@ -995,24 +1029,17 @@ where
                     && !error.to_string().contains(PARTIAL_STREAM_TOKEN)
             }
         };
-    let result = if retry_in_software {
+    let mut result = if retry_in_software {
         tracing::warn!("hardware decode failed; retrying this file in software");
-        decode_uniform_stream_once(
-            bins,
-            path,
-            duration_ms,
-            width,
-            height,
-            &timestamps,
-            cancel,
-            false,
-            display_transform,
-            &mut pacer,
-            on_frame,
-        )
+        run(false, None)
     } else {
         first
     };
+    if matches!(&result, Err(Error::Decode(message)) if message.starts_with("uniform stream decode failed:"))
+        && let Some(fix) = ReservedMatrix::probe(bins, path, cancel)?
+    {
+        result = run(false, Some(fix));
+    }
     if matches!(result, Ok(count) if count > 0) {
 
         pacer.finish(&|| cancel.fired());
@@ -1029,8 +1056,7 @@ fn decode_uniform_stream_once<F>(
     height: u32,
     timestamps: &[u64],
     cancel: Cancel<'_>,
-    hwaccel: bool,
-    display_transform: bool,
+    args: Vec<OsString>,
     pacer: &mut ReadPacer<'_>,
     on_frame: &mut F,
 ) -> Result<usize>
@@ -1044,15 +1070,10 @@ where
     let profiling = tracing::enabled!(target: "dupesift_profile", tracing::Level::INFO);
     let profile_started = Instant::now();
     let mut cmd = Command::new(bins.ffmpeg());
-    cmd.args(uniform_stream_args(
-        path,
-        timestamps,
-        hwaccel,
-        display_transform,
-    ))
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = super::spawn_fallback_child(&mut cmd).map_err(Error::Io)?;
     let spawn_time = profile_started.elapsed();
     let mut read_time = Duration::ZERO;

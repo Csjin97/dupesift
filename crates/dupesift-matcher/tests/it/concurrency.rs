@@ -46,7 +46,7 @@ fn seed_with_phash(db: &Database, path: &str, phash: u64) -> FileId {
         gop: GopSignature::from_durations(&[]),
         global_phash: phash,
     };
-    let blob = format::encode_tier1(&fp).expect("encode tier1");
+    let blob = format::encode_tier1_with_crops(&fp, None).expect("encode tier1");
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id: id,

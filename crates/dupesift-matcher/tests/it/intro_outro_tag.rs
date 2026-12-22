@@ -370,7 +370,7 @@ fn upsert_tier2(db: &Database, file_id: FileId, fp: &Tier2Fingerprint) {
         global_phash: fp.scenes.first().map_or(0, |s| s.phash),
     };
     let tier2_blob = format::encode_tier2(fp).expect("encode tier2");
-    let tier1_blob = format::encode_tier1(&t1).expect("encode tier1");
+    let tier1_blob = format::encode_tier1_with_crops(&t1, None).expect("encode tier1");
     FingerprintsRepo::new(db.conn())
         .upsert(&Fingerprint {
             file_id,

@@ -1,11 +1,8 @@
 mod common;
-use common::{blob_frame, reencode, split_frame};
+use common::{blob_frame, split_frame};
 
 use dupesift_fingerprint::tier1::GrayFrame;
-use dupesift_fingerprint::tier2::{
-    SEQUENCE_STABILITY_THRESHOLD, SceneHash, Tier2Fingerprint, TimedFrame, build_tier2,
-    sequence_similarity,
-};
+use dupesift_fingerprint::tier2::{SceneHash, Tier2Builder, Tier2Fingerprint, TimedFrame};
 
 fn timed(buf: &[u8], w: u32, h: u32, ts: u64) -> TimedFrame<'_> {
     TimedFrame {
@@ -18,17 +15,20 @@ fn timed(buf: &[u8], w: u32, h: u32, ts: u64) -> TimedFrame<'_> {
     }
 }
 
+fn build_from_frames(frames: &[TimedFrame<'_>]) -> Tier2Fingerprint {
+    let mut builder = Tier2Builder::new();
+    for tf in frames {
+        builder.push(tf);
+    }
+    builder.finish()
+}
+
 fn sample_clip(w: u32, h: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     (
         blob_frame(w, h, 0.0),
         blob_frame(w, h, 0.12),
         split_frame(w, h),
     )
-}
-
-#[track_caller]
-fn assert_score(got: f64, want: f64) {
-    assert!((got - want).abs() < 1e-12, "expected {want}, got {got}");
 }
 
 #[test]
@@ -40,12 +40,11 @@ fn identical_keyframes_yield_identical_sequence() {
         timed(&c, 320, 180, 2000),
     ];
 
-    let fp1 = build_tier2(&frames);
-    let fp2 = build_tier2(&frames);
+    let fp1 = build_from_frames(&frames);
+    let fp2 = build_from_frames(&frames);
 
     assert_eq!(fp1, fp2, "deterministic build");
     assert_eq!(fp1.to_bytes().unwrap(), fp2.to_bytes().unwrap());
-    assert_score(sequence_similarity(&fp1, &fp2), 1.0);
 }
 
 #[test]
@@ -56,7 +55,7 @@ fn build_emits_one_scene_per_frame_with_timestamps() {
         timed(&b, 128, 96, 1500),
         timed(&c, 128, 96, 4200),
     ];
-    let fp = build_tier2(&frames);
+    let fp = build_from_frames(&frames);
     assert_eq!(fp.scenes.len(), 3);
     assert_eq!(fp.scenes[0].timestamp_ms, 0);
     assert_eq!(fp.scenes[1].timestamp_ms, 1500);
@@ -74,7 +73,7 @@ fn degenerate_frames_are_skipped() {
         timed(&empty, 0, 0, 500),
         timed(&good2, 160, 90, 1000),
     ];
-    let fp = build_tier2(&frames);
+    let fp = build_from_frames(&frames);
     assert_eq!(fp.scenes.len(), 2);
     assert_eq!(fp.scenes[0].timestamp_ms, 0);
     assert_eq!(fp.scenes[1].timestamp_ms, 1000);
@@ -88,7 +87,7 @@ fn serialization_round_trips_preserving_order() {
         timed(&b, 256, 144, 2000),
         timed(&c, 256, 144, 5000),
     ];
-    let fp = build_tier2(&frames);
+    let fp = build_from_frames(&frames);
     let bytes = fp.to_bytes().unwrap();
     let decoded = Tier2Fingerprint::from_bytes(&bytes).unwrap();
     assert_eq!(fp, decoded);
@@ -114,12 +113,11 @@ fn serialized_sequence_stays_well_under_20kb() {
 }
 
 #[test]
-fn empty_sequence_round_trips_and_matches_itself() {
-    let fp = build_tier2(&[]);
+fn empty_sequence_round_trips() {
+    let fp = build_from_frames(&[]);
     assert!(fp.scenes.is_empty());
     let bytes = fp.to_bytes().unwrap();
     assert_eq!(Tier2Fingerprint::from_bytes(&bytes).unwrap(), fp);
-    assert_score(sequence_similarity(&fp, &fp), 1.0);
 }
 
 #[test]
@@ -130,7 +128,7 @@ fn temporal_flow_is_consecutive_hamming() {
         timed(&b, 200, 120, 1000),
         timed(&c, 200, 120, 2000),
     ];
-    let fp = build_tier2(&frames);
+    let fp = build_from_frames(&frames);
     let flow = fp.temporal_flow();
     assert_eq!(flow.len(), 2);
     let h01 = (fp.scenes[0].phash ^ fp.scenes[1].phash).count_ones();
@@ -141,83 +139,9 @@ fn temporal_flow_is_consecutive_hamming() {
 #[test]
 fn single_scene_has_empty_flow() {
     let a = blob_frame(64, 64, 0.0);
-    let fp = build_tier2(&[timed(&a, 64, 64, 0)]);
+    let fp = build_from_frames(&[timed(&a, 64, 64, 0)]);
     assert_eq!(fp.scenes.len(), 1);
     assert!(fp.temporal_flow().is_empty());
-}
-
-#[test]
-fn reencoded_video_still_matches_original_sequence() {
-    let (a, b, c) = sample_clip(320, 180);
-    let original = build_tier2(&[
-        timed(&a, 320, 180, 0),
-        timed(&b, 320, 180, 1000),
-        timed(&c, 320, 180, 2000),
-    ]);
-
-    let (ra, rb, rc) = (
-        reencode(&a, 0x11, 12, 25),
-        reencode(&b, 0x22, 12, 25),
-        reencode(&c, 0x33, 12, 25),
-    );
-    let reencoded = build_tier2(&[
-        timed(&ra, 320, 180, 0),
-        timed(&rb, 320, 180, 1000),
-        timed(&rc, 320, 180, 2000),
-    ]);
-
-    let score = sequence_similarity(&original, &reencoded);
-    assert!(
-        score >= SEQUENCE_STABILITY_THRESHOLD,
-        "re-encode sequence similarity {score:.3} below threshold {SEQUENCE_STABILITY_THRESHOLD:.3}"
-    );
-}
-
-#[test]
-fn distinct_videos_have_low_sequence_similarity() {
-    let (a, b, c) = sample_clip(256, 256);
-    let one = build_tier2(&[
-        timed(&a, 256, 256, 0),
-        timed(&b, 256, 256, 1000),
-        timed(&c, 256, 256, 2000),
-    ]);
-    let s = split_frame(256, 256);
-    let two = build_tier2(&[
-        timed(&s, 256, 256, 0),
-        timed(&s, 256, 256, 1000),
-        timed(&a, 256, 256, 2000),
-    ]);
-    let score = sequence_similarity(&one, &two);
-    assert!(
-        score < SEQUENCE_STABILITY_THRESHOLD,
-        "unrelated clips should not match: score={score:.3}"
-    );
-}
-
-#[test]
-fn length_mismatch_penalizes_similarity() {
-    let (a, b, c) = sample_clip(160, 90);
-    let full = build_tier2(&[
-        timed(&a, 160, 90, 0),
-        timed(&b, 160, 90, 1000),
-        timed(&c, 160, 90, 2000),
-    ]);
-    let prefix = build_tier2(&[timed(&a, 160, 90, 0), timed(&b, 160, 90, 1000)]);
-    let score = sequence_similarity(&full, &prefix);
-    assert!(score > 0.0 && score < 1.0, "prefix score={score:.3}");
-    assert!(
-        (score - 2.0 / 3.0).abs() < 1e-9,
-        "expected 2/3, got {score:.6}"
-    );
-}
-
-#[test]
-fn empty_versus_nonempty_does_not_match() {
-    let a = blob_frame(64, 64, 0.0);
-    let nonempty = build_tier2(&[timed(&a, 64, 64, 0)]);
-    let empty = build_tier2(&[]);
-    assert_score(sequence_similarity(&empty, &nonempty), 0.0);
-    assert_score(sequence_similarity(&nonempty, &empty), 0.0);
 }
 
 #[test]
@@ -226,12 +150,12 @@ fn similar_consecutive_frames_are_pruned() {
     let good2 = split_frame(160, 90);
 
     let frames_dup = [timed(&good, 160, 90, 0), timed(&good, 160, 90, 1000)];
-    let fp_dup = build_tier2(&frames_dup);
+    let fp_dup = build_from_frames(&frames_dup);
     assert_eq!(fp_dup.scenes.len(), 1);
     assert_eq!(fp_dup.scenes[0].timestamp_ms, 0);
 
     let frames_diff = [timed(&good, 160, 90, 0), timed(&good2, 160, 90, 1000)];
-    let fp_diff = build_tier2(&frames_diff);
+    let fp_diff = build_from_frames(&frames_diff);
     assert_eq!(fp_diff.scenes.len(), 2);
     assert_eq!(fp_diff.scenes[0].timestamp_ms, 0);
     assert_eq!(fp_diff.scenes[1].timestamp_ms, 1000);

@@ -1,5 +1,5 @@
 import { a as ensure_array_like, f as attr, g as escape_html, t as attr_class } from "./server2.js";
-import { n as Icon } from "./lazy-component.svelte.js";
+import { w as Icon } from "./progress.js";
 import { t as ModalDialog } from "./ModalDialog.js";
 import { t as folderPickerStore } from "./folderPickerStore.svelte.js";
 import { o as t } from "./i18n.js";

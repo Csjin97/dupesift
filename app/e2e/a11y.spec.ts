@@ -5,6 +5,7 @@ import { wireSettings } from "./rpc-mock";
 function cluster(id: number) {
   return {
     cluster_id: id, learned_grades: [], representative_trust: "Exact", best_file_id: id,
+    group_best: [{ group_id: id, by_mode: { archival: id, space_saving: id, max_quality: id, min_size: id, compatible: id, max_resolution: id }, reason_by_mode: { archival: "id", space_saving: "id", max_quality: "id", min_size: "id", compatible: "id", max_resolution: "id" } }],
     member_count: 2, member_trust_levels: ["Exact"], intro_outro: false, review_status: "Unreviewed",
     members: [id, id + 1].map((fileId) => ({
       trust: "Exact", group_id: id, extra_similar_count: 0,

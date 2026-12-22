@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const PROTOCOL_VERSION: u32 = 72;
+pub const PROTOCOL_VERSION: u32 = 73;
 
 pub const PRODUCT_ID: &str = "dupesift";
 
@@ -383,6 +383,86 @@ pub struct FolderStat {
     pub bytes_seen: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BestCopyReason {
+
+    SingleCopy,
+
+    LikelyOriginal,
+
+    Pixels,
+
+    Encoder,
+
+    Sharpness,
+
+    Dct,
+
+    Bpp,
+
+    Bitrate,
+
+    Size,
+
+    Id,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ModeBestIds {
+    pub archival: Option<i64>,
+    pub space_saving: Option<i64>,
+    pub max_quality: Option<i64>,
+    pub min_size: Option<i64>,
+    pub compatible: Option<i64>,
+    pub max_resolution: Option<i64>,
+}
+
+impl ModeBestIds {
+    #[must_use]
+    pub const fn get(&self, mode: BestCopyMode) -> Option<i64> {
+        match mode {
+            BestCopyMode::Archival => self.archival,
+            BestCopyMode::SpaceSaving => self.space_saving,
+            BestCopyMode::MaxQuality => self.max_quality,
+            BestCopyMode::MinSize => self.min_size,
+            BestCopyMode::Compatible => self.compatible,
+            BestCopyMode::MaxResolution => self.max_resolution,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ModeBestReasons {
+    pub archival: Option<BestCopyReason>,
+    pub space_saving: Option<BestCopyReason>,
+    pub max_quality: Option<BestCopyReason>,
+    pub min_size: Option<BestCopyReason>,
+    pub compatible: Option<BestCopyReason>,
+    pub max_resolution: Option<BestCopyReason>,
+}
+
+impl ModeBestReasons {
+    #[must_use]
+    pub const fn get(&self, mode: BestCopyMode) -> Option<BestCopyReason> {
+        match mode {
+            BestCopyMode::Archival => self.archival,
+            BestCopyMode::SpaceSaving => self.space_saving,
+            BestCopyMode::MaxQuality => self.max_quality,
+            BestCopyMode::MinSize => self.min_size,
+            BestCopyMode::Compatible => self.compatible,
+            BestCopyMode::MaxResolution => self.max_resolution,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupBest {
+    pub group_id: i64,
+    pub by_mode: ModeBestIds,
+    pub reason_by_mode: ModeBestReasons,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClusterSummary {
     pub cluster_id: i64,
@@ -394,6 +474,7 @@ pub struct ClusterSummary {
     #[serde(default)]
     pub origin: Option<String>,
     pub learned_grades: Vec<LearnedPairGrade>,
+    pub group_best: Vec<GroupBest>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

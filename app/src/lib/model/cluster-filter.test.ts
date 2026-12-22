@@ -131,7 +131,28 @@ describe("filterClusters caching & selection reactivity", () => {
     const c: ContentCluster = {
       clusterId: 10,
       representativeTrust: "EXACT",
-      bestFileId: null,
+      bestFileId: 1,
+      groupBest: [
+        {
+          groupId: 10,
+          byMode: {
+            archival: 1,
+            space_saving: 1,
+            max_quality: 1,
+            min_size: 2,
+            compatible: 1,
+            max_resolution: 1,
+          },
+          reasonByMode: {
+            archival: "pixels",
+            space_saving: "pixels",
+            max_quality: "pixels",
+            min_size: "size",
+            compatible: "pixels",
+            max_resolution: "pixels",
+          },
+        },
+      ],
       members: [
         member(1, "EXACT", 10, { sizeBytes: 10_000_000, width: 1920, height: 1080 }),
         member(2, "EXACT", 10, { sizeBytes: 2_000_000, width: 1280, height: 720 }),
@@ -140,6 +161,8 @@ describe("filterClusters caching & selection reactivity", () => {
     };
     expect(hasSelectedFiles(c, "archival")).toBe(true);
     expect(hasSelectedFiles(c, "min_size")).toBe(true);
+
+    expect(hasSelectedFiles({ ...c, bestFileId: null, groupBest: undefined }, "archival")).toBe(false);
 
     c.members = [
       member(1, "POSSIBLE", 10, { sizeBytes: 10_000_000 }),

@@ -1,6 +1,4 @@
 use std::collections::{BTreeSet, HashMap};
-#[cfg(test)]
-use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -20,8 +18,6 @@ use dupesift_ipc::protocol::{ReviewDecision, ReviewPairDecision, ReviewStatus};
 const MAX_REVIEW_FILES: usize = 256;
 const MAX_BULK_REVIEW_GROUPS: usize = 500;
 
-#[cfg(test)]
-type ReviewedClusters = Arc<Vec<(Cluster, ReviewStatus, i64)>>;
 use dupesift_ipc::{
     Action, ActionResult, ClipOverlap, ClusterMemberDetail, ClusterStats, ClusterSummary,
     CrossGroupConflict, DaemonSettings, DeleteRequest, DeleteResult, FailedTask, FileDetail,
@@ -30,8 +26,6 @@ use dupesift_ipc::{
     UndoResult,
 };
 use dupesift_matcher::cluster::Cluster;
-#[cfg(test)]
-use dupesift_matcher::cluster::build_clusters;
 use dupesift_matcher::partial::{is_intro_outro, plan_partial_clips};
 use dupesift_matcher::ranking::{assign_best_copies_for_changes, assign_best_copies_for_groups};
 
@@ -74,6 +68,8 @@ use library_view::{LibraryPublisher, LibrarySettings, LibraryViewSnapshot, Publi
 
 pub struct ReadPool {
     conns: Vec<Mutex<Database>>,
+
+    snapshot_conn: Mutex<Database>,
     version_conn: Mutex<Database>,
     next: AtomicUsize,
 }
@@ -91,6 +87,10 @@ impl ReadPool {
         }
         Ok(Self {
             conns,
+            snapshot_conn: Mutex::new(dupesift_db::open_runtime(
+                path,
+                dupesift_db::ConnectionRole::Query,
+            )?),
             version_conn: Mutex::new(dupesift_db::open_runtime(
                 path,
                 dupesift_db::ConnectionRole::VersionProbe,
@@ -109,14 +109,31 @@ impl ReadPool {
 
     fn with<T>(&self, f: impl FnOnce(&Database) -> Result<T>) -> Result<T> {
         let idx = self.next.fetch_add(1, Ordering::Relaxed) % self.conns.len();
+        Self::read(&self.conns[idx], "read_pool", f)
+    }
+
+    fn with_snapshot<T>(&self, f: impl FnOnce(&Database) -> Result<T>) -> Result<T> {
+        Self::read(&self.snapshot_conn, "library_snapshot", f)
+    }
+
+    fn read<T>(
+        conn: &Mutex<Database>,
+        lane: &'static str,
+        f: impl FnOnce(&Database) -> Result<T>,
+    ) -> Result<T> {
         let wait_started = std::time::Instant::now();
-        let db = self.conns[idx]
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let db = conn.lock().unwrap_or_else(PoisonError::into_inner);
         let wait_ms = duration_ms(wait_started.elapsed());
         let hold_started = std::time::Instant::now();
+        let operation = std::any::type_name_of_val(&f);
         let result = db.read_transaction(f);
-        record_db_access("read_pool", wait_ms, duration_ms(hold_started.elapsed()));
+        let hold_ms = duration_ms(hold_started.elapsed());
+        drop(db);
+        if wait_ms >= SLOW_CALL_THRESHOLD_MS || hold_ms >= SLOW_CALL_THRESHOLD_MS {
+            tracing::info!(lane, operation, wait_ms, hold_ms, "db lock wait/hold");
+        } else {
+            tracing::trace!(lane, operation, wait_ms, hold_ms, "db lock wait/hold");
+        }
         result
     }
 }
@@ -152,12 +169,6 @@ pub struct DaemonRequestHandler {
     scan_executor: Option<crate::scan_exec::ScanExecutor>,
     run_controller: Option<Arc<crate::run_controller::RunController>>,
     log_control: Option<Arc<crate::logctl::LogControl>>,
-    #[cfg(test)]
-    cluster_cache: Mutex<Option<(u64, ReviewedClusters)>>,
-    #[cfg(test)]
-    cluster_build: Mutex<()>,
-    #[cfg(test)]
-    cluster_builds: AtomicU64,
 
     library_settings: Mutex<Option<Arc<LibrarySettings>>>,
     progress_cache: ProgressCache,
@@ -352,69 +363,11 @@ impl DaemonRequestHandler {
             scan_executor: None,
             run_controller: None,
             log_control: None,
-            #[cfg(test)]
-            cluster_cache: Mutex::new(None),
-            #[cfg(test)]
-            cluster_build: Mutex::new(()),
-            #[cfg(test)]
-            cluster_builds: AtomicU64::new(0),
             library_settings: Mutex::new(None),
             progress_cache: ProgressCache::default(),
             root_progress_cache: Mutex::new(None),
             precise_counts: precise_counts::PreciseCountsCache::default(),
         }
-    }
-
-    #[cfg(test)]
-    fn clusters_cached(&self, db: &Database) -> Result<ReviewedClusters> {
-        let cached = |revision: u64| {
-            self.cluster_cache
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_ref()
-                .filter(|(cached_revision, _)| *cached_revision == revision)
-                .map(|(_, clusters)| Arc::clone(clusters))
-        };
-        let revision = SystemMetadataRepo::new(db.conn()).groups_revision()?;
-        if let Some(hit) = cached(revision) {
-            return Ok(hit);
-        }
-        let _building = self
-            .cluster_build
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-
-        let revision = SystemMetadataRepo::new(db.conn()).groups_revision()?;
-        if let Some(hit) = cached(revision) {
-            return Ok(hit);
-        }
-
-        let build_started = std::time::Instant::now();
-        let pairs = ReviewDecisionsRepo::new(db.conn()).list_valid()?;
-        let reviewed = crate::review::apply_review(build_clusters(db)?, &pairs);
-        let ids = stable_cluster_ids(&reviewed);
-        let built: ReviewedClusters = Arc::new(
-            reviewed
-                .into_iter()
-                .zip(ids)
-                .map(|((cluster, status), id)| (cluster, status, id))
-                .collect(),
-        );
-        record_build_clusters_call(build_started.elapsed());
-        self.cluster_builds.fetch_add(1, Ordering::Relaxed);
-
-        let mut guard = self
-            .cluster_cache
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-
-        if guard
-            .as_ref()
-            .is_none_or(|(cached_revision, _)| *cached_revision <= revision)
-        {
-            *guard = Some((revision, Arc::clone(&built)));
-        }
-        Ok(built)
     }
 
     #[must_use]
@@ -2338,23 +2291,7 @@ pub(crate) fn file_matches_on_disk_revision(record: &FileRecord) -> bool {
 
 const SLOW_CALL_THRESHOLD_MS: u64 = 50;
 
-fn duration_ms(elapsed: std::time::Duration) -> u64 {
-    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-}
-
-#[cfg(test)]
-static BUILD_CLUSTERS_CALLS: AtomicU64 = AtomicU64::new(0);
-
-#[cfg(test)]
-fn record_build_clusters_call(elapsed: std::time::Duration) {
-    let call_no = BUILD_CLUSTERS_CALLS.fetch_add(1, Ordering::Relaxed) + 1;
-    let elapsed_ms = duration_ms(elapsed);
-    if elapsed_ms > SLOW_CALL_THRESHOLD_MS {
-        tracing::info!(call_no, elapsed_ms, "build_clusters call");
-    } else {
-        tracing::trace!(call_no, elapsed_ms, "build_clusters call");
-    }
-}
+use dupesift_core::duration_ms;
 
 fn record_db_access(lane: &'static str, wait_ms: u64, hold_ms: u64) {
     if wait_ms > SLOW_CALL_THRESHOLD_MS || hold_ms > SLOW_CALL_THRESHOLD_MS {

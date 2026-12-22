@@ -25,6 +25,42 @@ export interface FileEntry {
   thumbnailRevision: string;
 }
 
+export type BestCopyReason =
+  | "single_copy"
+  | "likely_original"
+  | "pixels"
+  | "encoder"
+  | "sharpness"
+  | "dct"
+  | "bpp"
+  | "bitrate"
+  | "size"
+  | "id";
+
+export interface ModeBestIds {
+  archival: number | null;
+  space_saving: number | null;
+  max_quality: number | null;
+  min_size: number | null;
+  compatible: number | null;
+  max_resolution: number | null;
+}
+
+export interface ModeBestReasons {
+  archival: BestCopyReason | null;
+  space_saving: BestCopyReason | null;
+  max_quality: BestCopyReason | null;
+  min_size: BestCopyReason | null;
+  compatible: BestCopyReason | null;
+  max_resolution: BestCopyReason | null;
+}
+
+export interface GroupBest {
+  groupId: number;
+  byMode: ModeBestIds;
+  reasonByMode: ModeBestReasons;
+}
+
 export interface DuplicateGroup {
 
   groupId: number;
@@ -32,6 +68,10 @@ export interface DuplicateGroup {
   trust: TrustLevel;
 
   bestFileId: number | null;
+
+  bestByMode?: ModeBestIds;
+
+  reasonByMode?: ModeBestReasons;
 
   members: FileEntry[];
 
@@ -72,6 +112,7 @@ export interface ContentCluster {
 
   origin?: "phash" | "learned";
   learnedGrades?: LearnedPairGrade[];
+  groupBest?: GroupBest[];
 }
 
 export type ReviewStatus = "UNREVIEWED" | "HOLD" | "DONE";

@@ -3,11 +3,10 @@ import { n as goto } from "./navigation.js";
 import { t as page } from "./state.js";
 import { n as tick } from "./index-server.js";
 import { t as ModalDialog } from "./ModalDialog.js";
-import { n as Icon } from "./lazy-component.svelte.js";
+import { F as rescanDirectory, I as runCommand, w as Icon } from "./progress.js";
 import { c as updateSettings, n as BEST_COPY_MODE_OPTIONS, t as settingsStore } from "./settingsStore.svelte.js";
-import { F as runCommand, P as rescanDirectory } from "./progress.js";
 import { t as progressStore } from "./progressStore.svelte.js";
-import { o as t, r as formatNumber } from "./i18n.js";
+import { f as errorStore, o as t, r as formatNumber } from "./i18n.js";
 // src/lib/components/CommandPalette.svelte
 function CommandPalette($$renderer, $$props) {
 	$$renderer.component(($$renderer) => {
@@ -32,10 +31,16 @@ function CommandPalette($$renderer, $$props) {
 			}
 			for (const folder of folders) await rescanDirectory(folder);
 			progressStore.refreshAfterControl();
+			errorStore.notify({
+				key: "cmd_palette.toast_rescan_all",
+				params: { count: folders.length }
+			}, { severity: "success" });
 		}
 		async function runToggleIndexing() {
-			await runCommand(isRunning() ? "pause" : "start");
+			const wasRunning = isRunning();
+			await runCommand(wasRunning ? "pause" : "start");
 			progressStore.refreshAfterControl();
+			errorStore.notify({ key: wasRunning ? "cmd_palette.toast_paused" : "cmd_palette.toast_resumed" }, { severity: "success" });
 		}
 		async function runOpenPolicyCleanup() {
 			if (page.url.pathname !== "/") {
@@ -46,7 +51,15 @@ function CommandPalette($$renderer, $$props) {
 		}
 		async function runSwitchPolicy(mode) {
 			const prev = settingsStore.current;
-			if (prev.bestCopyMode === mode) return;
+			const opt = BEST_COPY_MODE_OPTIONS.find((o) => o.value === mode);
+			const label = opt ? t(opt.labelKey) : mode;
+			if (prev.bestCopyMode === mode) {
+				errorStore.notify({
+					key: "cmd_palette.toast_policy_already",
+					params: { label }
+				}, { severity: "info" });
+				return;
+			}
 			settingsStore.update({
 				...prev,
 				bestCopyMode: mode
@@ -57,6 +70,10 @@ function CommandPalette($$renderer, $$props) {
 					bestCopyMode: mode
 				}));
 				settingsStore.update(saved);
+				errorStore.notify({
+					key: "cmd_palette.toast_policy_changed",
+					params: { label }
+				}, { severity: "success" });
 			} catch (err) {
 				settingsStore.update(prev);
 				throw err;

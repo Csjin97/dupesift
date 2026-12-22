@@ -753,6 +753,48 @@ impl LibraryViewSnapshot {
             } else {
                 None
             };
+            let mut members_by_group: std::collections::BTreeMap<
+                i64,
+                (TrustLevel, Vec<dupesift_db::repo::GroupMemberRecord>),
+            > = std::collections::BTreeMap::new();
+            for member in &members {
+                if let Some(record) = records.get(&FileId(member.file.file_id)) {
+                    let group_trust = group_map.get(&member.group_id).map_or_else(
+                        || match member.trust {
+                            IpcTrust::Exact => TrustLevel::Exact,
+                            IpcTrust::VeryLikely => TrustLevel::VeryLikely,
+                            IpcTrust::Possible => TrustLevel::Possible,
+                        },
+                        |(g, _)| g.trust_level,
+                    );
+                    members_by_group
+                        .entry(member.group_id)
+                        .or_insert_with(|| (group_trust, Vec::new()))
+                        .1
+                        .push(dupesift_db::repo::GroupMemberRecord {
+                            file_id: record.id,
+                            resolution: record.resolution,
+                            bitrate_bps: record.bitrate_bps,
+                            codec: record.codec.clone(),
+                            container: record.container.clone(),
+                            size_bytes: record.size_bytes,
+                            laplacian_variance: record.laplacian_variance,
+                            dct_energy: record.dct_energy,
+                            bpp: record.bpp,
+                            encoder_tags: record.encoder_tags.clone(),
+                        });
+                }
+            }
+            let group_best: Vec<dupesift_ipc::GroupBest> = members_by_group
+                .into_iter()
+                .map(|(group_id, (group_trust, group_members))| {
+                    dupesift_matcher::ranking::rank_group_all_modes(
+                        group_id,
+                        &group_members,
+                        group_trust,
+                    )
+                })
+                .collect();
             max_match_rates.push(max_match_rate);
             summaries.push(ClusterSummary {
                 cluster_id,
@@ -769,6 +811,7 @@ impl LibraryViewSnapshot {
                         .copied()
                         .collect()
                 },
+                group_best,
                 members,
                 review_status,
                 origin,
@@ -910,7 +953,7 @@ impl LibraryPublisher {
 }
 
 fn refresh(pool: &ReadPool, view: &PublishedViewInner) -> Result<()> {
-    pool.with(|db| refresh_db(db, view).map(|_| ()))
+    pool.with_snapshot(|db| refresh_db(db, view).map(|_| ()))
 }
 
 fn refresh_db(db: &Database, view: &PublishedViewInner) -> Result<Arc<LibraryViewSnapshot>> {
@@ -975,6 +1018,80 @@ mod tests {
         ActionResult, DaemonRequestHandler, DbReviewDecision, DbTrust, NormalizedPath, Reply,
         Response, ReviewDecision, ShutdownToken,
     };
+
+    #[test]
+    fn publication_leaves_every_rpc_connection_free_during_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let db = dupesift_db::open_file(&path).unwrap();
+        let pool = ReadPool::open(&path).unwrap();
+        let view = PublishedView::default();
+        assert!(matches!(
+            view.get(),
+            Err(dupesift_core::Error::Busy(
+                dupesift_core::BusyKind::LibraryViewNotReady
+            ))
+        ));
+        view.refresh(&pool).unwrap();
+        let old = view.get().unwrap();
+        SystemMetadataRepo::new(db.conn())
+            .bump_groups_revision()
+            .unwrap();
+        std::thread::scope(|scope| {
+            let (started_tx, started_rx) = std::sync::mpsc::channel();
+            let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+            let (pool, view) = (&pool, &view);
+            let publisher = scope.spawn(move || {
+                pool.with_snapshot(|reader| {
+                    refresh_with(reader, &view.inner, |reader| {
+                        started_tx.send(()).unwrap();
+                        resume_rx
+                            .recv_timeout(std::time::Duration::from_secs(10))
+                            .unwrap();
+                        LibraryViewSnapshot::build(reader)
+                    })
+                })
+                .unwrap()
+            });
+            started_rx.recv().unwrap();
+            let before = view.get().unwrap();
+            let free = pool.conns.iter().all(|conn| conn.try_lock().is_ok());
+            resume_tx.send(()).unwrap();
+            let current = publisher.join().unwrap();
+            assert!(free);
+            assert!(Arc::ptr_eq(&before, &old));
+            assert!(Arc::ptr_eq(&view.get().unwrap(), &current));
+            assert!(current.revision() > old.revision());
+        });
+    }
+
+    #[test]
+    fn failed_or_cancelled_match_does_not_publish_a_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let mut db = dupesift_db::open_file(&path).unwrap();
+        let pool = ReadPool::open(&path).unwrap();
+        let view = PublishedView::default();
+        view.refresh(&pool).unwrap();
+        let old = view.get().unwrap();
+        for error in [
+            dupesift_core::Error::Cancelled,
+            dupesift_core::Error::Database("synthetic match failure".into()),
+        ] {
+            let result: Result<()> = db.transaction(|conn| {
+                SystemMetadataRepo::new(conn).bump_groups_revision()?;
+                Err(error)
+            });
+            assert!(result.is_err());
+            view.refresh(&pool).unwrap();
+            assert!(Arc::ptr_eq(&old, &view.get().unwrap()));
+        }
+        SystemMetadataRepo::new(db.conn())
+            .bump_groups_revision()
+            .unwrap();
+        assert!(refresh_with(&db, &view.inner, |_| Err(dupesift_core::Error::Cancelled)).is_err());
+        assert!(Arc::ptr_eq(&old, &view.get().unwrap()));
+    }
 
     #[test]
     fn snapshot_is_readable_during_build() {
@@ -1292,6 +1409,32 @@ mod tests {
             Reply(Response::ClusterStats(stats)) if stats.reclaimable_bytes == 30));
     }
 
+    fn check_review_publication(handler: &DaemonRequestHandler, ids: &[FileId]) {
+        use crate::bridge::{Action, Request, RequestHandler};
+        let initial_revision = handler.published_library_view().unwrap().revision();
+        let file_ids: Vec<_> = ids.iter().map(|id| id.0).collect();
+        let reply = handler.handle(Request::Action(Action::SetReviewDecision {
+            file_ids: file_ids.clone(),
+            decision: ReviewDecision::Hold,
+        }));
+        assert!(matches!(
+            reply,
+            Reply(Response::Action(ActionResult { accepted: true, .. }))
+        ));
+        let reviewed = handler.published_library_view().unwrap();
+        assert!(reviewed.revision() > initial_revision);
+        assert_eq!(reviewed.summaries[0].review_status, ReviewStatus::Hold);
+        let reply = handler.handle(Request::Action(Action::ClearReviewDecision { file_ids }));
+        assert!(matches!(
+            reply,
+            Reply(Response::Action(ActionResult { accepted: true, .. }))
+        ));
+        assert_eq!(
+            handler.published_library_view().unwrap().summaries[0].review_status,
+            ReviewStatus::Unreviewed
+        );
+    }
+
     #[test]
     fn published_reads_match_current_queries_and_refresh_after_review() {
         let dir = tempfile::tempdir().unwrap();
@@ -1325,8 +1468,6 @@ mod tests {
         let expected = handler.cluster_summaries(None, 100, 0, None);
         let expected_stats = handler.cluster_stats(None, None);
         let mut handler = handler.with_read_pool(Arc::new(ReadPool::open(&path).unwrap()));
-        drop(handler.library_publisher.take());
-        let initial_revision = handler.published_library_view().unwrap().revision();
         match (handler.cluster_summaries(None, 100, 0, None), expected) {
             (
                 Reply(Response::ClusterSummaries(actual)),
@@ -1348,6 +1489,10 @@ mod tests {
                 .reclaimable_bytes,
             202
         );
+
+        check_review_publication(&handler, &ids);
+        drop(handler.library_publisher.take());
+        let initial_revision = handler.published_library_view().unwrap().revision();
 
         handler
             .with_db_mut(|db| db.transaction(|conn| FilesRepo::new(conn).mark_deleted(ids[0], 2)))
@@ -1561,6 +1706,7 @@ mod tests {
                 best_file_id: Some(id * 10 + 1),
                 intro_outro: false,
                 learned_grades: vec![],
+                group_best: vec![],
                 review_status,
                 origin: None,
                 members: vec![
@@ -1844,6 +1990,7 @@ mod tests {
             best_file_id,
             intro_outro: false,
             learned_grades: vec![],
+            group_best: vec![],
             review_status: ReviewStatus::Unreviewed,
             origin: None,
             members: members
@@ -2364,5 +2511,120 @@ mod tests {
             possible_sorted(Some(ClusterSort::MatchRateAsc)),
             vec!["low", "hi", "none"]
         );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn snapshot_populates_group_best_for_every_subgroup_in_multi_group_cluster() {
+        use dupesift_core::types::{Codec, Resolution};
+        use dupesift_ipc::BestCopyReason;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("multi_group_best.db");
+        let mut db = dupesift_db::open_file(&path).unwrap();
+        let (g_exact, g_near, f_exact_1, f_near_sharp, f_near_blur) = {
+            let files = FilesRepo::new(db.conn());
+            let groups = DuplicateGroupsRepo::new(db.conn());
+
+            let f_exact_1 = files
+                .insert(&dupesift_db::repo::NewFile {
+                    path: NormalizedPath::new("/lib/exact1.mp4"),
+                    size_bytes: 5_000_000,
+                    resolution: Some(Resolution::new(1920, 1080)),
+                    bitrate_bps: Some(5_000_000),
+                    codec: Some(Codec::H264),
+                    container: Some("mp4".into()),
+                    ..Default::default()
+                })
+                .unwrap();
+            let f_exact_2 = files
+                .insert(&dupesift_db::repo::NewFile {
+                    path: NormalizedPath::new("/lib/exact2.mp4"),
+                    size_bytes: 5_000_000,
+                    resolution: Some(Resolution::new(1920, 1080)),
+                    bitrate_bps: Some(5_000_000),
+                    codec: Some(Codec::H264),
+                    container: Some("mp4".into()),
+                    ..Default::default()
+                })
+                .unwrap();
+
+            let f_near_blur = files
+                .insert(&dupesift_db::repo::NewFile {
+                    path: NormalizedPath::new("/lib/near_blur.mp4"),
+                    size_bytes: 4_000_000,
+                    resolution: Some(Resolution::new(1920, 1080)),
+                    bitrate_bps: Some(6_000_000),
+                    codec: Some(Codec::H264),
+                    container: Some("mp4".into()),
+                    laplacian_variance: Some(40.0),
+                    dct_energy: Some(50.0),
+                    bpp: Some(0.10),
+                    ..Default::default()
+                })
+                .unwrap();
+            let f_near_sharp = files
+                .insert(&dupesift_db::repo::NewFile {
+                    path: NormalizedPath::new("/lib/near_sharp.mp4"),
+                    size_bytes: 2_500_000,
+                    resolution: Some(Resolution::new(1920, 1080)),
+                    bitrate_bps: Some(3_000_000),
+                    codec: Some(Codec::H264),
+                    container: Some("mp4".into()),
+                    laplacian_variance: Some(120.0),
+                    dct_energy: Some(50.0),
+                    bpp: Some(0.10),
+                    ..Default::default()
+                })
+                .unwrap();
+
+            let g_exact = groups.create(DbTrust::Exact, 1).unwrap();
+            groups.add_member(g_exact, f_exact_1).unwrap();
+            groups.add_member(g_exact, f_exact_2).unwrap();
+
+            let g_near = groups.create(DbTrust::VeryLikely, 1).unwrap();
+            groups.add_member(g_near, f_exact_1).unwrap();
+            groups.add_member(g_near, f_near_blur).unwrap();
+            groups.add_member(g_near, f_near_sharp).unwrap();
+
+            (g_exact, g_near, f_exact_1, f_near_sharp, f_near_blur)
+        };
+
+        dupesift_matcher::ranking::assign_best_copies(&mut db, 10).unwrap();
+        let db_exact_best = DuplicateGroupsRepo::new(db.conn())
+            .get(g_exact)
+            .unwrap()
+            .unwrap()
+            .best_file_id
+            .map(|id| id.0);
+
+        let snapshot = LibraryViewSnapshot::build(&db).unwrap();
+        assert_eq!(snapshot.summaries.len(), 1);
+        let summary = &snapshot.summaries[0];
+        assert_eq!(summary.best_file_id, db_exact_best);
+        assert_eq!(summary.group_best.len(), 2);
+
+        let exact_gb = summary
+            .group_best
+            .iter()
+            .find(|g| g.group_id == g_exact)
+            .expect("exact subgroup entry");
+        assert_eq!(exact_gb.by_mode.archival, Some(f_exact_1.0));
+        assert_eq!(exact_gb.by_mode.archival, summary.best_file_id);
+        assert_eq!(exact_gb.reason_by_mode.archival, Some(BestCopyReason::Id));
+
+        let near_gb = summary
+            .group_best
+            .iter()
+            .find(|g| g.group_id == g_near)
+            .expect("near subgroup entry");
+        assert_eq!(near_gb.by_mode.archival, Some(f_near_sharp.0));
+        assert_eq!(
+            near_gb.reason_by_mode.archival,
+            Some(BestCopyReason::Sharpness)
+        );
+        assert_eq!(near_gb.by_mode.min_size, Some(f_near_sharp.0));
+        assert_eq!(near_gb.reason_by_mode.min_size, Some(BestCopyReason::Size));
+        assert_ne!(near_gb.by_mode.archival, Some(f_near_blur.0));
     }
 }

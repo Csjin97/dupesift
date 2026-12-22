@@ -1,132 +1,37 @@
-import { R as rejectMessage, z as warnMessage } from "./progress.js";
+import { B as warnMessage, z as rejectMessage } from "./progress.js";
 import { m as fileName, o as t } from "./i18n.js";
 // src/lib/model/best-copy.ts
-function codecEfficiency(codec) {
-	if (!codec) return 100;
-	const c = codec.toLowerCase();
-	if (c.includes("av1")) return 350;
-	if (c.includes("h265") || c.includes("hevc")) return 300;
-	if (c.includes("vp9")) return 260;
-	if (c.includes("h264") || c.includes("avc")) return 200;
-	return 100;
-}
-function effectiveBitrate(file, mode) {
-	if (mode === "archival" || mode === "min_size" || mode === "compatible" || mode === "max_resolution") return file.bitrateBps;
-	return file.bitrateBps * (codecEfficiency(file.codec) / 100);
-}
-function pixelCount(file) {
-	return file.width * file.height;
-}
-function compatibilityScore(file) {
-	let score = 0;
-	if (file.codec) {
-		const c = file.codec.toLowerCase();
-		if (c.includes("h264") || c.includes("avc")) score += 5;
-	}
-	if (file.container) {
-		if (file.container.toLowerCase().includes("mp4")) score += 5;
-	}
-	return score;
-}
-function compareQuality(a, b, mode = "archival") {
-	if (mode === "min_size") {
-		if (a.sizeBytes !== b.sizeBytes) return a.sizeBytes - b.sizeBytes;
-		return a.fileId - b.fileId;
-	}
-	const byPixels = pixelCount(b) - pixelCount(a);
-	if (byPixels !== 0) return byPixels;
-	if (mode === "compatible") {
-		const byComp = compatibilityScore(b) - compatibilityScore(a);
-		if (byComp !== 0) return byComp;
-	}
-	const byBitrate = effectiveBitrate(b, mode) - effectiveBitrate(a, mode);
-	if (byBitrate !== 0) return byBitrate;
-	const bySize = b.sizeBytes - a.sizeBytes;
-	if (bySize !== 0) return bySize;
-	return a.fileId - b.fileId;
-}
-function clientBestFileId(members, mode = "archival") {
-	if (members.length === 0) return null;
-	let best = members[0];
-	for (let i = 1; i < members.length; i += 1) {
-		const candidate = members[i];
-		if (compareQuality(candidate, best, mode) < 0) best = candidate;
-	}
-	return best.fileId;
+function hasMember(members, fileId) {
+	for (let i = 0; i < members.length; i += 1) if (members[i].fileId === fileId) return true;
+	return false;
 }
 function resolveBestFileId(group, mode = "archival", activeMode = "archival") {
-	if (mode === activeMode && group.bestFileId !== null) {
-		const members = group.members;
-		for (let i = 0; i < members.length; i += 1) if (members[i].fileId === group.bestFileId) return group.bestFileId;
+	if (group.bestByMode !== void 0) {
+		const id = group.bestByMode[mode];
+		return id !== null && hasMember(group.members, id) ? id : null;
 	}
-	return clientBestFileId(group.members, mode);
+	if (mode === activeMode && group.bestFileId !== null && hasMember(group.members, group.bestFileId)) return group.bestFileId;
+	return null;
 }
 function resolveAllModeBestIds(group, activeMode = "archival") {
-	const members = group.members;
-	if (members.length === 0) return {
-		archival: null,
-		space_saving: null,
-		max_quality: null,
-		min_size: null,
-		compatible: null,
-		max_resolution: null
+	return {
+		archival: resolveBestFileId(group, "archival", activeMode),
+		space_saving: resolveBestFileId(group, "space_saving", activeMode),
+		max_quality: resolveBestFileId(group, "max_quality", activeMode),
+		min_size: resolveBestFileId(group, "min_size", activeMode),
+		compatible: resolveBestFileId(group, "compatible", activeMode),
+		max_resolution: resolveBestFileId(group, "max_resolution", activeMode)
 	};
-	let bestArchival = members[0];
-	let bestArchivalPx = pixelCount(bestArchival);
-	let bestSpace = members[0];
-	let bestSpacePx = bestArchivalPx;
-	let bestSpaceEff = effectiveBitrate(bestSpace, "space_saving");
-	let bestMinSize = members[0];
-	let bestCompatible = members[0];
-	let bestCompatiblePx = bestArchivalPx;
-	let bestCompatibleScore = compatibilityScore(bestCompatible);
-	const serverBestId = group.bestFileId;
-	let serverBestPresent = serverBestId !== null && members[0].fileId === serverBestId;
-	for (let i = 1; i < members.length; i += 1) {
-		const m = members[i];
-		if (!serverBestPresent && serverBestId !== null && m.fileId === serverBestId) serverBestPresent = true;
-		if (m.sizeBytes < bestMinSize.sizeBytes || m.sizeBytes === bestMinSize.sizeBytes && m.fileId < bestMinSize.fileId) bestMinSize = m;
-		const px = pixelCount(m);
-		if (px > bestArchivalPx || px === bestArchivalPx && (m.bitrateBps > bestArchival.bitrateBps || m.bitrateBps === bestArchival.bitrateBps && (m.sizeBytes > bestArchival.sizeBytes || m.sizeBytes === bestArchival.sizeBytes && m.fileId < bestArchival.fileId))) {
-			bestArchival = m;
-			bestArchivalPx = px;
-		}
-		if (px >= bestSpacePx) {
-			const eff = effectiveBitrate(m, "space_saving");
-			if (px > bestSpacePx || eff > bestSpaceEff || eff === bestSpaceEff && (m.sizeBytes > bestSpace.sizeBytes || m.sizeBytes === bestSpace.sizeBytes && m.fileId < bestSpace.fileId)) {
-				bestSpace = m;
-				bestSpacePx = px;
-				bestSpaceEff = eff;
-			}
-		}
-		if (px >= bestCompatiblePx) {
-			const comp = compatibilityScore(m);
-			if (px > bestCompatiblePx || comp > bestCompatibleScore || comp === bestCompatibleScore && (m.bitrateBps > bestCompatible.bitrateBps || m.bitrateBps === bestCompatible.bitrateBps && (m.sizeBytes > bestCompatible.sizeBytes || m.sizeBytes === bestCompatible.sizeBytes && m.fileId < bestCompatible.fileId))) {
-				bestCompatible = m;
-				bestCompatiblePx = px;
-				bestCompatibleScore = comp;
-			}
-		}
-	}
-	const out = {
-		archival: bestArchival.fileId,
-		space_saving: bestSpace.fileId,
-		max_quality: bestSpace.fileId,
-		min_size: bestMinSize.fileId,
-		compatible: bestCompatible.fileId,
-		max_resolution: bestArchival.fileId
-	};
-	if (serverBestPresent && serverBestId !== null) out[activeMode] = serverBestId;
-	return out;
 }
-function membersByQuality(group, activeMode = "archival") {
-	const bestId = resolveBestFileId(group, activeMode, activeMode);
-	if (bestId === null) return group.members.toSorted((a, b) => compareQuality(a, b, activeMode));
-	return group.members.toSorted((a, b) => {
-		if (a.fileId === bestId) return -1;
-		if (b.fileId === bestId) return 1;
-		return compareQuality(a, b, activeMode);
-	});
+function membersByQuality(group, mode = "archival", activeMode = mode) {
+	const bestId = resolveBestFileId(group, mode, activeMode);
+	if (bestId === null) return [...group.members];
+	const bestIdx = group.members.findIndex((m) => m.fileId === bestId);
+	if (bestIdx <= 0) return [...group.members];
+	const ordered = [...group.members];
+	const [best] = ordered.splice(bestIdx, 1);
+	ordered.unshift(best);
+	return ordered;
 }
 // src/lib/model/types.ts
 var TRUST_ORDER = [
@@ -138,11 +43,38 @@ var TRUST_ORDER = [
 function memberTrustLevels(cluster) {
 	return TRUST_ORDER.filter((t) => cluster.members.some((m) => m.trust === t));
 }
+function representativeGroupBest(cluster) {
+	const entries = cluster.groupBest;
+	if (!entries || entries.length === 0) return void 0;
+	if (entries.length === 1) return entries[0];
+	if (cluster.bestFileId !== null) {
+		const bestMember = cluster.members.find((m) => m.fileId === cluster.bestFileId);
+		if (bestMember) {
+			const match = entries.find((e) => e.groupId === bestMember.groupId);
+			if (match) return match;
+		}
+	}
+	let repGroupId = null;
+	for (let i = 0; i < cluster.members.length; i += 1) {
+		const m = cluster.members[i];
+		if (m.trust === cluster.representativeTrust) {
+			if (repGroupId === null || m.groupId < repGroupId) repGroupId = m.groupId;
+		}
+	}
+	if (repGroupId !== null) {
+		const match = entries.find((e) => e.groupId === repGroupId);
+		if (match) return match;
+	}
+	return entries[0];
+}
 function clusterAsGroup(cluster) {
+	const repBest = representativeGroupBest(cluster);
 	return {
 		groupId: cluster.clusterId,
 		trust: cluster.representativeTrust,
 		bestFileId: cluster.bestFileId,
+		bestByMode: repBest?.byMode,
+		reasonByMode: repBest?.reasonByMode,
 		members: cluster.members,
 		origin: cluster.origin,
 		learnedGrades: cluster.learnedGrades
@@ -216,12 +148,23 @@ function learnedGradesEqual(a, b) {
 	}
 	return true;
 }
+function groupBestEqual(a, b) {
+	const lenA = a?.length ?? 0;
+	if (lenA !== (b?.length ?? 0)) return false;
+	if (lenA === 0) return true;
+	for (let i = 0; i < lenA; i += 1) {
+		const ga = a[i];
+		const gb = b[i];
+		if (ga.groupId !== gb.groupId || ga.byMode.archival !== gb.byMode.archival || ga.byMode.space_saving !== gb.byMode.space_saving || ga.byMode.max_quality !== gb.byMode.max_quality || ga.byMode.min_size !== gb.byMode.min_size || ga.byMode.compatible !== gb.byMode.compatible || ga.byMode.max_resolution !== gb.byMode.max_resolution || ga.reasonByMode.archival !== gb.reasonByMode.archival || ga.reasonByMode.space_saving !== gb.reasonByMode.space_saving || ga.reasonByMode.max_quality !== gb.reasonByMode.max_quality || ga.reasonByMode.min_size !== gb.reasonByMode.min_size || ga.reasonByMode.compatible !== gb.reasonByMode.compatible || ga.reasonByMode.max_resolution !== gb.reasonByMode.max_resolution) return false;
+	}
+	return true;
+}
 function clustersEqual(a, b) {
 	if (a.length !== b.length) return false;
 	for (let i = 0; i < a.length; i += 1) {
 		const ca = a[i];
 		const cb = b[i];
-		if (ca.clusterId !== cb.clusterId || ca.representativeTrust !== cb.representativeTrust || ca.bestFileId !== cb.bestFileId || ca.introOutro !== cb.introOutro || ca.reviewStatus !== cb.reviewStatus || ca.origin !== cb.origin || ca.members.length !== cb.members.length || !learnedGradesEqual(ca.learnedGrades, cb.learnedGrades)) return false;
+		if (ca.clusterId !== cb.clusterId || ca.representativeTrust !== cb.representativeTrust || ca.bestFileId !== cb.bestFileId || ca.introOutro !== cb.introOutro || ca.reviewStatus !== cb.reviewStatus || ca.origin !== cb.origin || ca.members.length !== cb.members.length || !learnedGradesEqual(ca.learnedGrades, cb.learnedGrades) || !groupBestEqual(ca.groupBest, cb.groupBest)) return false;
 		for (let j = 0; j < ca.members.length; j += 1) if (!clusterMemberEqual(ca.members[j], cb.members[j])) return false;
 	}
 	return true;
@@ -296,6 +239,7 @@ function deleteModeActionLabel(mode) {
 function defaultSelection(group, bestCopyMode = "archival") {
 	if (group.trust === "POSSIBLE") return /* @__PURE__ */ new Set();
 	const best = resolveBestFileId(group, bestCopyMode, bestCopyMode);
+	if (best === null) return /* @__PURE__ */ new Set();
 	return new Set(group.members.filter((m) => m.fileId !== best).map((m) => m.fileId));
 }
 function assessDeletion(group, selected, mode, conflicts, bestCopyMode = "archival") {
@@ -371,13 +315,19 @@ function clusterSubGroups(cluster) {
 		list.push(member);
 		byGroup.set(member.groupId, list);
 	}
+	const groupBestById = cluster.groupBest !== void 0 ? new Map(cluster.groupBest.map((entry) => [entry.groupId, entry])) : void 0;
 	const groups = [];
 	for (const [groupId, members] of byGroup) {
+		const gb = groupBestById?.get(groupId);
 		const carriesRepBest = cluster.bestFileId !== null && members.some((m) => m.fileId === cluster.bestFileId);
 		groups.push({
 			groupId,
 			trust: members[0].trust,
 			bestFileId: carriesRepBest ? cluster.bestFileId : null,
+			...gb ? {
+				bestByMode: gb.byMode,
+				reasonByMode: gb.reasonByMode
+			} : {},
 			members
 		});
 	}
@@ -395,14 +345,16 @@ function defaultClusterSelection(cluster, bestCopyMode = "archival") {
 	}
 	if (singleGroup) {
 		if (members[0].trust === "POSSIBLE") return /* @__PURE__ */ new Set();
+		const gb = cluster.groupBest?.find((entry) => entry.groupId === firstGroupId);
+		const candidate = gb !== void 0 ? gb.byMode[bestCopyMode] : cluster.bestFileId;
 		let bestId = null;
-		if (cluster.bestFileId !== null) {
-			for (let i = 0; i < members.length; i += 1) if (members[i].fileId === cluster.bestFileId) {
-				bestId = cluster.bestFileId;
+		if (candidate !== null) {
+			for (let i = 0; i < members.length; i += 1) if (members[i].fileId === candidate) {
+				bestId = candidate;
 				break;
 			}
 		}
-		if (bestId === null) bestId = clientBestFileId(members, bestCopyMode);
+		if (bestId === null) return /* @__PURE__ */ new Set();
 		const selected = /* @__PURE__ */ new Set();
 		for (let i = 0; i < members.length; i += 1) {
 			const id = members[i].fileId;
@@ -417,7 +369,11 @@ function defaultClusterSelection(cluster, bestCopyMode = "archival") {
 			continue;
 		}
 		const best = resolveBestFileId(group, bestCopyMode, bestCopyMode);
-		if (best !== null) keep.add(best);
+		if (best === null) {
+			for (const m of group.members) keep.add(m.fileId);
+			continue;
+		}
+		keep.add(best);
 	}
 	return new Set(cluster.members.filter((m) => !keep.has(m.fileId)).map((m) => m.fileId));
 }
@@ -566,14 +522,10 @@ function buildClusterDeleteRequests(cluster, fileIds, conflicts, bestCopyMode = 
 		if (groupId === void 0) continue;
 		byGroup.set(groupId, [...byGroup.get(groupId) ?? [], fileId]);
 	}
+	const subGroupsById = new Map(clusterSubGroups(cluster).map((sub) => [sub.groupId, sub]));
 	return [...byGroup].map(([groupId, ids]) => {
-		const subGroupMembers = cluster.members.filter((m) => m.groupId === groupId);
-		const subGroupBest = resolveBestFileId({
-			groupId,
-			trust: subGroupMembers[0]?.trust ?? cluster.representativeTrust,
-			bestFileId: null,
-			members: subGroupMembers
-		}, bestCopyMode, bestCopyMode);
+		const subGroup = subGroupsById.get(groupId);
+		const subGroupBest = subGroup ? resolveBestFileId(subGroup, bestCopyMode, bestCopyMode) : null;
 		return {
 			groupId,
 			fileIds: ids,
@@ -598,6 +550,6 @@ function buildBulkDeleteRequests(plan, conflicts, bestCopyMode = "archival") {
 	}
 	return requests;
 }
-export { effectiveBitrate as C, resolveAllModeBestIds as E, compatibilityScore as S, pixelCount as T, mergeStable as _, defaultClusterSelection as a, shouldShowIntroOutroBar as b, deleteModeConfirmLabel as c, planBulkDeletion as d, ClusterIdTracker as f, memberTrustLevels as g, clustersEqual as h, buildClusterDeleteRequests as i, isLinkDeleteMode as l, clusterOverlapGroupIds as m, assessDeletion as n, defaultSelection as o, clusterAsGroup as p, buildBulkDeleteRequests as r, deleteModeActionLabel as s, assessClusterDeletion as t, needsModeAcknowledgement as u, nextClusterAfter as v, membersByQuality as w, codecEfficiency as x, partitionClustersByIntroOutro as y };
+export { resolveAllModeBestIds as S, mergeStable as _, defaultClusterSelection as a, shouldShowIntroOutroBar as b, deleteModeConfirmLabel as c, planBulkDeletion as d, ClusterIdTracker as f, memberTrustLevels as g, clustersEqual as h, buildClusterDeleteRequests as i, isLinkDeleteMode as l, clusterOverlapGroupIds as m, assessDeletion as n, defaultSelection as o, clusterAsGroup as p, buildBulkDeleteRequests as r, deleteModeActionLabel as s, assessClusterDeletion as t, needsModeAcknowledgement as u, nextClusterAfter as v, membersByQuality as x, partitionClustersByIntroOutro as y };
 
 //# sourceMappingURL=safe-delete.js.map

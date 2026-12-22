@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use dupesift_core::{Error, Result};
 use dupesift_parser::cancel::{Cancel, ReadPacer};
 use dupesift_parser::fallback::{
-    FFMPEG_VIDEO_DECODE_THREADS, FfmpegBinaries, RESET_COLOR_TAGS, StderrTail,
+    FFMPEG_VIDEO_DECODE_THREADS, FfmpegBinaries, RESET_COLOR_TAGS, ReservedMatrix, StderrTail,
     file_execution_budget, format_seconds, hw_decode_args, log_hardware_decode_device_once,
 };
 use dupesift_parser::sparse::GrayscaleFrame;
@@ -560,24 +560,40 @@ fn run_attempt<F>(
 where
     F: FnMut(&GrayscaleFrame) -> Result<()>,
 {
-    run_attempt_with_timeouts(
-        bins,
-        path,
-        duration_ms,
-        width,
-        height,
-        timestamps,
-        cancel,
-        hwaccel,
-        display_transform,
-        audio_dir,
-        manifest,
-        pool,
-        throttle,
-        pacer,
-        AttemptTimeouts::for_pool(pool),
-        on_gray,
-    )
+    let mut run = |fix| {
+        run_attempt_with_timeouts(
+            bins,
+            path,
+            duration_ms,
+            width,
+            height,
+            timestamps,
+            cancel,
+            hwaccel,
+            display_transform,
+            audio_dir,
+            manifest,
+            pool,
+            throttle,
+            pacer,
+            AttemptTimeouts::for_pool(pool),
+            fix,
+            on_gray,
+        )
+    };
+    let first = run(None);
+    if matches!(
+        &first,
+        Err(AttemptError::PreFrame {
+            error: Error::Decode(_),
+            audio_no_stream: false
+        })
+    ) && let Some(fix) =
+        ReservedMatrix::probe(bins, path, cancel).map_err(AttemptError::Fatal)?
+    {
+        return run(Some(fix));
+    }
+    first
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -597,6 +613,7 @@ fn run_attempt_with_timeouts<F>(
     throttle: Option<&Arc<ThrottleControl>>,
     pacer: &mut ReadPacer<'_>,
     timeouts: AttemptTimeouts,
+    fix: Option<ReservedMatrix>,
     on_gray: &mut F,
 ) -> std::result::Result<SplitDecodeOutput, AttemptError>
 where
@@ -629,7 +646,7 @@ where
     let decode_threads = crate::precise::eval::EvalOverrides::from_env()
         .split_decode_threads
         .unwrap_or(FFMPEG_VIDEO_DECODE_THREADS);
-    let args = split_noref_args(
+    let mut args = split_noref_args(
         path,
         timestamps,
         manifest.input.size,
@@ -638,6 +655,9 @@ where
         display_transform,
         audio_out.as_deref(),
     );
+    if let Some(fix) = fix {
+        fix.apply(&mut args);
+    }
     let merged_audio = audio_out.is_some();
     let profiling = tracing::enabled!(target: "dupesift_profile", tracing::Level::INFO);
     let started = Instant::now();
@@ -1548,6 +1568,62 @@ mod tests {
     }
 
     #[test]
+    fn reserved_matrix_learned_decode() {
+        let Some(bins) = crate::indexing::find_test_ffmpeg_binaries() else {
+            assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reserved.mpg");
+        assert!(
+            Command::new(bins.ffmpeg())
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=320x180:rate=24:duration=12",
+                    "-c:v",
+                    "mpeg2video",
+                    "-bsf:v",
+                    "mpeg2_metadata=matrix_coefficients=3"
+                ])
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut manifest = ModelManifest::default_contract();
+        manifest.output.dims = 16;
+        let pool = fake_pool(16, Arc::new(AtomicUsize::new(0)));
+        let out = decode_split_noref_streaming(
+            &bins,
+            &path,
+            12000,
+            320,
+            180,
+            4,
+            Cancel::default(),
+            false,
+            false,
+            &manifest,
+            &pool,
+            None,
+            Some(dir.path()),
+            &mut |_| Ok(()),
+        )
+        .unwrap();
+        assert!(matches!(
+            out.learned,
+            LearnedBranchOutcome::Done {
+                sample_count: 1..,
+                ..
+            }
+        ));
+    }
+
+    #[test]
     #[allow(clippy::too_many_lines)]
     fn split_noref_gray_frames_match_standard_uniform_decode_and_extract_learned_and_audio() {
         let Some(bins) = crate::indexing::find_test_ffmpeg_binaries() else {
@@ -1908,6 +1984,7 @@ mod tests {
                 learned_stall: Duration::from_secs(5),
                 watchdog_poll: Duration::from_millis(20),
             },
+            None,
             &mut |_| {
                 gray_a += 1;
                 Ok(())
@@ -1985,6 +2062,7 @@ mod tests {
                 learned_stall: Duration::from_millis(150),
                 watchdog_poll: Duration::from_millis(20),
             },
+            None,
             &mut |_| {
                 gray_b += 1;
                 Ok(())
@@ -2272,6 +2350,7 @@ mod tests {
                 None,
                 &mut pacer,
                 timeouts,
+                None,
                 &mut |_| {
                     gray += 1;
                     Ok(())

@@ -4,9 +4,29 @@ use common::{binaries_or_skip, tier1_similarity};
 use dupesift_core::types::{Codec, VideoDuration};
 use dupesift_fingerprint::tier1::REENCODE_STABILITY_THRESHOLD;
 use dupesift_fingerprint::{
-    GrayFrame, SEQUENCE_STABILITY_THRESHOLD, Tier1Fingerprint, Tier2Fingerprint, TimedFrame,
-    build_tier1, build_tier2, hamming_distance, sequence_similarity,
+    GrayFrame, Tier1Fingerprint, Tier2Builder, Tier2Fingerprint, TimedFrame, build_tier1,
+    hamming_distance,
 };
+
+const SEQUENCE_STABILITY_THRESHOLD: f64 = 0.75;
+
+#[allow(clippy::cast_precision_loss)]
+fn sequence_similarity(a: &Tier2Fingerprint, b: &Tier2Fingerprint) -> f64 {
+    let (la, lb) = (a.scenes.len(), b.scenes.len());
+    if la == 0 && lb == 0 {
+        return 1.0;
+    }
+    if la == 0 || lb == 0 {
+        return 0.0;
+    }
+    let overlap = la.min(lb);
+    let mut acc = 0.0_f64;
+    for (sa, sb) in a.scenes.iter().zip(&b.scenes).take(overlap) {
+        let hd = hamming_distance(sa.phash, sb.phash);
+        acc += f64::from(64 - hd) / 64.0;
+    }
+    (acc / overlap as f64) * (overlap as f64 / la.max(lb) as f64)
+}
 use dupesift_synth::{FfmpegBinaries, Filter, Recipe, render_recipe, render_source};
 use std::path::Path;
 
@@ -51,7 +71,11 @@ fn fingerprint(bins: &FfmpegBinaries, path: &Path) -> (Tier1Fingerprint, Tier2Fi
             },
         })
         .collect();
-    let t2 = build_tier2(&timed);
+    let mut builder = Tier2Builder::new();
+    for tf in &timed {
+        builder.push(tf);
+    }
+    let t2 = builder.finish();
     (t1, t2)
 }
 

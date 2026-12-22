@@ -387,7 +387,7 @@ pub fn mask_shared_openings<'s, F, R>(
     rematch: R,
 ) -> (Vec<ClipMatch>, HashSet<(FileId, FileId)>)
 where
-    F: Fn(FileId) -> Option<&'s [SceneHash]>,
+    F: Fn(FileId) -> Option<&'s [SceneHash]> + Sync,
     R: Fn(&ClipMatch, &OpeningMasks) -> Option<ClipMatch> + Sync,
 {
     let started = std::time::Instant::now();
@@ -398,7 +398,10 @@ where
 
     let mut tagged_spans: HashMap<FileId, Vec<(u64, u64)>> = HashMap::new();
     let (mut rounds, mut rematched, mut found_other) = (0usize, 0usize, 0usize);
+    let mut judge_ms = 0u128;
+    let mut final_tagged: Option<Vec<usize>> = None;
     for _ in 0..OPENING_MASK_ROUNDS {
+        let judge = std::time::Instant::now();
         let live: Vec<usize> = (0..current.len()).filter(|&i| !opening_only[i]).collect();
         let live_matches: Vec<ClipMatch> = live.iter().map(|&i| current[i]).collect();
         let tagged: Vec<usize> = shared_opening_matches(&live_matches, durations, &scenes)
@@ -406,6 +409,7 @@ where
             .zip(&live)
             .filter_map(|(t, &i)| t.then_some(i))
             .collect();
+        judge_ms += judge.elapsed().as_millis();
         let mut touched = BTreeSet::new();
         for &i in &tagged {
             let (c, s) = sides(&current[i]);
@@ -423,6 +427,7 @@ where
             changed |= masks.insert(file, new.clone()).is_none_or(|old| old != new);
         }
         if !changed {
+            final_tagged = Some(tagged);
             break;
         }
 
@@ -442,13 +447,18 @@ where
             }
         }
     }
-    let live: Vec<usize> = (0..current.len()).filter(|&i| !opening_only[i]).collect();
-    let live_matches: Vec<ClipMatch> = live.iter().map(|&i| current[i]).collect();
-    let still: HashSet<usize> = shared_opening_matches(&live_matches, durations, &scenes)
-        .into_iter()
-        .zip(&live)
-        .filter_map(|(t, &i)| t.then_some(i))
-        .collect();
+    let last = std::time::Instant::now();
+    let still: HashSet<usize> = if let Some(tagged) = final_tagged {
+        tagged.into_iter().collect()
+    } else {
+        let live: Vec<usize> = (0..current.len()).filter(|&i| !opening_only[i]).collect();
+        let live_matches: Vec<ClipMatch> = live.iter().map(|&i| current[i]).collect();
+        shared_opening_matches(&live_matches, durations, &scenes)
+            .into_iter()
+            .zip(&live)
+            .filter_map(|(t, &i)| t.then_some(i))
+            .collect()
+    };
     let tagged: HashSet<(FileId, FileId)> = current
         .iter()
         .enumerate()
@@ -458,6 +468,8 @@ where
     if rounds > 0 {
         tracing::info!(
             stage = "shared_opening_mask",
+            judge_ms,
+            last_ms = last.elapsed().as_millis(),
             matches = matches.len(),
             rounds,
             rematched,
@@ -471,6 +483,8 @@ where
     (current, tagged)
 }
 
+type FamilyKey = (FileId, u64, u64, Edge);
+
 #[must_use]
 pub fn shared_opening_matches<'s, F>(
     matches: &[ClipMatch],
@@ -478,44 +492,72 @@ pub fn shared_opening_matches<'s, F>(
     scenes: F,
 ) -> Vec<bool>
 where
-    F: Fn(FileId) -> Option<&'s [SceneHash]>,
+    F: Fn(FileId) -> Option<&'s [SceneHash]> + Sync,
 {
-    let families = Families::new(matches, durations, scenes);
-    let mut family_cache = HashMap::new();
-    matches
+
+    let candidates: Vec<Option<(FamilyKey, FamilyKey, bool)>> = matches
         .iter()
-        .enumerate()
-        .map(|(processed, m)| {
-            if matches.len() >= 10_000 && processed % 10_000 == 0 {
-                tracing::info!(
-                    processed,
-                    total = matches.len(),
-                    cached = family_cache.len(),
-                    "partial opening progress"
-                );
-            }
+        .map(|m| {
             let (c, s) = sides(m);
-            let (Some(&dc), Some(&ds)) = (durations.get(&c.file), durations.get(&s.file)) else {
-                return false;
-            };
-            let (Some(ec), Some(es)) = (edge_of(c, dc), edge_of(s, ds)) else {
-                return false;
-            };
-            if ec != es {
-                return false;
+            let (&dc, &ds) = (durations.get(&c.file)?, durations.get(&s.file)?);
+            let (ec, es) = (edge_of(c, dc)?, edge_of(s, ds)?);
+            (ec == es).then(|| {
+                let strong_overlap = (c.end - c.start) * 2 >= dc && (s.end - s.start) * 2 >= ds;
+                (
+                    (c.file, c.start, c.end, ec),
+                    (s.file, s.start, s.end, es),
+                    strong_overlap,
+                )
+            })
+        })
+        .collect();
+    let families = Families::new(matches, durations, scenes);
+    let judge = |keys: Vec<FamilyKey>| -> HashMap<FamilyKey, bool> {
+        keys.into_par_iter()
+            .map(|key| {
+                let (file, start, end, edge) = key;
+                (key, families.enough_families(file, (start, end), edge))
+            })
+            .collect()
+    };
+    let unique = |keys: &mut Vec<FamilyKey>| {
+        keys.sort_unstable_by_key(|&(file, start, end, edge)| {
+            (file, start, end, edge == Edge::Tail)
+        });
+        keys.dedup();
+    };
+    let mut clip_keys: Vec<FamilyKey> = candidates.iter().flatten().map(|c| c.0).collect();
+    unique(&mut clip_keys);
+    let mut verdicts = judge(clip_keys);
+    let mut source_keys: Vec<FamilyKey> = candidates
+        .iter()
+        .flatten()
+        .filter(|(clip, _, strong)| verdicts[clip] == *strong)
+        .map(|c| c.1)
+        .filter(|key| !verdicts.contains_key(key))
+        .collect();
+    unique(&mut source_keys);
+    let source_verdicts = judge(source_keys);
+    verdicts.extend(source_verdicts);
+    if matches.len() >= 10_000 {
+        tracing::info!(
+            total = matches.len(),
+            judged = verdicts.len(),
+            "partial opening judged"
+        );
+    }
+    candidates
+        .iter()
+        .map(|candidate| match candidate {
+            None => false,
+            Some((clip, source, strong)) => {
+                let clip_shared = verdicts[clip];
+                if clip_shared == *strong {
+                    verdicts[source]
+                } else {
+                    clip_shared
+                }
             }
-            let clip_key = (c.file, c.start, c.end, ec);
-            let clip_shared = *family_cache
-                .entry(clip_key)
-                .or_insert_with(|| families.enough_families(c.file, (c.start, c.end), ec));
-            let strong_overlap = (c.end - c.start) * 2 >= dc && (s.end - s.start) * 2 >= ds;
-            if clip_shared != strong_overlap {
-                return clip_shared;
-            }
-            let source_key = (s.file, s.start, s.end, es);
-            *family_cache
-                .entry(source_key)
-                .or_insert_with(|| families.enough_families(s.file, (s.start, s.end), es))
         })
         .collect()
 }
@@ -964,6 +1006,38 @@ mod tests {
         );
         assert_eq!(out, ms);
         assert_eq!(tagged, tagged_set(&[(1, 2), (1, 3), (2, 3), (4, 1)]));
+    }
+
+    #[test]
+    fn mask_shared_openings_reuses_last_judgment_on_early_break() {
+
+        let l = lib(&[
+            (1, &[("op", 60), ("b1", 40)]),
+            (2, &[("op", 60), ("b2", 90)]),
+            (3, &[("op", 60), ("b3", 150)]),
+        ]);
+        let ms = triangle((0, 60));
+        let scene_calls = std::sync::atomic::AtomicUsize::new(0);
+        let (out, tagged) = mask_shared_openings(
+            &ms,
+            &l.durations,
+            |f| {
+                scene_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                l.scenes.get(&f).map(Vec::as_slice)
+            },
+            |m, _| Some(*m),
+        );
+        assert_eq!(out, ms);
+        assert_eq!(tagged, tagged_set(&[(1, 2), (1, 3), (2, 3)]));
+
+        let single_calls = std::sync::atomic::AtomicUsize::new(0);
+        let _ = shared_opening_matches(&ms, &l.durations, |f| {
+            single_calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            l.scenes.get(&f).map(Vec::as_slice)
+        });
+        let single = single_calls.into_inner();
+        assert!(single > 0);
+        assert_eq!(scene_calls.into_inner(), 2 * single);
     }
 
     #[test]

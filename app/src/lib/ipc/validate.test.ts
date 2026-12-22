@@ -1008,10 +1008,31 @@ describe("validateLearnedEmbeddingsCleared & validatePrecisePaused & cluster ori
     expect(() => validatePrecisePaused("set_precise_paused", "true")).toThrow(IpcValidationError);
   });
 
-  it("validateClusterSummaryArray validates origin when present", () => {
+  it("validateClusterSummaryArray validates origin, learned_grades, and group_best strictly", () => {
+    const validGroupBest = {
+      group_id: 1,
+      by_mode: {
+        archival: 10,
+        space_saving: 10,
+        max_quality: 20,
+        min_size: 20,
+        compatible: 10,
+        max_resolution: 10,
+      },
+      reason_by_mode: {
+        archival: "likely_original",
+        space_saving: "bitrate",
+        max_quality: "sharpness",
+        min_size: "size",
+        compatible: "encoder",
+        max_resolution: "pixels",
+      },
+    };
     const base = {
       cluster_id: 1,
-      learned_grades: [], representative_trust: "VeryLikely",
+      learned_grades: [],
+      group_best: [validGroupBest],
+      representative_trust: "VeryLikely",
       best_file_id: 10,
       member_count: 2,
       member_trust_levels: ["VeryLikely"],
@@ -1021,10 +1042,25 @@ describe("validateLearnedEmbeddingsCleared & validatePrecisePaused & cluster ori
     };
     const pair = { file_a: 10, file_b: 20, grade: "NEEDS_REVIEW" };
     expect(validateClusterSummaryArray("list_clusters", [{ ...base, learned_grades: [pair] }])[0].learned_grades).toEqual([pair]);
+    expect(validateClusterSummaryArray("list_clusters", [base])[0].group_best).toEqual([validGroupBest]);
     expect(() => validateClusterSummaryArray("list_clusters", [{ ...base, learned_grades: [{ ...pair, grade: "UNKNOWN" }] }])).toThrow(IpcValidationError);
     expect(validateClusterSummaryArray("list_clusters", [{ ...base, origin: "learned" }])[0].origin).toBe("learned");
     expect(validateClusterSummaryArray("list_clusters", [{ ...base, origin: null }])[0].origin).toBeUndefined();
     expect(() => validateClusterSummaryArray("list_clusters", [{ ...base, origin: "invalid" }])).toThrow(IpcValidationError);
+
+    expect(() => validateClusterSummaryArray("list_clusters", [{ ...base, group_best: undefined }])).toThrow(IpcValidationError);
+    expect(() => validateClusterSummaryArray("list_clusters", [{
+      ...base,
+      group_best: [{ ...validGroupBest, reason_by_mode: { ...validGroupBest.reason_by_mode, archival: "unknown_reason" } }],
+    }])).toThrow(IpcValidationError);
+    expect(() => validateClusterSummaryArray("list_clusters", [{
+      ...base,
+      group_best: [{ ...validGroupBest, by_mode: { ...validGroupBest.by_mode, archival: 0 } }],
+    }])).toThrow(IpcValidationError);
+    expect(() => validateClusterSummaryArray("list_clusters", [{
+      ...base,
+      group_best: [{ ...validGroupBest, by_mode: { ...validGroupBest.by_mode, min_size: undefined } }],
+    }])).toThrow(IpcValidationError);
   });
 });
 
