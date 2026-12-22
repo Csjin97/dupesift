@@ -752,14 +752,40 @@ pub fn fallback_spawn_plan(
 }
 
 /// Device chosen in the Options screen (`DaemonSettings::hwaccel_device`); `None` means automatic.
+#[cfg(not(any(test, feature = "test-support")))]
 static SELECTED_DEVICE: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+// Test builds run many daemons in parallel threads of one process; every daemon start applies its
+// settings, so a process-wide device let one test clear another's choice mid-test (CI 2026-12-22).
+// As with `thumbnails::set_hwaccel_enabled`, each test thread keeps its own value.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static SELECTED_DEVICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
 
 /// Sets the Options-screen hardware decode device. Takes effect for decodes started afterwards.
 pub fn set_hwaccel_device(device: Option<String>) {
     let device = device.filter(|d| !d.trim().is_empty());
-    *SELECTED_DEVICE
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = device;
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        *SELECTED_DEVICE
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = device;
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    SELECTED_DEVICE.with(|slot| *slot.borrow_mut() = device);
+}
+
+fn selected_device() -> Option<String> {
+    #[cfg(not(any(test, feature = "test-support")))]
+    {
+        SELECTED_DEVICE
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    SELECTED_DEVICE.with(|slot| slot.borrow().clone())
 }
 
 /// `DUPESIFT_HWACCEL_DEVICE` (Docker/headless) wins over the Options choice, which wins over automatic.
@@ -775,13 +801,9 @@ fn effective_device(env: Option<String>, selected: Option<String>) -> Option<Str
 /// `None` means no hardware path, so callers decode in software.
 #[must_use]
 pub fn hwaccel_input_args() -> Option<Vec<String>> {
-    let selected = SELECTED_DEVICE
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
     hwaccel_args_for(effective_device(
         std::env::var("DUPESIFT_HWACCEL_DEVICE").ok(),
-        selected,
+        selected_device(),
     ))
 }
 

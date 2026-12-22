@@ -30,6 +30,9 @@ tracing = "0.1"
 [features]
 gpu-tests = []
 heavy-tests = []
+# 다른 crate의 테스트 빌드만 켠다(`[dev-dependencies]`). 병렬 테스트 스레드가 서로의 설정을 덮지 않게
+# 옵션 화면 디코드 장치를 스레드별로 둔다.
+test-support = []
 
 [[test]]
 name = "fallback_batch"
