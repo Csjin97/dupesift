@@ -797,9 +797,9 @@ pub(crate) fn verify_alignment_with(
         let center = ms_to_i64(clip_scene.timestamp_ms) + offset;
         let lo = center - MATCH_TOLERANCE_MS;
         let hi = center + MATCH_TOLERANCE_MS;
-        while src_ptr < scenes.len() && ms_to_i64(scenes[src_ptr].timestamp_ms) < lo {
-            src_ptr += 1;
-        }
+        // Scenes are in time order: binary-search the first one at or after `lo` instead of
+        // walking from the source start (an offset deep into a long source made that linear).
+        src_ptr += scenes[src_ptr..].partition_point(|s| ms_to_i64(s.timestamp_ms) < lo);
         let mut probe = src_ptr;
         missed += 1;
         while probe < scenes.len() && ms_to_i64(scenes[probe].timestamp_ms) <= hi {

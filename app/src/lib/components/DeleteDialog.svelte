@@ -160,10 +160,11 @@
     align-items: flex-start;
     justify-content: space-between;
     flex-wrap: wrap;
+    flex-shrink: 0;
     gap: var(--space-xxs) var(--space-xs);
   }
   .dlg__issue-container .dlg__issue {
-    flex: 1 1 200px;
+    flex: 1 1 min(200px, 100%);
     min-width: 0;
     overflow-wrap: anywhere;
   }

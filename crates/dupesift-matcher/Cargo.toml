@@ -62,6 +62,7 @@ required-features = ["heavy-tests"]
 
 [dev-dependencies]
 dupesift-matcher = { path = ".", features = ["test-support"] }
+dupesift-db = { path = "../dupesift-db", features = ["test-support"] }
 dupesift-parser = { path = "../dupesift-parser" }
 dupesift-synth = { path = "../dupesift-synth" }
 proptest = { workspace = true }

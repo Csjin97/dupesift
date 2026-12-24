@@ -120,6 +120,7 @@ pub struct DeleteBatch {
     pub files: Vec<DeleteBatchFile>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub struct NewDeleteBatch<'x> {
     pub group_id: i64,
     pub trust_level: TrustLevel,
@@ -141,6 +142,7 @@ impl<'a> DeleteJournalRepo<'a> {
         Self { conn }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn record(&self, batch: &NewDeleteBatch<'_>) -> Result<i64> {
         self.conn
             .prepare_cached(

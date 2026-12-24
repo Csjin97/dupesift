@@ -504,7 +504,6 @@ dependencies = [
  "dupesift-thumb",
  "getrandom",
  "libc",
- "libloading",
  "notify",
  "ort",
  "rayon",

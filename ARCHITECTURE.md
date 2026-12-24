@@ -112,10 +112,10 @@ ONNX Runtime(`ort` load-dynamic, `vendor/onnxruntime`·`vendor/models` 매니페
 [docs/design/precise-scan.md](docs/design/precise-scan.md).
 
 추론 장치는 `precise/runtime.rs`가 고른다. GPU 추론 설정(`gpu_inference`, 기본 꺼짐)이 켜지면 GPU 플러그인
-실행 공급자(Windows: Windows ML 카탈로그의 인증된 공급자 `precise/winml.rs`, Linux: OpenVINO 플러그인),
-내장 GPU 공급자(Windows DirectML, 그 밖 CUDA), CPU 순으로 시도하고, 꺼져 있거나 모두 실패하면 CPU를 쓴다.
+실행 공급자(Linux: OpenVINO 플러그인), 내장 GPU 공급자(Windows DirectML, 그 밖 CUDA), CPU 순으로 시도하고,
+꺼져 있거나 모두 실패하면 CPU를 쓴다.
 GPU와 CPU 임베딩은 섞여도 된다(어느 공급자가 만들었는지 저장하지 않는다). 런타임 버전은 플랫폼별로 고정된다
-(Windows는 Windows ML 패키지의 ORT, 그 밖은 ORT CPU 코어 + OpenVINO 플러그인; `ORT_VERSION`,
+(Windows는 ORT DirectML 빌드 + DirectML.dll, 그 밖은 ORT CPU 코어 + OpenVINO 플러그인; `ORT_VERSION`,
 `vendor/onnxruntime/MANIFEST.toml`). ORT 원격 측정은 끈다(`with_telemetry(false)`).
 
 전체 정지는 실행 루프가 배정된 작업을 회수할 때까지 `Stopping`을 유지한다.

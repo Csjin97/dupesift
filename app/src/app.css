@@ -516,25 +516,42 @@ dialog.dlg__content[open]::backdrop {
 
 .dlg__title {
   margin: 0;
+  min-width: 0;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   font-size: var(--type-display-md-size);
   font-weight: var(--font-weight-display);
 }
 
 .dlg__desc {
   margin: 0;
+  min-width: 0;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   color: var(--color-body);
   font-size: var(--type-body-sm-size);
+}
+
+.dlg__content > p {
+  min-width: 0;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
 }
 
 .dlg__field {
   display: flex;
   flex-direction: column;
   gap: var(--space-xxxs);
+  min-width: 0;
+  flex-shrink: 0;
   font-size: var(--type-body-sm-size);
   color: var(--color-body);
 }
 
 .dlg__reclaim {
+  min-width: 0;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   color: var(--color-ink);
   font-weight: var(--font-weight-strong);
 }
@@ -542,6 +559,7 @@ dialog.dlg__content[open]::backdrop {
 .dlg__issue {
   margin: 0;
   min-width: 0;
+  flex-shrink: 0;
   overflow-wrap: anywhere;
   font-size: var(--type-body-sm-size);
 }
@@ -566,8 +584,11 @@ dialog.dlg__content[open]::backdrop {
   display: flex;
   flex-direction: column;
   gap: var(--space-xxxs);
-  max-height: 240px;
+  flex: 0 0 auto;
+  min-height: 0;
+  max-height: min(240px, 40dvh);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .dlg__row {
   display: flex;
@@ -656,6 +677,9 @@ dialog.dlg__content[open]::backdrop {
   display: flex;
   align-items: center;
   gap: var(--space-xxs);
+  min-width: 0;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   font-size: var(--type-body-sm-size);
   color: var(--color-ink);
 }
@@ -665,6 +689,7 @@ dialog.dlg__content[open]::backdrop {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-xxs) var(--space-xs);
+  flex-shrink: 0;
   margin-top: var(--space-xxs);
 }
 
@@ -708,6 +733,8 @@ dialog::backdrop {
 .filename-ellipsis {
   display: flex;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   white-space: nowrap;
 }
 

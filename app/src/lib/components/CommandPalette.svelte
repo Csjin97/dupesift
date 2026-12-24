@@ -402,7 +402,7 @@
               <span class="cmd-palette__item-icon" aria-hidden="true">
                 <Icon name={entry.item.icon} />
               </span>
-              <span class="cmd-palette__item-label">{entry.item.label}</span>
+              <span class="cmd-palette__item-label" title={entry.item.label}>{entry.item.label}</span>
               {#if entry.item.badge}
                 <span class="cmd-palette__item-badge">{entry.item.badge}</span>
               {/if}
@@ -424,10 +424,11 @@
 <style>
   :global(dialog.cmd-palette) {
     width: min(560px, calc(100% - var(--space-sm) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    max-height: calc(100dvh - min(12dvh, 96px) - var(--space-sm) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
     padding: 0;
     gap: 0;
     overflow: hidden;
-    margin-top: min(14vh, 110px);
+    margin: min(12dvh, 96px) auto auto;
     background: var(--color-canvas-elevated);
     border: 1px solid var(--color-hairline-strong);
     border-radius: var(--radius-xl);
@@ -436,6 +437,7 @@
   .cmd-palette__search {
     display: flex;
     align-items: center;
+    flex-shrink: 0;
     gap: 10px;
     padding: 12px 16px;
     border-bottom: 1px solid var(--color-hairline);
@@ -471,6 +473,8 @@
     font-size: var(--type-caption-uppercase-size);
   }
   .cmd-palette__list {
+    flex: 1 1 auto;
+    min-height: 0;
     max-height: min(52dvh, 380px);
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -551,7 +555,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-xs);
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    gap: var(--space-xxs) var(--space-xs);
     padding: 8px 14px;
     border-top: 1px solid var(--color-hairline);
     background: var(--color-canvas-soft);

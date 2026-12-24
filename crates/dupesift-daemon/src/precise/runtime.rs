@@ -5,12 +5,13 @@
 //! (speed study S1: 4 sessions x 2 threads beat 1 x 8 by 1.32x).
 //!
 //! GPU (only when the GPU setting is on), tried in order, each failure falling back to the next:
-//! 1. plugin execution providers on a GPU device: the Windows ML catalog's certified vendor EPs
-//!    (Windows 11 24H2+, see `winml`) or the `OpenVINO` plugin next to the runtime (Linux);
-//! 2. the runtime's built-in GPU provider: `DirectML` (Windows) or CUDA (if a future Linux core has it);
+//! 1. plugin execution providers on a GPU device: the `OpenVINO` plugin next to the runtime (Linux);
+//! 2. the runtime's built-in GPU provider: `DirectML` (Windows, the `DirectML` build of ONNX Runtime) or
+//!    CUDA (if a future Linux core has it);
 //! 3. CPU, always present in the same runtime.
 //!
-//! No GPU path has run on real hardware here; measurements are in `docs/plan.md` item 5.
+//! Windows ships the `DirectML` build rather than the Windows ML one: on a Radeon 780M the Windows ML
+//! build (ORT 1.28.3) ran the GPU probe in 233-293 s against 1.7 s here (2026-12-23, `docs/design/precise-scan.md`).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ use super::model::{InputLayout, ModelManifest};
 
 /// The ONNX Runtime version pinned for the current platform in `vendor/onnxruntime/MANIFEST.toml`.
 #[cfg(windows)]
-pub const ORT_VERSION: &str = "1.28.3";
+pub const ORT_VERSION: &str = "1.24.4";
 #[cfg(not(windows))]
 pub const ORT_VERSION: &str = "1.32.0";
 const ENV_RUNTIME_DIR: &str = "DUPESIFT_ONNXRUNTIME_DIR";
@@ -152,27 +153,20 @@ fn runtime_dir() -> Option<PathBuf> {
 }
 
 /// The `OpenVINO` plugin EP library (`Intel.ML.OnnxRuntime.EP.OpenVINO`) in `dir`, if present.
-#[cfg_attr(windows, allow(dead_code))]
 fn openvino_plugin_in(dir: &Path) -> Option<PathBuf> {
     Some(dir.join("libonnxruntime_providers_openvino_plugin.so")).filter(|path| path.is_file())
 }
 
-/// Plugin EP libraries to register, as (registration name, path).
+/// Plugin EP libraries to register, as (registration name, path). Only the Linux archive ships one;
+/// Windows uses the runtime's built-in `DirectML`.
 fn plugin_libraries() -> std::result::Result<Vec<(String, PathBuf)>, String> {
     let Some(dir) = runtime_dir() else {
         return Err("ONNX Runtime directory unavailable".into());
     };
-    #[cfg(windows)]
-    {
-        super::winml::certified_provider_libraries(&dir)
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(openvino_plugin_in(&dir)
-            .map(|path| ("OpenVINO".to_owned(), path))
-            .into_iter()
-            .collect())
-    }
+    Ok(openvino_plugin_in(&dir)
+        .map(|path| ("OpenVINO".to_owned(), path))
+        .into_iter()
+        .collect())
 }
 
 fn build_info_version(info: &str) -> Option<&str> {
@@ -673,7 +667,7 @@ mod tests {
             build_info_version("ORT Build Info: git-branch=rel-1.32.0, build type=Release"),
             Some("1.32.0")
         );
-        assert_eq!(build_info_version("ONNX Runtime v1.28.3"), Some("1.28.3"));
+        assert_eq!(build_info_version("ONNX Runtime v1.24.4"), Some("1.24.4"));
         assert_eq!(
             build_info_version("ORT Build Info: git-commit-id=123.456"),
             None

@@ -162,7 +162,7 @@ jobs:
           # 업스트림 빌드가 지워졌을 때 비공개 미러(Release 자산)를 gh로 받기 위한 토큰.
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/fetch-ffmpeg.ps1 -Platform windows-x86_64
-      # The shipped Windows ML ONNX Runtime: without it the real-model precise tests skip.
+      # The shipped Windows ONNX Runtime (DirectML build): without it the real-model precise tests skip.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: vendor/onnxruntime/windows-x86_64

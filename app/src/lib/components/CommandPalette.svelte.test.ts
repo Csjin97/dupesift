@@ -58,6 +58,8 @@ describe("CommandPalette", () => {
 
     const searchCmd = screen.getByTestId("cmd-item-search-review-query");
     expect(searchCmd).toHaveTextContent("#102");
+    const label = searchCmd.querySelector(".cmd-palette__item-label");
+    expect(label?.getAttribute("title")).toContain("#102");
 
     await fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(mockGoto).toHaveBeenCalledWith("/?q=%23102&review=ALL"));

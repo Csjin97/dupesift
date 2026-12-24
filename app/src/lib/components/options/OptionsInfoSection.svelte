@@ -522,9 +522,17 @@
   .artifact-list label {
     display: flex;
     flex-wrap: wrap;
+    min-width: 0;
     gap: var(--space-xxs) var(--space-xs);
     align-items: center;
     font-size: var(--type-body-sm-size);
+  }
+  .artifact-list label > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .opt-subcard > div {
+    min-width: 0;
   }
   .artifact-size {
     font-family: var(--font-mono);

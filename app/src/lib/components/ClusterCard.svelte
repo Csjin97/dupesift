@@ -184,14 +184,19 @@
         <!-- One learned badge, first so a narrow card keeps it when later badges are clipped: the
              grade when graded pairs exist, otherwise "found by" for a learned-only group. -->
         {#if learnedGrade}
+          {@const learnedGradeLabel = learnedGrade === "NEEDS_REVIEW" ? t("relation.grade_review") : t("relation.grade_confirmed")}
           <span
             class="badge badge--learned"
             data-testid="cluster-learned-grade"
             data-grade={learnedGrade}
-            >{learnedGrade === "NEEDS_REVIEW" ? t("relation.grade_review") : t("relation.grade_confirmed")}</span
+            title={learnedGradeLabel}
+            >{learnedGradeLabel}</span
           >
         {:else if cluster.origin === "learned"}
-          <span class="badge badge--learned" data-testid="cluster-learned-badge"
+          <span
+            class="badge badge--learned"
+            data-testid="cluster-learned-badge"
+            title={t("relation.found_by_precise_scan")}
             >{t("relation.found_by_precise_scan")}</span
           >
         {/if}
@@ -199,7 +204,10 @@
           <TrustBadge {trust} collapseAt={470} />
         {/each}
         {#if cluster.introOutro}
-          <span class="card__introoutro" data-testid="cluster-intro-outro-badge"
+          <span
+            class="card__introoutro"
+            data-testid="cluster-intro-outro-badge"
+            title={t("timeline.intro_outro_suspect")}
             >{t("timeline.intro_outro_suspect")}</span
           >
         {/if}
@@ -273,14 +281,15 @@
     display: flex;
     align-items: center;
     gap: var(--space-xxxs);
-    max-width: min(40%, 22rem);
+    max-width: min(40%, 23rem);
     min-width: 0;
+    overflow: hidden;
     flex: 0 0 auto;
   }
   .card__thumb-item {
     display: block;
     position: relative;
-    flex: 0 0 clamp(62px, 9cqi, 86px);
+    flex: 0 1 clamp(62px, 9cqi, 86px);
     width: clamp(62px, 9cqi, 86px);
     min-width: 0;
     overflow: hidden;
@@ -306,8 +315,8 @@
   }
   .card__more {
     position: absolute;
+    top: var(--space-xxxs);
     right: var(--space-xxxs);
-    bottom: var(--space-xxxs);
     padding: 0 var(--space-xxs);
     background: var(--color-canvas);
     color: var(--color-ink);

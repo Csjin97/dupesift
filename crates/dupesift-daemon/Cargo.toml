@@ -48,7 +48,7 @@ tempfile = "3"
 # Precise scan: ONNX Runtime loaded at run time from the pinned library (vendor/onnxruntime), so the
 # build downloads and links nothing. Pinned exactly; a new release must pass precise-model evaluation
 # (embeddings byte-identical to the previous pin on the same runtime library).
-# api-23 (ONNX Runtime >= 1.23; pinned 1.28.3 / 1.32.0): outputs in host-accessible device memory
+# api-23 (ONNX Runtime >= 1.23; pinned 1.24.4 / 1.32.0): outputs in host-accessible device memory
 # (the OpenVINO plugin's `OpenVINO_shared_GPU`) are readable; api-22 rejects them as "not CPU accessible".
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "tracing", "api-23"] }
 sha2 = "0.11"
@@ -69,8 +69,6 @@ windows-sys = { version = "0.101", features = [
 winreg = "0.56"
 # Precise scan GPU path (DirectML). Only enables the Rust API; availability is checked at run time.
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["directml"] }
-# Windows ML execution provider catalog (precise/winml.rs); already in the tree through ort load-dynamic.
-libloading = "0.9"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

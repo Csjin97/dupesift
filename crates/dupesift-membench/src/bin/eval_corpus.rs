@@ -942,7 +942,9 @@ fn run_hard_edits(sources_dir: &Path, out: &Path) -> Result<()> {
 }
 
 /// `<flag> <sources_dir> <out_dir>` 형태의 별도 코퍼스 모드를 실행한다.
-fn run_dir_mode(args: &[String], flag: &str, run: fn(&Path, &Path) -> Result<()>) -> ExitCode {
+type DirModeFn = fn(&Path, &Path) -> Result<()>;
+
+fn run_dir_mode(args: &[String], flag: &str, run: DirModeFn) -> ExitCode {
     let (Some(sources), Some(out)) = (args.get(2), args.get(3)) else {
         eprintln!("usage: eval_corpus {flag} <sources_dir> <out_dir>");
         return ExitCode::FAILURE;
@@ -958,22 +960,23 @@ fn run_dir_mode(args: &[String], flag: &str, run: fn(&Path, &Path) -> Result<()>
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
-    if args.get(1).is_some_and(|a| a == "--hard-edits") {
-        return run_dir_mode(&args, "--hard-edits", run_hard_edits);
-    }
-    if args.get(1).is_some_and(|a| a == "--hard-neg") {
-        return run_dir_mode(
-            &args,
+    let dir_modes: [(&str, DirModeFn); 4] = [
+        ("--hard-edits", run_hard_edits),
+        (
             "--hard-neg",
             dupesift_membench::eval::hard_neg::run_hard_neg,
-        );
-    }
-    if args.get(1).is_some_and(|a| a == "--series") {
-        return run_dir_mode(
-            &args,
-            "--series",
-            dupesift_membench::eval::series::run_series,
-        );
+        ),
+        ("--series", dupesift_membench::eval::series::run_series),
+        (
+            "--mixed-aspect",
+            dupesift_membench::eval::mixed_aspect::run_mixed_aspect,
+        ),
+    ];
+    if let Some(&(flag, run)) = dir_modes
+        .iter()
+        .find(|(flag, _)| args.get(1).is_some_and(|a| a == flag))
+    {
+        return run_dir_mode(&args, flag, run);
     }
     if args.get(1).is_some_and(|a| a == "--scattered") {
         let (Some(sources), Some(normal), Some(out)) = (args.get(2), args.get(3), args.get(4))

@@ -261,6 +261,7 @@
   .missing-hold__action-col {
     display: flex;
     flex-direction: column;
+    min-width: 0;
     gap: var(--space-xxxs);
   }
 
@@ -268,6 +269,7 @@
     font-size: var(--type-caption-size);
     color: var(--color-muted);
     line-height: 1.4;
+    overflow-wrap: anywhere;
   }
 
   @media (max-width: 720px) {

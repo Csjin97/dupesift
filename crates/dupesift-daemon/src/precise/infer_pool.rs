@@ -1013,17 +1013,10 @@ impl LearnedInferencePool {
                 return false;
             };
             let path = path.clone();
+            // The check thread already logged the verdict and published it to status.
             let retry_at = match &result {
-                Ok(()) => {
-                    tracing::info!("GPU inference check passed");
-                    None
-                }
+                Ok(()) => None,
                 Err(failure) => {
-                    tracing::warn!(
-                        reason = %failure.reason,
-                        transient = failure.transient,
-                        "GPU inference check failed; learned inference stays on the CPU"
-                    );
                     (failure.transient && !is_retry).then(|| Instant::now() + UNAVAILABLE_RETRY)
                 }
             };
@@ -1067,13 +1060,32 @@ impl LearnedInferencePool {
             .clone();
         let slot: GpuProbeSlot = Arc::default();
         let path = model_path.to_path_buf();
+        // Status and log follow the verdict when the check ends, not at the next `prepare` (which
+        // never comes while nothing is left to analyze); the pool adopts it at that next call.
+        let fallback = throttle.map(ThrottleControl::gpu_inference_fallback_cell);
         let spawned = std::thread::Builder::new()
             .name("gpu-inference-check".into())
             .spawn({
                 let slot = Arc::clone(&slot);
                 let path = path.clone();
                 move || {
+                    let started = Instant::now();
                     let result = probe(&path, shutdown.as_deref());
+                    let elapsed_ms =
+                        u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    match &result {
+                        Ok(()) => tracing::info!(elapsed_ms, "GPU inference check passed"),
+                        Err(failure) => tracing::warn!(
+                            reason = %failure.reason,
+                            transient = failure.transient,
+                            elapsed_ms,
+                            "GPU inference check failed; learned inference stays on the CPU"
+                        ),
+                    }
+                    if let Some(cell) = fallback {
+                        *cell.write().unwrap_or_else(PoisonError::into_inner) =
+                            result.as_ref().err().map(|failure| failure.reason.clone());
+                    }
                     *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
                 }
             });
@@ -2964,6 +2976,36 @@ mod tests {
         let prep = pool.prepare_onnx_with(Some(&throttle), |_, _, _, _| Ok(PoolSession::fake_ok()));
         assert!(matches!(prep, LearnedPrep::Ready(_)));
         assert!(throttle.gpu_inference_fallback_reason().is_none());
+    }
+
+    /// The verdict reaches status when the check ends, without another `prepare` (2026-12-23: with
+    /// nothing left to analyze, a finished check stayed "running" for over ten minutes).
+    #[test]
+    fn gpu_check_verdict_reaches_status_without_another_prepare() {
+        let throttle = ThrottleControl::default();
+        throttle.set_idle_workers(Some(1));
+        throttle.set_gpu_inference(true);
+        let pool = LearnedInferencePool {
+            test_hooks: TestHooks {
+                gpu_probe: Some(Arc::new(|_: &Path, _: Option<&AtomicBool>| {
+                    Err(ProbeFailure {
+                        reason: "GPU check timed out after 120 s during GPU run".into(),
+                        transient: true,
+                    })
+                })),
+                ..TestHooks::default()
+            },
+            ..LearnedInferencePool::default()
+        };
+        install_synthetic_model(&pool);
+
+        let prep = pool.prepare_onnx_with(Some(&throttle), |_, _, _, _| Ok(PoolSession::fake_ok()));
+        assert!(matches!(prep, LearnedPrep::Ready(_)));
+        wait_for_gpu_probe(&pool);
+        assert_eq!(
+            throttle.gpu_inference_fallback_reason().as_deref(),
+            Some("GPU check timed out after 120 s during GPU run")
+        );
     }
 
     fn install_synthetic_model(pool: &LearnedInferencePool) {

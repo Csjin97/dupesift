@@ -499,7 +499,7 @@
   .pick { flex: none; }
   .thumb-slot { flex: none; width: clamp(80px, 16cqi, 112px); }
   .details { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 280px; min-width: 0; gap: var(--space-xxxs); }
-  .details strong { overflow-wrap: break-word; line-height: 1.35; color: var(--color-ink); }
+  .details strong { overflow-wrap: anywhere; line-height: 1.35; color: var(--color-ink); }
   .meta-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-xxs) var(--space-sm); }
   .deleted-at { font-family: var(--font-sans); font-variant-numeric: tabular-nums; font-size: var(--type-caption-size); color: var(--color-muted-soft); }
   .row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-xxs); flex-shrink: 0; margin-left: auto; max-width: 100%; }
@@ -514,17 +514,18 @@
   .empty__text { margin: 0; color: var(--color-body); }
   .empty__actions { display: flex; flex-wrap: wrap; gap: var(--space-xxs); }
   .message { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-xs); }
+  .message > span { flex: 1 1 min(200px, 100%); min-width: 0; overflow-wrap: anywhere; }
   .message--error { border-color: var(--color-warning-border); color: var(--color-warning-text); }
   .message--status { border-color: var(--color-success-border); color: var(--color-body-strong); }
   .permanent, .ack { display: flex; gap: var(--space-xs); align-items: start; margin-top: var(--space-md); }
   .ack { color: var(--color-warning-text); }
-  .dialog__error { margin: var(--space-md) 0 0; color: var(--color-warning-text); }
+  .dialog__error { margin: var(--space-md) 0 0; min-width: 0; overflow-wrap: anywhere; color: var(--color-warning-text); }
   @media (max-width: 720px) {
     .page { padding-bottom: var(--space-sm); }
     header a { min-block-size: 44px; }
     .toolbar { padding: var(--space-xs); }
     .toolbar-actions { flex-basis: 100%; gap: var(--space-xxs); }
-    .toolbar-actions button { flex: 1 1 auto; white-space: nowrap; padding-inline: 12px; }
+    .toolbar-actions button { flex: 1 1 auto; white-space: normal; text-align: center; padding-inline: 12px; }
     li:not(.dlg__row) { align-items: start; flex-wrap: wrap; gap: var(--space-xs); }
     .details { flex: 1 1 160px; }
     .row-actions { flex-basis: 100%; justify-content: flex-end; }

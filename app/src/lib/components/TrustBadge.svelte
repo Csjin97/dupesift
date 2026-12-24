@@ -17,12 +17,13 @@
     class="badge badge--{trustClass(trust)}"
     class:badge--at470={collapseAt === 470}
     class:badge--at428={collapseAt === 428}
+    title={full}
   >
     <span class="badge__full">{full}</span>
     <span class="badge__short">{short}</span>
   </span>
 {:else}
-  <span class="badge badge--{trustClass(trust)}">{full}</span>
+  <span class="badge badge--{trustClass(trust)}" title={full}>{full}</span>
 {/if}
 
 <style>

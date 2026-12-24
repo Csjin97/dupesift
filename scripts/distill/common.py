@@ -163,6 +163,12 @@ class OnnxRunner:
         import onnxruntime as ort
 
         providers, selected = requested_provider(device)
+        if selected == "CUDAExecutionProvider" and hasattr(ort, "preload_dlls"):
+            # Load the CUDA/cuDNN DLLs that ship with the CUDA torch wheel, so the
+            # training PC needs no separate CUDA toolkit install.
+            import torch  # noqa: F401
+
+            ort.preload_dlls()
         options = ort.SessionOptions()
         options.intra_op_num_threads = max(1, intra_threads)
         options.inter_op_num_threads = 1
@@ -170,6 +176,13 @@ class OnnxRunner:
         self.session = ort.InferenceSession(
             str(path), sess_options=options, providers=providers
         )
+        if selected not in self.session.get_providers():
+            # ORT drops a provider whose DLLs fail to load and runs on CPU without
+            # an error; an explicit device must fail instead.
+            raise RuntimeError(
+                f"{selected} failed to initialize; session providers are "
+                f"{self.session.get_providers()}"
+            )
         inputs = self.session.get_inputs()
         outputs = self.session.get_outputs()
         if len(inputs) != 1 or len(outputs) != 1:

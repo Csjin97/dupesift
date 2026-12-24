@@ -534,6 +534,7 @@ impl<'a> FilesRepo<'a> {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn count_active(&self) -> Result<usize> {
         let count: i64 = self
             .conn
@@ -548,6 +549,7 @@ impl<'a> FilesRepo<'a> {
         })
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn list_hashed_active(&self) -> Result<Vec<(FileId, Blake3Hash)>> {
         let mut stmt = self
             .conn
@@ -733,6 +735,7 @@ impl<'a> FilesRepo<'a> {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_content_hash(&self, id: FileId, hash: Blake3Hash) -> Result<()> {
         let blob: &[u8] = hash.as_bytes();
         self.conn

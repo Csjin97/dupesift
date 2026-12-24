@@ -650,10 +650,11 @@
     <div class="compare__heading">
       <TrustBadge trust={group.trust} collapseAt={428} />
       {#if selectedGrade}
-        <span class="badge badge--learned">{selectedGrade === "NEEDS_REVIEW" ? t("relation.grade_review") : t("relation.grade_confirmed")}</span>
+        {@const gradeLabel = selectedGrade === "NEEDS_REVIEW" ? t("relation.grade_review") : t("relation.grade_confirmed")}
+        <span class="badge badge--learned" title={gradeLabel}>{gradeLabel}</span>
       {/if}
       {#if group.origin === "learned"}
-        <span class="badge badge--learned" data-testid="evidence-learned-badge"
+        <span class="badge badge--learned" data-testid="evidence-learned-badge" title={t("relation.found_by_precise_scan")}
           >{t("relation.found_by_precise_scan")}</span
         >
       {/if}
@@ -978,8 +979,8 @@
           </div>
           <div class:diff={diffs.has("size")} class:member__spec--hidden={hideSameSpecs && !diffs.has("size")}>
             <dt>{t("compare.spec_size")}</dt>
-            <dd class="num-unit">
-              {formatBytes(member.sizeBytes)}
+            <dd>
+              <span class="num-unit">{formatBytes(member.sizeBytes)}</span>
               {#if specDiff && !specDiff.isBest && specDiff.sizeDiffText !== t("common.same")}
                 <span class="spec-delta" data-testid="diff-size">({specDiff.sizeDiffText})</span>
               {/if}
@@ -987,8 +988,8 @@
           </div>
           <div class:diff={diffs.has("bitrate")} class:member__spec--hidden={hideSameSpecs && !diffs.has("bitrate")}>
             <dt>{t("compare.spec_bitrate")}</dt>
-            <dd class="num-unit">
-              {formatBitrate(member.bitrateBps)}
+            <dd>
+              <span class="num-unit">{formatBitrate(member.bitrateBps)}</span>
               {#if specDiff && !specDiff.isBest && specDiff.bitrateDiffText !== t("common.same")}
                 <span class="spec-delta" data-testid="diff-bitrate">({specDiff.bitrateDiffText})</span>
               {/if}
@@ -1414,10 +1415,11 @@
     min-width: 0;
   }
   .compare__title {
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-size: clamp(var(--type-title-sm-size), 3cqi, var(--type-title-md-size));
     font-weight: var(--font-weight-strong);
     letter-spacing: -0.01em;
-    white-space: nowrap;
   }
   .compare__count {
     font-family: var(--font-sans);
@@ -1428,7 +1430,10 @@
   }
   .compare__head-actions {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
+    max-width: 100%;
     gap: var(--space-xxxs);
     flex-shrink: 0;
     margin-left: auto;
@@ -1557,9 +1562,12 @@
     position: absolute;
     top: var(--space-xxxs);
     left: var(--space-xxxs);
+    right: var(--space-xxxs);
     display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
     gap: var(--space-xxxs);
+    max-height: calc(100% - 26px);
+    overflow: hidden;
   }
   .member__altbestflag {
     padding: 0 var(--space-xxs);
@@ -1651,6 +1659,8 @@
   }
   .member__reason {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--color-body);
     font-size: var(--type-caption-size);
     line-height: 1.45;
@@ -1730,6 +1740,8 @@
   }
   .relation__headline {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--color-ink);
     font-size: var(--type-title-sm-size);
     font-weight: var(--font-weight-display);
@@ -1738,7 +1750,9 @@
   }
   .relation__detail {
     margin: 0;
+    min-width: 0;
     max-width: 72ch;
+    overflow-wrap: anywhere;
     color: var(--color-body);
     font-size: var(--type-body-sm-size);
     line-height: 1.5;
@@ -1793,6 +1807,7 @@
     font-size: var(--type-caption-size);
     color: var(--color-warning-text);
     min-width: 0;
+    overflow-wrap: anywhere;
   }
   .member__actions {
     display: flex;
@@ -1830,6 +1845,8 @@
   }
   .compare__notice {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--color-warning-text);
     font-size: var(--type-body-sm-size);
   }
@@ -1848,9 +1865,14 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
+    min-width: 0;
     gap: var(--space-xs) var(--space-sm);
     font-size: var(--type-body-sm-size);
     font-variant-numeric: tabular-nums;
+  }
+  .compare__summary > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .compare__delete-btn {
     flex-shrink: 0;

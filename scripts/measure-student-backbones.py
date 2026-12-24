@@ -9,7 +9,7 @@ Pinned tooling:
   huggingface_hub==2.4.0
 
 The generated descriptors are not RDCD: the GeM projection is intentionally untrained and is only a
-lower bound. Latency uses the product's vendored ONNX Runtime 1.28.3 C API.
+lower bound. Latency uses the product's vendored ONNX Runtime 1.24.4 C API.
 """
 
 from __future__ import annotations
@@ -58,7 +58,7 @@ SSCD_DIMS = 512
 IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 RESET_COLOR_TAGS = "setparams=color_primaries=unknown:color_trc=unknown"
-ORT_API_VERSION = 28
+ORT_API_VERSION = 23
 ONNX_FLOAT = 1
 ORT_SEQUENTIAL = 0
 ORT_ENABLE_ALL = 99
@@ -80,8 +80,8 @@ class NativeOrt:
         get_api = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_uint)(pointers[0])
         get_version = ctypes.CFUNCTYPE(ctypes.c_char_p)(pointers[1])
         self.version = get_version().decode()
-        if self.version != "1.28.3":
-            raise OrtStatusError(f"expected vendored ORT 1.28.3, got {self.version}")
+        if self.version != "1.24.4":
+            raise OrtStatusError(f"expected vendored ORT 1.24.4, got {self.version}")
         api = get_api(ORT_API_VERSION)
         if not api:
             raise OrtStatusError(f"ORT {self.version} does not expose C API {ORT_API_VERSION}")

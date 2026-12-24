@@ -103,7 +103,8 @@ jobs:
       - name: Verify precise-scan model and fetch ONNX Runtime NuGet packages
         shell: pwsh
         # fetch-precise-assets.ps1 verifies the in-repo precise-scan model against vendor/models/model.json
-        # and fetches/verifies Windows ML and the Linux ONNX Runtime/OpenVINO packages against MANIFEST.toml.
+        # and fetches/verifies the Windows ONNX Runtime DirectML and DirectML packages and the Linux ONNX
+        # Runtime/OpenVINO packages against MANIFEST.toml.
         run: ./scripts/fetch-precise-assets.ps1 -Platform ${{ matrix.platform }}
 
       - name: Install Linux build dependencies
@@ -134,8 +135,9 @@ jobs:
           Copy-Item "vendor/ffmpeg/THIRD-PARTY-FFMPEG-windows.txt" -Destination "$stage/THIRD-PARTY-FFMPEG.txt"
           # Precise scan: ONNX Runtime next to the server, the model under models/, and their notices.
           Copy-Item "vendor/onnxruntime/windows-x86_64/*.dll" -Destination "$stage/"
-          Copy-Item "vendor/onnxruntime/windows-x86_64/license.txt" -Destination "$stage/"
           Copy-Item "vendor/onnxruntime/windows-x86_64/ThirdPartyNotices.txt" -Destination "$stage/THIRD-PARTY-ONNXRUNTIME.txt"
+          Copy-Item "vendor/onnxruntime/windows-x86_64/LICENSE-DIRECTML.txt" -Destination "$stage/"
+          Copy-Item "vendor/onnxruntime/windows-x86_64/THIRD-PARTY-DIRECTML.txt" -Destination "$stage/"
           New-Item -ItemType Directory -Path "$stage/models" -Force | Out-Null
           $modelJson = Get-Content -LiteralPath "vendor/models/model.json" -Raw -Encoding UTF8 | ConvertFrom-Json
           Copy-Item "vendor/models/model.json" -Destination "$stage/models/"

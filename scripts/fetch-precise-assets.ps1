@@ -6,6 +6,7 @@ param(
     # Stage the model from a local file instead of downloading it. The SHA-256 check is the same.
     [string]$ModelFrom = '',
     # Use a local primary NuGet package instead of downloading it. Extracted files remain SHA-256 checked.
+    # Other packages (Windows DirectML) are also taken from vendor/onnxruntime/<platform>/<package>.nupkg when present.
     [string]$RuntimeFrom = '',
     # Use a local OpenVINO plugin NuGet package on Linux.
     [string]$OpenVinoFrom = '',
@@ -82,7 +83,10 @@ function Save-Download([string]$url, [string]$dest, [string]$sha) {
 function Install-Runtime {
     $manifest = Read-Manifest 'vendor/onnxruntime/MANIFEST.toml'
     $packageHeaders = if ($Platform -eq 'windows-x86_64') {
-        @('onnxruntime.platforms.windows-x86_64.runtime')
+        @(
+            'onnxruntime.platforms.windows-x86_64.runtime',
+            'onnxruntime.platforms.windows-x86_64.directml'
+        )
     } elseif ($Platform -eq 'linux-x86_64') {
         @(
             'onnxruntime.platforms.linux-x86_64.runtime',
@@ -98,12 +102,19 @@ function Install-Runtime {
         if ($extract.Count -ne $extractSha.Count -or $extract.Count -eq 0) {
             throw "extract and extract_sha256 length mismatch for $header"
         }
+        $extractAs = if ($block -match '(?m)^\s*extract_as\s*=') {
+            @(Get-Array 'extract_as' $block)
+        } else {
+            @($extract | ForEach-Object { Split-Path $_ -Leaf })
+        }
+        if ($extractAs.Count -ne $extract.Count) { throw "extract and extract_as length mismatch for $header" }
         [pscustomobject]@{
             Header = $header
-            Kind = if ($header.EndsWith('.openvino')) { 'openvino' } else { 'runtime' }
+            Kind = ($header -split '\.')[-1]
             Url = Get-Field 'url' $block
             Sha = (Get-Field 'nupkg_sha256' $block).ToUpperInvariant()
             Extract = $extract
+            ExtractAs = $extractAs
             ExtractSha = $extractSha
         }
     }
@@ -113,7 +124,7 @@ function Install-Runtime {
                 [pscustomobject]@{
                     Package = $spec
                     Entry = $spec.Extract[$i]
-                    Name = Split-Path $spec.Extract[$i] -Leaf
+                    Name = $spec.ExtractAs[$i]
                     Sha = $spec.ExtractSha[$i]
                 }
             }
@@ -146,7 +157,7 @@ function Install-Runtime {
         foreach ($spec in $specs) {
             $archive = Join-Path $destDir "_$($spec.Kind)-package.nupkg"
             $packageName = Split-Path $spec.Url -Leaf
-            $override = if ($spec.Kind -eq 'openvino') { $OpenVinoFrom } else { $RuntimeFrom }
+            $override = switch ($spec.Kind) { 'runtime' { $RuntimeFrom } 'openvino' { $OpenVinoFrom } default { '' } }
             $localPackage = if ($override) { $override } else { Join-Path $destDir $packageName }
             if (Test-Path $localPackage) {
                 Write-Host "Using local ONNX Runtime package ($($spec.Kind)): $localPackage"

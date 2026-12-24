@@ -1,6 +1,6 @@
 정밀 검사(precise scan) 구성요소 — 제3자 고지
 Manifest-Model: student_medium256_ep30_v1 sha256=BA2F4CC45D90D4DBBB12A8F0BB164899C76413F15B1214123FDAA899EC4BF4A5
-Manifest-OnnxRuntime: windows=1.28.3 linux=1.32.0
+Manifest-OnnxRuntime: windows=1.24.4 linux=1.32.0
 Manifest-OpenVINO-Plugin: 1.8.1
 
 Precise-scan distilled student model (student_medium256_ep30_v1.onnx) — Apache-2.0
@@ -206,7 +206,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-ONNX Runtime — Windows 1.28.3 / Linux 1.32.0
+ONNX Runtime — Windows 1.24.4 / Linux 1.32.0
 Source: https://github.com/microsoft/onnxruntime
 Third-party notices of ONNX Runtime: THIRD-PARTY-ONNXRUNTIME.txt
 
@@ -231,6 +231,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+DirectML (Windows, Microsoft.AI.DirectML 1.15.4) — Microsoft Software License Terms for DirectML
+License: LICENSE-DIRECTML.txt · Third-party notices: THIRD-PARTY-DIRECTML.txt
 
 OpenVINO EP plugin 1.8.1 — MIT package; Apache-2.0 runtime
 Source: https://www.nuget.org/packages/Intel.ML.OnnxRuntime.EP.OpenVINO/1.8.1

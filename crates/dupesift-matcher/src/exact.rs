@@ -48,6 +48,7 @@ where
     ExactGroupingPlan { groups }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn rebuild_exact_groups(db: &mut Database, now_unix_s: i64) -> Result<RebuildOutcome> {
     // 활성 파일 해시 로드+그룹핑 계산은 트랜잭션 밖에서 한다 — near/whole과 동일한
     // 이유. apply_group 자체는 duplicate_groups 조회·갱신이 얽혀 있어 트랜잭션 안에 둔다.

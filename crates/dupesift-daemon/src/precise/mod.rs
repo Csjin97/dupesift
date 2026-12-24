@@ -17,8 +17,6 @@ pub mod pca;
 pub(crate) mod post_stage;
 pub(crate) mod preprocess;
 pub(crate) mod runtime;
-#[cfg(windows)]
-mod winml;
 
 use std::path::Path;
 use std::sync::{Mutex, OnceLock, PoisonError};

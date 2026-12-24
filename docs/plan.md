@@ -39,6 +39,8 @@ dupesift의 남은 작업만 둔다(2026-12-22 정리). 끝난 일과 수치는 
 
 [tech-debt](tech-debt.md) "혼합 화면비 모음집 속 필러박스 클립". 제품의 파일 단위 `BorderTracker`로는 `partial_reframe_e2e` 두 테스트가 실패했다. 합성 코퍼스에 혼합 화면비 모음집을 넣어 제품 경로의 놓침을 먼저 재고, 맞으면 구간별 막대 판정을 설계한다(지문 계산이 바뀌면 `FORMAT_VERSION` 상향 승인).
 
+측정(2026-12-24, `c2d2e45c`, `eval_corpus --mixed-aspect`, local map `mixed_aspect`, run `ma-base-c2d2e45c`, 정밀 끔): 오탐 0, Dup 4/4, Clip 9/16. 가운데 필러박스 세로 클립은 세로 원본·박스 사본 모두 6/8을 놓쳤다(4편 중 3편). 가운데 필러박스 4:3 클립은 1/4, 같은 모음집의 16:9 대조 구간은 4/4를 잡았다. 수정 채택 기준은 이 run 대비 Clip 증가와 오탐 0이다.
+
 ### 3. 소형 학생 모델 증류
 
 1~3단계 승인(2026-12-21), 1단계 완료, 학습 PC 대기.
@@ -66,7 +68,7 @@ dupesift의 남은 작업만 둔다(2026-12-22 정리). 끝난 일과 수치는 
 | HDD·NAS 읽기 제어 | NAS | `Unknown` 저장장치 동시 읽기 2~4로 시작해 적응 gate, gate 키를 스캔 루트 단위로, HDD 파일 단위 순차 읽기, 수동 상한. 지연 기반 상한(Gradient 계열) 비교 |
 | Level-1 실제 규모 | 2~3만 파일 | 상위 후보 경쟁으로 복사 후보가 빠지는지(IVF vs exact, `EXACT_MAX_WINDOWS` 74,000 유지 여부) |
 | GPU 디코드 손익분기 | 최신 NVIDIA·Intel VAAPI | `scripts/measure-decode-throughput.ps1`로 코덱별 GPU 처리량 > 같은 장비 CPU 동시 실행 처리량일 때만 사용. Linux NVDEC·Vulkan, HW 쪽 축소 후 다운로드, HW `-skip_frame noref` 적용 여부 포함 |
-| 학습 추론 GPU | Intel iGPU(OpenVINO)·NVIDIA | CPU 대비 처리량 ≥ 1.3×, 프레임별 cosine ≥ 0.99. OpenVINO 성능 힌트·모델 캐시·FP16은 장치별 기본값으로만 |
+| 학습 추론 GPU | Intel iGPU(OpenVINO)·NVIDIA·AMD iGPU | CPU 대비 처리량 ≥ 1.3×, 프레임별 cosine ≥ 0.99. OpenVINO 성능 힌트·모델 캐시·FP16은 장치별 기본값으로만. 2026-12-23 Radeon 780M: Windows ML 런타임(ORT 1.28.3) DirectML은 점검 제한(120초)에 걸려 DirectML 빌드 1.24.4로 교체, 그 런타임으로 점검 통과(2.5초). 남은 측정: 교체된 제품 빌드로 780M GPU 점검과 GPU ON/OFF 실제 분석 시간 |
 | 학습 분석 기본값 ON | 1만+ 파일, 2~4 GiB 메모리 제한 | IVF 정확도(새 오탐 0), 처음 검사 시간·피크 RSS, OOM 없음, 백필·취소 누락 0. CPU 전용 장비 배율이 3× 넘으면 기본 OFF + 1-클릭 제안 |
 | 흑백 전용 디코드 | `--enable-gray` FFmpeg 빌드 호스트 | 학습 OFF 디코드 단축 ≥ 5%, pHash 비트 동일, 빌드 재현성·고지문 |
 | NAS Docker | Unraid | 재분석, `vainfo`·VAAPI 디코드, PC↔NAS 지문 비교 |

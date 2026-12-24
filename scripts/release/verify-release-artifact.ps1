@@ -328,7 +328,10 @@ foreach ($notice in @('THIRD-PARTY-ONNXRUNTIME.txt', 'THIRD-PARTY-PRECISE-SCAN.t
 }
 $onnxManifest = Get-Content -LiteralPath (Join-Path (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path 'vendor/onnxruntime/MANIFEST.toml') -Raw
 $runtimeSections = if ($isWindowsTarget) {
-    @('onnxruntime.platforms.windows-x86_64.runtime')
+    @(
+        'onnxruntime.platforms.windows-x86_64.runtime',
+        'onnxruntime.platforms.windows-x86_64.directml'
+    )
 } else {
     @(
         'onnxruntime.platforms.linux-x86_64.runtime',
@@ -342,25 +345,35 @@ foreach ($section in $runtimeSections) {
     if ($extracts.Count -ne $hashes.Count) {
         throw "Archive section [$section] extract pin lists have different lengths."
     }
-    $nativePrefix = if ($isWindowsTarget) { 'runtimes/win-x64/native/' } else { 'runtimes/linux-x64/native/' }
+    $names = if ($block -match '(?m)^\s*extract_as\s*=') {
+        @(Get-ManifestArray $block 'extract_as')
+    } else {
+        @($extracts | ForEach-Object { [IO.Path]::GetFileName($_) })
+    }
+    if ($names.Count -ne $extracts.Count) {
+        throw "Archive section [$section] extract and extract_as have different lengths."
+    }
+    $nativePrefixes = if ($isWindowsTarget) { @('runtimes/win-x64/native/', 'bin/x64-win/') } else { @('runtimes/linux-x64/native/') }
     for ($i = 0; $i -lt $extracts.Count; $i++) {
         $entry = $extracts[$i]
-        if (-not $entry.StartsWith($nativePrefix) -or [IO.Path]::GetExtension($entry) -eq '.txt') {
+        if (-not @($nativePrefixes | Where-Object { $entry.StartsWith($_) }).Count -or [IO.Path]::GetExtension($entry) -eq '.txt') {
             continue
         }
-        $required = Join-Path $ExtractDir ([IO.Path]::GetFileName($entry))
+        $required = Join-Path $ExtractDir $names[$i]
         if (-not (Test-Path -LiteralPath $required)) {
-            throw "Pinned runtime asset '$([IO.Path]::GetFileName($entry))' missing from package archive!"
+            throw "Pinned runtime asset '$($names[$i])' missing from package archive!"
         }
         $actualHash = (Get-FileHash -LiteralPath $required -Algorithm SHA256).Hash.ToUpperInvariant()
         if ($actualHash -ne $hashes[$i].ToUpperInvariant()) {
-            throw "Pinned runtime asset '$([IO.Path]::GetFileName($entry))' checksum does not match the manifest."
+            throw "Pinned runtime asset '$($names[$i])' checksum does not match the manifest."
         }
     }
 }
 if ($isWindowsTarget) {
-    if (-not (Test-Path -LiteralPath (Join-Path $ExtractDir 'license.txt'))) {
-        throw "Windows ML license.txt missing from package archive!"
+    foreach ($notice in @('LICENSE-DIRECTML.txt', 'THIRD-PARTY-DIRECTML.txt')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $ExtractDir $notice))) {
+            throw "$notice missing from package archive!"
+        }
     }
 } elseif (-not (Test-Path -LiteralPath (Join-Path $ExtractDir 'THIRD-PARTY-OPENVINO.txt'))) {
     throw "THIRD-PARTY-OPENVINO.txt missing from package archive!"

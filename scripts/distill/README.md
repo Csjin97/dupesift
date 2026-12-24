@@ -208,6 +208,26 @@ audited video manifest while reproducing the Open Images preparation step, pass
 `--video-manifest D:\dupesift-distill\data\video-training.jsonl` to
 `prepare_data.py`.
 
+## CUDA training PC (one script)
+
+`scripts\distill\run_training_pc.ps1 -Stage all` runs, in order:
+1. venv setup with the CUDA torch wheel (cu130/cu129/cu128 index, sm_120 check) and `onnxruntime-gpu`; if the teacher ONNX is missing, it downloads the TorchScript teacher (SHA-checked) and runs `export_teacher.py`
+2. data: `fetch_manifest_data.py` rebuilds `D:\dupesift-distill\data` from the manifests' original sources. If the folder has no manifests, the stage extracts them from `scripts/distill/manifests/pilot-manifests-20261224.tar.xz`, which holds the original PC's manifests.
+   - Downloads come to about 48 GB: Open Images 4 GB, the DISC21 archive 7.3 GB, Commons videos 36 GB at 6 MiB/s.
+   - Each video is deleted after decoding.
+   - Rows whose source is gone are dropped from the manifest, which is kept as `*.orig.jsonl`.
+   - On the original PC, refetched files were pixel-identical to the originals.
+3. manifest row check (at most 5% missing)
+4. both teacher caches
+5. batch probe
+6. the Small 224 pilot, then export and the DISC21 evaluation
+
+Each stage can rerun alone with `-Stage setup|data|check|cache|probe|pilot` and resumes where it stopped. The log goes to `D:\dupesift-distill\runs\training-pc.log`, which ends with an `EXIT=` line. The result is collected in `D:\dupesift-distill\return\pilot-small-224.zip`: the ONNX model, the reports and the log, without checkpoints.
+
+## 0. Teacher ONNX
+
+Upstream publishes TorchScript only, and the old pinned ONNX mirror is gone. `python scripts\distill\export_teacher.py` re-exports `data/eval/models/sscd_disc_mixup.torchscript.pt` (from `scripts/fetch-eval-sources.ps1`) to `vendor/models/files/sscd_disc_mixup.onnx`. It checks the export against TorchScript (cosine 1.0000000). The re-export's SHA-256 is `E3E3825E…`, not the old `6CF786F4…`. The teacher cache keys on these bytes, so build a cache with the same export that will read it. Caches do not move between PCs, so each PC exports its own.
+
 ## 1. Teacher cache
 
 ```powershell

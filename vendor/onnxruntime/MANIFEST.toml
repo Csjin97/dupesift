@@ -1,31 +1,53 @@
 [onnxruntime]
-windows_version = "1.28.3"
+windows_version = "1.24.4"
 linux_version = "1.32.0"
 openvino_version = "1.8.1"
 
 # The platform-specific packages are loaded at run time by the `ort` crate (feature load-dynamic).
 # scripts/fetch-precise-assets.ps1 and the Docker asset stage verify the complete archives and every
 # extracted file listed below. The daemon logs a build-info warning if the wrong platform library is used.
+# `extract_as` (optional, same length as `extract`) renames staged files whose names would collide.
+#
+# Windows: the DirectML build of ONNX Runtime (2026-12-23). The Windows ML build (2.5.96, ORT 1.28.3)
+# ran the DirectML probe 60-170x slower on a Radeon 780M (docs/tech-debt.md, docs/plan.md 2a).
 
 [onnxruntime.platforms.windows-x86_64.runtime]
-source = "NuGet Microsoft.Windows.AI.MachineLearning"
-version = "2.5.96"
-license = "Microsoft Software License Terms - Microsoft Windows ML Runtime"
-url = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.ai.machinelearning/2.5.96/microsoft.windows.ai.machinelearning.2.5.96.nupkg"
-nupkg_sha256 = "35D6E84FEB4142E8CECAF36704FA3AB0FC8251D892850FB80E8341F7D09653A3"
+source = "NuGet Microsoft.ML.OnnxRuntime.DirectML"
+version = "1.24.4"
+license = "MIT"
+url = "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.directml/1.24.4/microsoft.ml.onnxruntime.directml.1.24.4.nupkg"
+nupkg_sha256 = "57E9F11B73437BEF7A309496135D4C1F96B1A8E9DDBA60013FA27BFC1D788681"
 extract = [
   "runtimes/win-x64/native/onnxruntime.dll",
-  "runtimes/win-x64/native/DirectML.dll",
-  "runtimes/win-x64/native/Microsoft.Windows.AI.MachineLearning.dll",
-  "license.txt",
+  "LICENSE",
   "ThirdPartyNotices.txt"
 ]
 extract_sha256 = [
-  "F4904F839C48216FA98C83847A9EB8DED25E3258105630CAD98916329A0538EF",
-  "82C6E345CC62A9D1E06874AAC4E3E1F990432A2BAEAE5888477933E26B2C0894",
-  "8205A572B36423860A7A584E67D6C4F2DD2ECE497AB8A3C82129C114FB6D7BE0",
-  "66395F8CB219087FAE2BD025010BD9076B736C14F03B48F20295471C0C376814",
+  "E7EEDEC6A6F26DC39DC948276A75EF6D2BEE3FFF944D874CEED0BBD3B97BFF40",
+  "C250D6278F0B47A6439FB7592B08B58A55EB9F535AA49A1DB63211C3F982B674",
   "FB0AF774B4D7CFFC5B9D046F2AAEADE2F37DF2F80ABF8033C95DFFFCC77A8866"
+]
+
+[onnxruntime.platforms.windows-x86_64.directml]
+source = "NuGet Microsoft.AI.DirectML"
+version = "1.15.4"
+license = "Microsoft Software License Terms - Microsoft DirectX Machine Learning (DirectML)"
+url = "https://api.nuget.org/v3-flatcontainer/microsoft.ai.directml/1.15.4/microsoft.ai.directml.1.15.4.nupkg"
+nupkg_sha256 = "4E7CB7DDCE8CF837A7A75DC029209B520CA0101470FCDF275C1F49736A3615B9"
+extract = [
+  "bin/x64-win/DirectML.dll",
+  "LICENSE.txt",
+  "ThirdPartyNotices.txt"
+]
+extract_as = [
+  "DirectML.dll",
+  "LICENSE-DIRECTML.txt",
+  "THIRD-PARTY-DIRECTML.txt"
+]
+extract_sha256 = [
+  "9C9E6D822561C6C41B90E6994B3E8857CF1D66DBFB1E0C4C799C7C89B4E92DA1",
+  "A05138E3A085FF60A44881EEDFA58DCCB03ECC1D7B1F6AE888418E8C2FEC4B8D",
+  "2C95795C13FF48A58B6ED916F37901C23D964B5D9D601AF422F17AD2172E7950"
 ]
 
 [onnxruntime.platforms.linux-x86_64.runtime]

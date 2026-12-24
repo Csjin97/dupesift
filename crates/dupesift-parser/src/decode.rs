@@ -27,6 +27,7 @@ impl CanonicalSampleDecode {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn used_seek(&self) -> bool {
         matches!(self, Self::Seek(_))

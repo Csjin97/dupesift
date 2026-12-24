@@ -41,8 +41,8 @@
 - **대규모 재스캔 최적화** — near 후보 인덱스는 SQLite에 유지하고, whole-file은 매칭 때마다 메모리에서 표본 키 색인을 만들며, 부분 클립은 메모리 LSH로 후보를 골라 변경 파일 중심으로 판정합니다. exact도 영향받은 해시 버킷만 다시 만듭니다.
 - **명확히 구분된 삭제 방식** — 기본값은 복원 가능한 OS 휴지통 이동이며, 별도 경고와 추가 확인을 거친 경우에만 영구 삭제를 수행합니다.
 - **FFmpeg 디코드** — 영상 디코드·썸네일·오디오는 핀된 FFmpeg 번들을 사용합니다. 컨테이너·비트스트림 메타데이터만 자체 파서로 읽습니다.
-- **오프라인 심층 분석** — 복사 탐지용 학습 모델(SSCD를 증류한 MobileNetV4 학생 모델, Apache-2.0)과 ONNX Runtime을 배포본에 함께 넣어 네트워크 없이 동작합니다(GPU 추론의 Windows ML 제조사 모듈만 예외로 내려받을 수 있음). 오디오 지문(FFmpeg Chromaprint)은 시각 후보를 보강할 뿐, 오디오만으로 중복을 정하지 않습니다. ONNX Runtime 텔레메트리는 꺼져 있습니다.
-- **GPU 추론(선택, 기본 꺼짐)** — 옵션의 **GPU 추론**을 켜면 심층 분석 추론에 GPU를 씁니다. 처음 쓸 때 별도 프로세스로 GPU 결과를 CPU와 비교하는 검사를 하고, 그동안과 검사 실패·분석 중 GPU 오류 때는 CPU로 분석하며 사유를 옵션·대시보드에 표시합니다. 영상 디코드의 **하드웨어 가속**과는 별개 설정입니다. Windows는 Windows ML(DirectML, Windows 11 24H2 이상은 제조사 전용 모듈), Linux·Docker는 Intel GPU(OpenVINO)를 지원합니다. NVIDIA·AMD Linux 지원은 추후 별도 배포판으로 제공합니다. 실제 GPU에서의 속도·정확도는 아직 측정 전입니다.
+- **오프라인 심층 분석** — 복사 탐지용 학습 모델(SSCD를 증류한 MobileNetV4 학생 모델, Apache-2.0)과 ONNX Runtime을 배포본에 함께 넣어 네트워크 없이 동작합니다. 오디오 지문(FFmpeg Chromaprint)은 시각 후보를 보강할 뿐, 오디오만으로 중복을 정하지 않습니다. ONNX Runtime 텔레메트리는 꺼져 있습니다.
+- **GPU 추론(선택, 기본 꺼짐)** — 옵션의 **GPU 추론**을 켜면 심층 분석 추론에 GPU를 씁니다. 처음 쓸 때 별도 프로세스로 GPU 결과를 CPU와 비교하는 검사를 하고, 그동안과 검사 실패·분석 중 GPU 오류 때는 CPU로 분석하며 사유를 옵션·대시보드에 표시합니다. 영상 디코드의 **하드웨어 가속**과는 별개 설정입니다. Windows는 DirectML(DirectX 12 GPU), Linux·Docker는 Intel GPU(OpenVINO)를 지원합니다. NVIDIA·AMD Linux 지원은 추후 별도 배포판으로 제공합니다. 실제 분석 전체에서의 GPU 이득은 아직 측정 전입니다.
 - **다시 나타난 영상 정리** — 이전에 삭제한 영상과 내용이 같은 파일이 다시 생기면 대시보드에 알리고, 목록에서 하나씩 또는 여러 개를 골라 한 번에 삭제할 수 있습니다.
 
 ## 동작 방식
@@ -157,7 +157,7 @@ FFmpeg 바이너리와 심층 분석 자산을 아직 받아둔 적이 없다면
 .\scripts\fetch-precise-assets.ps1
 ```
 
-`fetch-precise-assets.ps1`은 런타임(Windows: Windows ML, Linux: ONNX Runtime과 OpenVINO 플러그인)을 공식 NuGet 패키지에서 받고, 저장소에 포함된 모델·PCA 행렬의 SHA-256을 확인한다.
+`fetch-precise-assets.ps1`은 런타임(Windows: ONNX Runtime DirectML 빌드와 DirectML, Linux: ONNX Runtime과 OpenVINO 플러그인)을 공식 NuGet 패키지에서 받고, 저장소에 포함된 모델·PCA 행렬의 SHA-256을 확인한다.
 로컬 사본은 `-ModelFrom`·`-RuntimeFrom`·`-OpenVinoFrom`으로 준다.
 
 서버는 `DUPESIFT_FFMPEG_DIR`, 실행 파일 폴더, `PATH` 순으로 FFmpeg를 찾는다(못 찾으면 분석이 꺼진 Degraded 상태로 뜬다).
@@ -213,9 +213,8 @@ dupesift는 이전 제품(vidcull)의 데이터 폴더와 DB를 읽지 않는다
 절약 모드는 작업 사이에 최소 200ms를 쉰다. 실제 동시성은 디코더·저장장치별 안전 게이트에 의해 더 낮아질 수 있다. HDD나 NAS에서 다른 작업과 함께 사용할 때는 균형 또는 절약, 전용 SSD/NVMe에서 가장 빠르게 끝내려면 최대 성능이 적합하다.
 
 로컬 볼륨은 물리 디스크별로, NAS는 UNC 공유별로 읽기 동시성을 따로 조절한다. 심층 분석은 옵션 화면에서
-따로 일시정지할 수 있다. GPU 추론을 켜면 검사를 통과한 GPU를 이 순서로 시도한다: 제조사 전용 모듈(Windows 11
-24H2 이상의 Windows ML 인증 모듈, 처음 쓸 때 Microsoft에서 받을 수 있음 / Linux OpenVINO) → Windows DirectML →
-CPU. GPU를 쓰면 추출 세션은 1개다.
+따로 일시정지할 수 있다. GPU 추론을 켜면 검사를 통과한 GPU를 이 순서로 시도한다: Linux OpenVINO 또는 Windows
+DirectML → CPU. GPU를 쓰면 추출 세션은 1개다.
 
 ## 개발
 

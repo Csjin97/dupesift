@@ -83,28 +83,36 @@
           onclick={() => offset += DEFAULT_MAX_SEGMENTS}>{t("timeline.next")}</button>
       </div>
     {/if}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div
-      class="timeline__lanes"
-      style="height: {Math.max(1, lanes) * LANE_HEIGHT}px"
+      class="timeline__lanes-scroll"
+      role={Math.max(1, lanes) * LANE_HEIGHT > 240 ? "region" : undefined}
+      aria-label={Math.max(1, lanes) * LANE_HEIGHT > 240 ? headingLabel : undefined}
+      tabindex={Math.max(1, lanes) * LANE_HEIGHT > 240 ? 0 : undefined}
     >
-      {#each ticks as tick (tick.fraction)}
-        <span class="timeline__grid" style="left: {tick.fraction * 100}%"></span>
-      {/each}
-      {#each segments as seg, i (`${seg.clipFileId}:${seg.startMs}:${seg.endMs}:${i}`)}
-        <div
-          class="timeline__bar"
-          class:timeline__bar--intro-outro={seg.introOutro}
-          class:timeline__bar--active={selectedClipId === seg.clipFileId}
-          data-testid="overlap-bar"
-          style="
-            left: {seg.startFraction * 100}%;
-            width: {Math.max(0.6, (seg.endFraction - seg.startFraction) * 100)}%;
-            top: {seg.lane * LANE_HEIGHT}px;
-            opacity: {0.4 + seg.coverage * 0.6};
-          "
-          title={`${formatClipLabel(seg.clipFileId)} · ${formatDuration(seg.startMs)}–${formatDuration(seg.endMs)} · ${t("timeline.match_rate", { percent: Math.round(seg.coverage * 100) })}${seg.introOutro ? t("timeline.intro_outro_suspect_suffix") : ""}`}
-        ></div>
-      {/each}
+      <div
+        class="timeline__lanes"
+        style="height: {Math.max(1, lanes) * LANE_HEIGHT}px"
+      >
+        {#each ticks as tick (tick.fraction)}
+          <span class="timeline__grid" style="left: {tick.fraction * 100}%"></span>
+        {/each}
+        {#each segments as seg, i (`${seg.clipFileId}:${seg.startMs}:${seg.endMs}:${i}`)}
+          <div
+            class="timeline__bar"
+            class:timeline__bar--intro-outro={seg.introOutro}
+            class:timeline__bar--active={selectedClipId === seg.clipFileId}
+            data-testid="overlap-bar"
+            style="
+              left: {seg.startFraction * 100}%;
+              width: {Math.max(0.6, (seg.endFraction - seg.startFraction) * 100)}%;
+              top: {seg.lane * LANE_HEIGHT}px;
+              opacity: {0.4 + seg.coverage * 0.6};
+            "
+            title={`${formatClipLabel(seg.clipFileId)} · ${formatDuration(seg.startMs)}–${formatDuration(seg.endMs)} · ${t("timeline.match_rate", { percent: Math.round(seg.coverage * 100) })}${seg.introOutro ? t("timeline.intro_outro_suspect_suffix") : ""}`}
+          ></div>
+        {/each}
+      </div>
     </div>
 
     <div class="timeline__ruler">
@@ -134,7 +142,12 @@
         >
       {/snippet}
 
-      <ul class="timeline__list" aria-label={t("timeline.overlaps_list_aria")}>
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <ul
+        class="timeline__list"
+        aria-label={t("timeline.overlaps_list_aria")}
+        tabindex={!onselectclip && pageRows.length > 6 ? 0 : undefined}
+      >
         {#each pageRows as seg, i (`${seg.clipFileId}:${seg.startMs}:${seg.endMs}:${i}`)}
           <li class="timeline__list-item" data-testid="overlap-range">
             {#if onselectclip}
@@ -197,12 +210,17 @@
     color: var(--color-muted);
     font-size: var(--type-caption-size);
   }
-  .timeline__lanes {
-    position: relative;
-    width: 100%;
+  .timeline__lanes-scroll {
+    max-height: min(240px, 35dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     background: var(--color-canvas-soft);
     border: 1px solid var(--color-hairline);
     border-radius: var(--radius-sm);
+  }
+  .timeline__lanes {
+    position: relative;
+    width: 100%;
     overflow: hidden;
   }
   .timeline__grid {
@@ -266,10 +284,14 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-xxs);
+    max-height: min(240px, 32dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .timeline__list-item {
     display: flex;
     flex-wrap: wrap;
+    flex-shrink: 0;
     align-items: baseline;
     gap: 2px var(--space-xs);
     font-size: var(--type-caption-size);
@@ -282,6 +304,8 @@
     align-items: baseline;
     gap: 2px var(--space-xs);
     width: 100%;
+    min-width: 0;
+    max-width: 100%;
     padding: var(--space-xxxs) var(--space-xxs);
     margin: 0;
     background: transparent;

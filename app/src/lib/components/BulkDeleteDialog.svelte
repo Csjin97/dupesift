@@ -416,7 +416,12 @@
             {/if}
           </div>
           {#if !excludeConflicts}
-            <ul>
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <ul
+              class="dlg__conflict-list"
+              tabindex="0"
+              aria-label={t("bulk_dialog.conflict_warn", { count: formatNumber(allDeleteConflicts.length) })}
+            >
               {#each allDeleteConflicts as conflict (conflict.fileId)}
                 <li translate="no">
                   {t("bulk_dialog.conflict_item", { name: fileName(conflict.path), groups: conflict.memberships.filter((m) => m.isBest).map((m) => m.groupId).join(", #") })}
@@ -469,12 +474,16 @@
 <style>
   .dlg__controls-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
     gap: var(--space-xs);
     align-items: end;
+    flex-shrink: 0;
   }
   .dlg__policy-hint {
     margin: 0;
+    flex-shrink: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     padding: 6px 10px;
     border-radius: var(--radius-md);
     background: var(--color-info-bg);
@@ -487,6 +496,7 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
+    flex-shrink: 0;
     gap: var(--space-xs);
   }
   .dlg__reclaim-actions {
@@ -507,6 +517,9 @@
   }
   .dlg__progress {
     margin: 0;
+    flex-shrink: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     color: var(--color-muted);
@@ -520,6 +533,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-shrink: 0;
     gap: var(--space-xs);
     flex-wrap: wrap;
   }
@@ -535,13 +549,22 @@
     color: var(--color-body);
   }
   .dlg__bulk-preview {
-    max-height: 240px;
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: min(240px, 40dvh);
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: var(--space-xxs);
     background: var(--color-canvas-soft);
     border: 1px solid var(--color-hairline);
     border-radius: var(--radius-lg);
+  }
+  .dlg__conflict-list {
+    margin: var(--space-xxs) 0 0;
+    padding-left: 1.25rem;
+    max-height: min(160px, 28dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .dlg__bulk-groups {
     list-style: none;

@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   setReviewDecision: vi.fn(),
   clearReviewDecision: vi.fn(),
   clusterTabCounts: vi.fn(),
+  clusterChanges: vi.fn(),
   bulkSetReviewDecision: vi.fn(),
   bulkClearReviewDecision: vi.fn(),
   reviewPairDecisions: vi.fn(),
@@ -2001,5 +2002,162 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     expect(mocks.setReviewDecision).not.toHaveBeenCalled();
     expect(mocks.bulkSetReviewDecision.mock.calls[0][1]).toBe("hold");
     expect(mocks.bulkSetReviewDecision.mock.calls[0][0]).toHaveLength(2);
+  });
+
+  it("전체 로드 상태에서 판단 뒤 델타가 적용되면 listPrefix 전체 재조회와 countClusters 없이 다음 묶음으로 이동한다", async () => {
+    const cluster3 = makeCluster(3);
+    mocks.countClusters.mockResolvedValue(3);
+    mocks.listClusters.mockImplementation(async (q?: { onView?: (v: { token: string; revision: number; total: number }) => void }) => {
+      q?.onView?.({ token: "tok-1", revision: 1, total: 3 });
+      return [cluster1, cluster2, cluster3];
+    });
+    mocks.setReviewDecision.mockResolvedValue(undefined);
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="3"]')).not.toBeNull());
+
+    // j로 첫 묶음 선택
+    await fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"].card--selected')).not.toBeNull());
+    await waitFor(() => expect(screen.getByTestId("compare-delete-trigger")).toBeInTheDocument());
+
+    mocks.listClusters.mockClear();
+    mocks.countClusters.mockClear();
+    mocks.clusterTabCounts.mockClear();
+    mocks.clusterChanges.mockClear();
+    mocks.progress.mockClear();
+
+    const rev2Snapshot: ProgressSnapshot = {
+      pending: 0,
+      running: 0,
+      done: 3,
+      failed: 0,
+      runState: "idle",
+      groupsRevision: 2,
+    };
+    mocks.progress.mockResolvedValueOnce(rev2Snapshot);
+    mocks.clusterChanges.mockResolvedValueOnce({
+      kind: "delta",
+      base: "tok-1",
+      token: "tok-2",
+      revision: 2,
+      total: 2,
+      counts: { all: 2, exact: 2, veryLikely: 0, possible: 0, unreviewed: 2, hold: 0, done: 1 },
+      removed: [1],
+      upserts: [],
+    });
+
+    // 1차 판단(keep_both): 델타 적용 -> listClusters / countClusters / clusterTabCounts 미호출, cluster2 자동 선택
+    await fireEvent.keyDown(window, { key: "1" });
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="2"].card--selected')).not.toBeNull());
+    expect(mocks.progress).toHaveBeenCalledTimes(1);
+    expect(mocks.clusterChanges).toHaveBeenCalledTimes(1);
+    expect(mocks.clusterChanges).toHaveBeenCalledWith(
+      expect.objectContaining({ review: "UNREVIEWED" }),
+      "tok-1",
+    );
+    expect(mocks.progress.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.clusterChanges.mock.invocationCallOrder[0],
+    );
+    expect(mocks.listClusters).not.toHaveBeenCalled();
+    expect(mocks.countClusters).not.toHaveBeenCalled();
+    expect(mocks.clusterTabCounts).not.toHaveBeenCalled();
+
+    // 연속 2차 판단: 새 토큰(tok-2)으로 델타 연쇄 적용 -> cluster3 자동 선택
+    const rev3Snapshot: ProgressSnapshot = { ...rev2Snapshot, groupsRevision: 3 };
+    mocks.progress.mockResolvedValueOnce(rev3Snapshot);
+    mocks.clusterChanges.mockResolvedValueOnce({
+      kind: "delta",
+      base: "tok-2",
+      token: "tok-3",
+      revision: 3,
+      total: 1,
+      counts: { all: 1, exact: 1, veryLikely: 0, possible: 0, unreviewed: 1, hold: 0, done: 2 },
+      removed: [2],
+      upserts: [],
+    });
+
+    await fireEvent.keyDown(window, { key: "1" });
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="2"]')).toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="3"].card--selected')).not.toBeNull());
+    expect(mocks.clusterChanges).toHaveBeenCalledTimes(2);
+    expect(mocks.clusterChanges).toHaveBeenLastCalledWith(
+      expect.objectContaining({ review: "UNREVIEWED" }),
+      "tok-2",
+    );
+    expect(mocks.listClusters).not.toHaveBeenCalled();
+    expect(mocks.countClusters).not.toHaveBeenCalled();
+
+    // 같은 리비전(3) 폴링이 와도 다시 조회하지 않는다.
+    await pushSnapshot({ ...rev3Snapshot, done: 4 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mocks.listClusters).not.toHaveBeenCalled();
+    expect(mocks.clusterChanges).toHaveBeenCalledTimes(2);
+  });
+
+  it("델타가 reset되거나 실패하면 listPrefix 전체 재조회로 떨어지고, view.total 유무에 따라 countClusters를 호출한다", async () => {
+    mocks.countClusters.mockResolvedValue(2);
+    mocks.listClusters.mockImplementation(async (q?: { onView?: (v: { token: string; revision: number; total: number }) => void }) => {
+      q?.onView?.({ token: "tok-1", revision: 1, total: 2 });
+      return [cluster1, cluster2];
+    });
+    mocks.setReviewDecision.mockResolvedValue(undefined);
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="2"]')).not.toBeNull());
+    await fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() => expect(screen.getByTestId("compare-delete-trigger")).toBeInTheDocument());
+
+    // 1) delta reset -> listPrefix 폴백 (view.total 포함 -> countClusters 미호출)
+    mocks.listClusters.mockClear();
+    mocks.countClusters.mockClear();
+    mocks.clusterChanges.mockClear();
+    mocks.progress.mockResolvedValueOnce({
+      pending: 0,
+      running: 0,
+      done: 2,
+      failed: 0,
+      runState: "idle",
+      groupsRevision: 2,
+    });
+    mocks.clusterChanges.mockResolvedValueOnce({ kind: "reset" });
+    mocks.listClusters.mockImplementationOnce(async (q?: { onView?: (v: { token: string; revision: number; total: number }) => void }) => {
+      q?.onView?.({ token: "tok-2", revision: 2, total: 1 });
+      return [cluster2];
+    });
+
+    await fireEvent.keyDown(window, { key: "1" });
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="2"].card--selected')).not.toBeNull());
+    expect(mocks.clusterChanges).toHaveBeenCalledTimes(1);
+    expect(mocks.listClusters).toHaveBeenCalledTimes(1);
+    expect(mocks.countClusters).not.toHaveBeenCalled();
+
+    // 2) delta 오류 -> listPrefix 폴백 (view 없음 -> countClusters 호출)
+    mocks.listClusters.mockClear();
+    mocks.countClusters.mockClear();
+    mocks.clusterChanges.mockClear();
+    mocks.progress.mockResolvedValueOnce({
+      pending: 0,
+      running: 0,
+      done: 2,
+      failed: 0,
+      runState: "idle",
+      groupsRevision: 3,
+    });
+    mocks.clusterChanges.mockRejectedValueOnce(new Error("delta unavailable"));
+    mocks.listClusters.mockResolvedValueOnce([]);
+    mocks.countClusters.mockResolvedValueOnce(0);
+
+    await fireEvent.keyDown(window, { key: "1" });
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="2"]')).toBeNull());
+    expect(mocks.clusterChanges).toHaveBeenCalledTimes(1);
+    expect(mocks.clusterChanges).toHaveBeenCalledWith(
+      expect.objectContaining({ review: "UNREVIEWED" }),
+      "tok-2",
+    );
+    expect(mocks.listClusters).toHaveBeenCalledTimes(1);
+    expect(mocks.countClusters).toHaveBeenCalledTimes(1);
   });
 });

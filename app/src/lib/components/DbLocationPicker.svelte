@@ -96,7 +96,7 @@
   form { display: grid; gap: var(--space-sm); }
   input { min-width: 0; font-family: var(--font-mono); }
   .db-location__actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
-  .db-location__current, .db-location__path { overflow-wrap: anywhere; }
+  .db-location__current, .db-location__path, .db-location__result, .db-location__error { min-width: 0; overflow-wrap: anywhere; }
   .db-location__path { display: block; font-family: var(--font-mono); color: var(--color-muted); }
   .db-location__result--blocked, .db-location__error { color: var(--color-warning-text); }
 </style>

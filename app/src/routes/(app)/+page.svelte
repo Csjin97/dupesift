@@ -1073,20 +1073,54 @@
     const requestedFilter = viewKey();
     const requestedTrust = trustArg();
     const requestedReview = review;
+    const requestedReviewArg = reviewArg(requestedReview);
+    const args = listArgs();
+    const stale = () => generation !== groupLoadGeneration || requestedFilter !== viewKey();
     relistInFlight += 1;
     try {
       // 판단·삭제가 올린 groups_revision을 목록보다 먼저 받는다. 이 조회가 끝난 뒤 받는 목록은 그 리비전
       // 이상을 반영하므로, 다음 폴링이 같은 변경으로 목록·탭 집계를 다시 받지 않는다. 그 뒤에 생긴 변경은
       // 더 큰 리비전으로 잡힌다. 조회가 실패하면 이전 리비전이 남아 다음 폴링이 한 번 더 받는다(안전한 쪽).
       await progressStore.refreshAfterControl(false);
-      if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return false;
+      if (stale()) return false;
       const requestedRevision = progressSnapshot?.groupsRevision ?? null;
-      const [nextTotal, nextClusters] = await Promise.all([
-        dataSource.countClusters(requestedTrust, reviewArg(requestedReview), listArgs().search),
-        listPrefix(requestedTrust, requestedReview, refreshLimit(PAGE_SIZE, clusters.length)),
-      ]);
-      if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return false;
-      total = nextClusters.view?.total ?? nextTotal;
+      const baseline = serverWindow;
+      let nextClusters: ClusterWindow | null = null;
+      let counts: ClusterTabCounts | undefined;
+      if (baseline?.view && requestedReviewArg !== undefined) {
+        try {
+          const change = await dataSource.clusterChanges(
+            { trust: requestedTrust, review: requestedReviewArg, ...args },
+            baseline.view.token,
+          );
+          if (stale()) return false;
+          if (baseline === serverWindow) {
+            nextClusters = applyClusterChanges(baseline, change);
+            if (nextClusters && change.kind === "delta") counts = change.counts;
+          }
+        } catch {
+          // Lost response, invalid payload or reset: retry via the full prefix below.
+        }
+      }
+      if (stale()) return false;
+      let nextTotal: number;
+      if (!nextClusters) {
+        nextClusters = await listPrefix(
+          requestedTrust,
+          requestedReview,
+          refreshLimit(PAGE_SIZE, baseline?.rows.length ?? clusters.length),
+        );
+        if (stale()) return false;
+        if (nextClusters.view !== undefined) {
+          nextTotal = nextClusters.view.total;
+        } else {
+          nextTotal = await dataSource.countClusters(requestedTrust, requestedReviewArg, args.search);
+          if (stale()) return false;
+        }
+      } else {
+        nextTotal = nextClusters.view?.total ?? nextClusters.rows.length;
+      }
+      total = nextTotal;
       replaceClusters(nextClusters.rows, generation);
       rememberWindow(nextClusters, clusters);
       pendingNew = 0;
@@ -1094,7 +1128,12 @@
       pruneBulkSelection(nextClusters.rows);
       lastGroupsRevision = nextClusters.view?.revision ?? requestedRevision;
       clearCrossGroupConflictsCache();
-      void refreshTabCounts(filter, review);
+      if (counts) {
+        tabCountRequestId++;
+        applyTabCounts(counts);
+      } else {
+        void refreshTabCounts(filter, review);
+      }
       return true;
     } finally {
       relistInFlight -= 1;
@@ -2736,12 +2775,19 @@
       display: inline;
     }
   }
+  .review__list > :global(.intro-outro-bar) {
+    flex-shrink: 0;
+  }
   .review__header {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
+    flex-shrink: 0;
     gap: var(--space-xxs);
     padding: clamp(10px, 2cqi, var(--space-xs)) clamp(var(--space-xs), 3cqi, var(--space-sm)) 6px;
+  }
+  .review__header > div {
+    min-width: 0;
   }
   .review__subtitle {
     margin: 2px 0 0;
@@ -2752,6 +2798,7 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
+    flex-shrink: 0;
     gap: 4px 8px;
     padding: 0 clamp(var(--space-xs), 3cqi, var(--space-sm)) 10px;
     border-bottom: 1px solid var(--color-hairline);
@@ -2811,6 +2858,7 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
+    flex-shrink: 0;
     gap: 6px var(--space-xxs);
     padding: var(--space-xxs) clamp(var(--space-xs), 3cqi, var(--space-sm));
     border-bottom: 1px solid var(--color-hairline);
@@ -3033,12 +3081,19 @@
     margin-right: auto;
   }
   .review__scroll {
-    flex: 1;
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0%;
     /* 머리(제목·탭·검색)가 세로 공간을 거의 다 차지하는 작은 폰에서도 카드 한 장은 보이게 하고,
-       모자라면 .review__list 전체가 스크롤된다(아래 overflow-y). 넉넉한 화면에서는 영향이 없다. */
-    min-height: 160px;
+       모자라면 .review__list 전체가 스크롤된다(위 overflow-y). 넉넉한 화면에서는 영향이 없다. */
+    min-height: 200px;
     padding: var(--space-xs) clamp(var(--space-xs), 3.2cqi, var(--space-md)) max(var(--space-md), env(safe-area-inset-bottom, 0px));
     transition: opacity 0s;
+  }
+  .review__scroll > :global(.vlist) {
+    flex: 1 1 0%;
+    height: auto;
+    min-height: 148px;
   }
   /* The old tab's cards stay until the new list arrives; dim them after a short delay so a fast
      switch does not flicker, and `inert` keeps them from being opened meanwhile. */
@@ -3096,6 +3151,7 @@
   .review__error {
     display: flex;
     flex-wrap: wrap;
+    flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-xs);
@@ -3109,6 +3165,8 @@
   }
   .review__error p {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .empty {
     display: flex;
@@ -3149,6 +3207,7 @@
   .undo-banner {
     display: flex;
     flex-wrap: wrap;
+    flex-shrink: 0;
     align-items: center;
     gap: var(--space-xxs) var(--space-xs);
     padding: var(--space-xxs) clamp(var(--space-xs), 3.2cqi, var(--space-md));
@@ -3163,6 +3222,7 @@
   .undo-banner__detail {
     flex: 1;
     min-width: 0;
+    overflow-wrap: anywhere;
   }
   .undo-banner__action,
   .undo-banner__close {
@@ -3231,6 +3291,7 @@
     }
   }
   .review__scroll--bulk {
+    min-height: 260px;
     padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
     scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px));
   }

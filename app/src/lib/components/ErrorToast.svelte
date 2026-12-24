@@ -157,7 +157,10 @@
   .toast {
     display: flex;
     flex-wrap: wrap;
+    flex-shrink: 0;
     align-items: flex-start;
+    min-width: 0;
+    max-width: 100%;
     gap: var(--space-xxs) var(--space-xs);
     padding: var(--space-xs) clamp(var(--space-xs), 3vw, var(--space-sm));
     background: var(--color-canvas-elevated);

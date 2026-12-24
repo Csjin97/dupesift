@@ -111,7 +111,7 @@
 
       {#if folderPickerStore.basePath}
         <div class="fpm-badge-bar">
-          <span class="fpm-badge">
+          <span class="fpm-badge" title={folderPickerStore.basePath}>
             {t("folder_picker.root_badge", { path: "" })}<code translate="no" title={folderPickerStore.basePath}>{folderPickerStore.basePath}</code>
           </span>
         </div>
@@ -227,9 +227,14 @@
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
+    flex-shrink: 0;
     gap: var(--space-xxs);
     padding: clamp(12px, 3vw, 16px) clamp(12px, 3.5vw, 20px) 12px;
     border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .fpm-header > div {
+    min-width: 0;
   }
 
   .fpm-title {
@@ -277,6 +282,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    flex-shrink: 0;
     gap: var(--space-xxs);
     padding: 12px clamp(12px, 3.5vw, 20px) 6px;
   }
@@ -296,11 +302,17 @@
   }
 
   .fpm-badge-bar {
+    flex-shrink: 0;
+    min-width: 0;
     padding: 0 clamp(12px, 3.5vw, 20px) 8px;
   }
 
   .fpm-badge {
-    display: inline-block;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
     max-width: 100%;
     font-size: var(--type-caption-uppercase-size);
     color: var(--color-muted-soft);
@@ -317,7 +329,8 @@
   }
 
   .fpm-body {
-    flex: 1;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     background: var(--color-canvas);
@@ -411,6 +424,19 @@
     color: var(--color-warning-text);
   }
 
+  .fpm-state--error p {
+    margin: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .fpm-state--error .btn {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+
   .fpm-state--empty .fpm-hint {
     font-size: var(--type-caption-size);
     color: var(--color-muted-soft);
@@ -441,9 +467,19 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-shrink: 0;
     gap: 12px;
     padding: 14px clamp(12px, 3.5vw, 20px) max(14px, env(safe-area-inset-bottom, 0px));
     background: var(--color-canvas-soft);
+  }
+
+  @media (max-height: 520px) {
+    :global(dialog.dlg__content.fpm-modal) {
+      overflow-y: auto;
+    }
+    .fpm-body {
+      min-height: 120px;
+    }
   }
 
   @media (max-width: 720px) {

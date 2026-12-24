@@ -25,9 +25,11 @@ mod whole_index;
 
 pub use analysis_state::{AnalysisStateRepo, MissingAnalysis};
 pub use daemon_settings::DaemonSettingsRepo;
+#[cfg(any(test, feature = "test-support"))]
+pub use delete_journal::NewDeleteBatch;
 pub use delete_journal::{
     BatchFileRole, DeleteBatch, DeleteBatchFile, DeleteBatchKind, DeleteBatchLinkKind,
-    DeleteBatchMode, DeleteJournalRepo, NewDeleteBatch,
+    DeleteBatchMode, DeleteJournalRepo,
 };
 pub use duplicate_groups::{DuplicateGroup, DuplicateGroupsRepo, GroupMemberRecord, TrustLevel};
 pub use files::{

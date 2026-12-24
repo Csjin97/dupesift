@@ -1,11 +1,11 @@
 dupesift — 제3자 라이선스 고지 (THIRD-PARTY NOTICES)
 ============================================================================
 
-Source-Lock-SHA256: Cargo.lock=ded8409b0d38ceee038ba247c597e6a0774324b60b9d503c05a260b606be0a77
+Source-Lock-SHA256: Cargo.lock=f9737902b48efc49356e22bcae11271aa560b18c5b4020732bd2b051713b7715
 Source-Lock-SHA256: app/package-lock.json(production)=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 Source-Manifest-SHA256: vendor/ffmpeg/MANIFEST.toml=d0b9f5b55fc2fdcd087ba13219d1e727c0f96c2affed09145f2ec071f1f47954
 Source-Manifest-SHA256: vendor/models/MANIFEST.toml=07695569aaf56e8e3e7ebbc02c287007b883ad198b8b7df9d47d63f37ade5291
-Source-Manifest-SHA256: vendor/onnxruntime/MANIFEST.toml=364cbff989cc1d56320a0e16ae7dfb4ee882f6770d82988f114fa86036ad583b
+Source-Manifest-SHA256: vendor/onnxruntime/MANIFEST.toml=0e5cff04b930a0df464242064b3eedde4da87a5672b91e2eb59ace86e1e68592
 
 dupesift 본체는 MIT 라이선스입니다.
 아래는 dupesift이 사용하는 제3자 구성요소의 저작권·라이선스 고지입니다(출처 표기
@@ -29,9 +29,9 @@ FFmpeg (ffmpeg / ffprobe, Windows 공유 libav: avcodec·avformat·avutil·swsca
 ONNX Runtime (onnxruntime 공유 라이브러리) — MIT. Copyright (c) Microsoft Corporation.
   dupesift는 실행 시 이 라이브러리를 동적으로 불러온다(ort crate, load-dynamic).
   ONNX Runtime의 제3자 고지는 THIRD-PARTY-ONNXRUNTIME.txt로 함께 배포한다.
-  Windows 배포물의 ONNX Runtime은 Windows ML 런타임(Microsoft.Windows.AI.MachineLearning)으로
-  배포되며 MIT가 아니라 그 패키지의 Microsoft 소프트웨어 사용 조건(license.txt, 함께 배포)을
-  따른다. DirectML 및 실행 공급자 카탈로그도 이 런타임에 포함된다.
+  Windows 배포물은 ONNX Runtime DirectML 빌드(Microsoft.ML.OnnxRuntime.DirectML, MIT)를 쓴다.
+  함께 배포하는 DirectML.dll(Microsoft.AI.DirectML)은 MIT가 아니라 Microsoft DirectML 소프트웨어
+  사용 조건(LICENSE-DIRECTML.txt)을 따르며, 그 제3자 고지는 THIRD-PARTY-DIRECTML.txt다.
   Linux는 OpenVINO 1.8.1 실행 공급자 플러그인과 런타임 라이브러리를 함께 사용한다.
   OpenVINO 제3자 고지는 THIRD-PARTY-OPENVINO.txt로 함께 배포한다.
   소스: https://github.com/microsoft/onnxruntime

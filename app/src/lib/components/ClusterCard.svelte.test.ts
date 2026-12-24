@@ -152,6 +152,25 @@ describe("ClusterCard intro/outro suspicion badge", () => {
     expect(sub?.getAttribute("title")).toBe("부분 겹침 · 직접 비교 필요");
   });
 
+  it("exposes full badge labels via title attributes when narrow cards truncate badges", () => {
+    const { container } = render(ClusterCard, {
+      props: {
+        cluster: {
+          ...mixed,
+          introOutro: true,
+          learnedGrades: [{ fileA: 1, fileB: 2, grade: "NEEDS_REVIEW" }],
+        },
+      },
+    });
+    expect(screen.getByTestId("cluster-learned-grade")).toHaveAttribute("title", "심층 분석 · 검토 필요");
+    expect(screen.getByTestId("cluster-intro-outro-badge")).toHaveAttribute("title", "인트로/아웃트로 의심");
+    const trustBadges = Array.from(container.querySelectorAll<HTMLElement>(".card__badges .badge:not(.badge--learned)"));
+    expect(trustBadges.length).toBeGreaterThan(0);
+    for (const badge of trustBadges) {
+      expect(badge.getAttribute("title")).toBeTruthy();
+    }
+  });
+
   it("U-M-08: does not nest block <div> elements inside the card <button>", () => {
     const { container } = render(ClusterCard, { props: { cluster: possibleCluster(false) } });
     const btn = container.querySelector("button.card");

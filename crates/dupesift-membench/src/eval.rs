@@ -6,6 +6,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub mod hard_neg;
+pub mod mixed_aspect;
 pub mod real;
 pub mod series;
 

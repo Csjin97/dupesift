@@ -513,3 +513,113 @@ it("turns the failed tile into an interactive button when failed > 0 that expand
   expect(scrollSpy).toHaveBeenCalledTimes(1);
   expect(tileBtn).toHaveAttribute("aria-expanded", "true");
 });
+
+it("refreshes folderStats once on initial render, skips unchanged polls, and refreshes when groupsRevision, done, or failed changes", async () => {
+  let now = 3_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const push = async (overrides: Partial<ProgressSnapshot> = {}) => {
+    mocks.progress.mockResolvedValueOnce({
+      pending: 0,
+      running: 0,
+      done: 2,
+      failed: 0,
+      groupsRevision: 1,
+      runState: "idle",
+      ...overrides,
+    } satisfies ProgressSnapshot);
+    await progressStore.refresh();
+  };
+
+  await push();
+  render(Dashboard);
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(1));
+
+  // Same groupsRevision/done/failed must not refetch folderStats even after the 10s interval elapses.
+  now += 15_000;
+  await push();
+  now += 15_000;
+  await push();
+  expect(mocks.folderStats).toHaveBeenCalledTimes(1);
+
+  // Changing done after the minimum interval refetches once.
+  now += 15_000;
+  await push({ done: 3 });
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(2));
+
+  // Changing done within the minimum interval is throttled until 10s elapses.
+  now += 3_000;
+  await push({ done: 4 });
+  expect(mocks.folderStats).toHaveBeenCalledTimes(2);
+  now += 8_000;
+  await push({ done: 4 });
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(3));
+
+  // Changing failed refetches after the minimum interval.
+  now += 15_000;
+  await push({ done: 4, failed: 1 });
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(4));
+
+  // Changing groupsRevision refetches after the minimum interval.
+  now += 15_000;
+  await push({ done: 4, failed: 1, groupsRevision: 2 });
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(5));
+
+  // Subsequent unchanged polls do not refetch.
+  now += 15_000;
+  await push({ done: 4, failed: 1, groupsRevision: 2 });
+  expect(mocks.folderStats).toHaveBeenCalledTimes(5);
+});
+
+it("refreshes folderStats when scan discovery or pass completion fields change even if groupsRevision, done, and failed stay unchanged", async () => {
+  let now = 4_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const base: ProgressSnapshot = {
+    pending: 0,
+    running: 0,
+    done: 2,
+    failed: 0,
+    groupsRevision: 1,
+    runState: "idle",
+    folderScanning: false,
+    scanDiscovered: 2,
+    lastPassFinishedAt: 1_700_000_000,
+  };
+  const push = async (overrides: Partial<ProgressSnapshot> = {}) => {
+    mocks.progress.mockResolvedValueOnce({ ...base, ...overrides });
+    await progressStore.refresh();
+  };
+
+  await push();
+  render(Dashboard);
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(1));
+
+  // Unchanged snapshot does not refetch.
+  now += 15_000;
+  await push();
+  expect(mocks.folderStats).toHaveBeenCalledTimes(1);
+
+  // Changing scanDiscovered refetches with groupsRevision/done/failed unchanged.
+  now += 15_000;
+  await push({ scanDiscovered: 5 });
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(2));
+
+  // Changing pending refetches with groupsRevision/done/failed unchanged.
+  now += 15_000;
+  await push({ scanDiscovered: 5, pending: 3 });
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(3));
+
+  // Changing folderScanning refetches with groupsRevision/done/failed unchanged.
+  now += 15_000;
+  await push({ scanDiscovered: 5, pending: 3, folderScanning: true });
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(4));
+
+  // Changing lastPassFinishedAt (e.g. no-change rescan finishing) refetches.
+  now += 15_000;
+  await push({ scanDiscovered: 5, pending: 3, folderScanning: true, lastPassFinishedAt: 1_700_000_060 });
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(5));
+
+  // All fields unchanged -> no refetch.
+  now += 15_000;
+  await push({ scanDiscovered: 5, pending: 3, folderScanning: true, lastPassFinishedAt: 1_700_000_060 });
+  expect(mocks.folderStats).toHaveBeenCalledTimes(5);
+});

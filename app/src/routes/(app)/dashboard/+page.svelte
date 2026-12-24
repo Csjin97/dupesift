@@ -114,6 +114,7 @@
   let lastReclaimableMs = 0;
   let lastRedownloadsMs = 0;
   let prevRevision: number | null = null;
+  let prevFolderStatsKey: string | null = null;
   let previousFailedCount: number | null = null;
   let lastProcessedSnapshot: ProgressSnapshot | null = null;
   let skippedBreakdownOpen = $state(false);
@@ -354,6 +355,18 @@
     }
   }
 
+  function folderStatsKeyFor(s: ProgressSnapshot): string {
+    return [
+      s.groupsRevision ?? "null",
+      s.done,
+      s.failed,
+      s.pending,
+      s.folderScanning ?? "null",
+      s.scanDiscovered ?? "null",
+      s.lastPassFinishedAt ?? "null",
+    ].join(":");
+  }
+
   function processSnapshot(next: ProgressSnapshot): void {
     if (next === lastProcessedSnapshot) return;
     const failedCountChanged = !failedTasksLoaded || next.failed !== previousFailedCount;
@@ -379,11 +392,18 @@
     eta = etaEstimator.displayEta();
     stalled = isDrainStalled(samples);
 
-    if (nowMs - lastFolderStatsMs >= AUXILIARY_STATS_MIN_INTERVAL_MS) {
+    const folderStatsKey = folderStatsKeyFor(next);
+    if (
+      folderStatsKey !== prevFolderStatsKey &&
+      nowMs - lastFolderStatsMs >= AUXILIARY_STATS_MIN_INTERVAL_MS
+    ) {
       lastFolderStatsMs = nowMs;
       const requestId = ++folderStatsRequestId;
       void dataSource.folderStats().then((value) => {
-        if (requestId === folderStatsRequestId) folders = value;
+        if (requestId === folderStatsRequestId) {
+          folders = value;
+          prevFolderStatsKey = folderStatsKey;
+        }
       })
         .catch((err) => {
           if (requestId === folderStatsRequestId) {
@@ -439,6 +459,8 @@
     if (refreshing) return;
     refreshing = true;
     lastFolderStatsMs = 0;
+    prevFolderStatsKey = null;
+    folderStatsRequestId += 1;
     lastReclaimableMs = 0;
     prevRevision = null;
     try {
@@ -466,6 +488,8 @@
       scanFolderCount = updated.scanFolders.length;
       folderActionMessage = t("dashboard.folder_added_msg", { path: picked });
       lastFolderStatsMs = 0;
+      prevFolderStatsKey = null;
+      folderStatsRequestId += 1;
       await progressStore.refreshAfterControl();
     } catch (err) {
       errorStore.reportError(err);
@@ -675,7 +699,12 @@
           >
             <Icon name={tile.icon} class="tile__icon" />
             <span class="tile__label">{tile.label}</span>
-            <span class="tile__value">{formatNumber(tile.value)}</span>
+            <span
+              class="tile__value"
+              class:tile__value--compact={tile.value >= 100_000 && tile.value < 10_000_000}
+              class:tile__value--dense={tile.value >= 10_000_000}
+              title={formatNumber(tile.value)}
+            >{formatNumber(tile.value)}</span>
             <span class="tile__jump">{t("dashboard.tile_failed_view_hint")}</span>
           </button>
         {:else}
@@ -687,7 +716,12 @@
           >
             <Icon name={tile.icon} class="tile__icon" />
             <span class="tile__label">{tile.label}</span>
-            <span class="tile__value">{formatNumber(tile.value)}</span>
+            <span
+              class="tile__value"
+              class:tile__value--compact={tile.value >= 100_000 && tile.value < 10_000_000}
+              class:tile__value--dense={tile.value >= 10_000_000}
+              title={formatNumber(tile.value)}
+            >{formatNumber(tile.value)}</span>
           </div>
         {/if}
       {/each}
@@ -891,6 +925,10 @@
     container-type: inline-size;
   }
 
+  .dash > * {
+    flex-shrink: 0;
+  }
+
   .dash__bento-hero {
     display: grid;
     grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
@@ -964,16 +1002,16 @@
   .dash__status--idle .dash__dot { background: var(--color-success-icon); }
   .dash__status--warn { color: var(--color-warning-text); }
   .dash__status--warn .dash__dot { background: var(--color-warning-icon); }
-  .dash__caption { margin: var(--space-xxxs) 0 0; color: var(--color-body); font-size: var(--type-body-sm-size); font-variant-numeric: tabular-nums; word-break: keep-all; }
+  .dash__caption { margin: var(--space-xxxs) 0 0; min-width: 0; color: var(--color-body); font-size: var(--type-body-sm-size); font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: anywhere; }
   /* 갱신되는 "N / M" 카운터 줄. 한글 자간이 벌어지지 않게 본문 서체 + tabular-nums를 쓴다(DESIGN.md "타이포"). */
   .dash__caption--count { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
   .dash__percent { display: flex; align-items: baseline; gap: 2px; color: var(--color-ink); }
   .dash__percent strong { font-family: var(--font-mono); font-size: clamp(2rem, 7cqi, 3rem); font-weight: var(--type-number-display-weight); line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
   .dash__percent span { font-size: var(--type-title-md-size); color: var(--color-muted); }
-  .dash__eta { display: flex; flex-wrap: wrap; gap: var(--space-xs) 20px; }
-  .dash__eta dl { margin: 0; }
+  .dash__eta { display: flex; flex-wrap: wrap; min-width: 0; gap: var(--space-xs) 20px; }
+  .dash__eta dl { margin: 0; min-width: 0; }
   .dash__eta dt { font-size: var(--type-caption-uppercase-size); font-weight: var(--type-caption-uppercase-weight); letter-spacing: var(--type-caption-uppercase-tracking); text-transform: var(--type-caption-uppercase-transform); color: var(--color-muted-soft); }
-  .dash__eta dd { margin: 2px 0 0; font-family: var(--font-sans); font-size: var(--type-title-sm-size); font-weight: var(--font-weight-strong); color: var(--color-body-strong); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dash__eta dd { margin: 2px 0 0; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-sans); font-size: var(--type-title-sm-size); font-weight: var(--font-weight-strong); color: var(--color-body-strong); font-variant-numeric: tabular-nums; }
   /* 진행은 info, 완료는 success. 빨강은 경보로 읽히므로 쓰지 않는다(DESIGN.md "색"). */
   .dash__bar {
     grid-column: 1 / -1;
@@ -1065,13 +1103,16 @@
   }
   .dash__subphase-reason {
     flex: 1 0 100%;
+    min-width: 0;
+    max-width: 100%;
     margin: 0;
     font-size: var(--type-caption-size);
     color: var(--color-warning-text);
     word-break: keep-all;
+    overflow-wrap: anywhere;
   }
   .dash__tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; column-gap: var(--space-xxs); padding: 12px 14px; background: var(--color-canvas-soft); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); min-width: 0; text-align: left; }
+  .tile { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; align-items: center; column-gap: var(--space-xxs); padding: 12px 14px; background: var(--color-canvas-soft); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); min-width: 0; text-align: left; }
   .tile--action { cursor: pointer; font: inherit; color: inherit; transition: border-color 150ms ease-out, background-color 150ms ease-out; }
   .tile--action:hover { border-color: var(--color-warning-text); background: var(--color-surface-hover); }
   .tile__jump { grid-column: 2; font-size: var(--type-caption-size); color: var(--color-warning-text); margin-top: 2px; }
@@ -1083,15 +1124,17 @@
   .tile--running :global(.tile__icon) { color: var(--color-info-icon); }
   .tile--done :global(.tile__icon) { color: var(--color-success-icon); }
   .tile--alert :global(.tile__icon) { color: var(--color-warning-icon); }
-  .tile__label { font-size: var(--type-caption-uppercase-size); font-weight: var(--type-caption-uppercase-weight); letter-spacing: var(--type-caption-uppercase-tracking); text-transform: var(--type-caption-uppercase-transform); color: var(--color-muted-soft); }
-  .tile__value { margin: 0; font-family: var(--font-mono); font-size: clamp(1.5rem, 5cqi, var(--type-display-lg-size)); font-weight: var(--font-weight-strong); line-height: 1.1; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+  .tile__label { min-width: 0; font-size: var(--type-caption-uppercase-size); font-weight: var(--type-caption-uppercase-weight); letter-spacing: var(--type-caption-uppercase-tracking); text-transform: var(--type-caption-uppercase-transform); color: var(--color-muted-soft); }
+  .tile__value { margin: 0; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: clamp(1.5rem, 5cqi, var(--type-display-lg-size)); font-weight: var(--font-weight-strong); line-height: 1.1; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+  .tile__value--compact { font-size: clamp(1rem, 2.8cqi, 1.375rem); }
+  .tile__value--dense { font-size: clamp(0.875rem, 2cqi, 1.0625rem); }
   .dash__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--space-xs); }
-  .panel__value { margin: 0; font-family: var(--font-mono); font-size: var(--type-display-md-size); font-weight: var(--font-weight-strong); color: var(--color-ink); font-variant-numeric: tabular-nums; }
+  .panel__value { margin: 0; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--type-display-md-size); font-weight: var(--font-weight-strong); color: var(--color-ink); font-variant-numeric: tabular-nums; }
   .panel__value--text { font-family: var(--font-sans); }
   .panel__rows { display: flex; flex-direction: column; gap: var(--space-xxs); margin: 0; }
   .panel__rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px var(--space-xs); }
   .panel__rows dt { font-size: var(--type-body-sm-size); color: var(--color-body); min-width: 0; }
-  .panel__rows dd { margin: 0; font-family: var(--font-mono); font-size: var(--type-title-sm-size); color: var(--color-body-strong); font-variant-numeric: tabular-nums; min-width: 0; }
+  .panel__rows dd { margin: 0; font-family: var(--font-mono); font-size: var(--type-title-sm-size); color: var(--color-body-strong); font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
   .panel__rows > .panel__root { flex-wrap: wrap; }
   .panel__rows > .panel__row--current { flex-wrap: wrap; row-gap: 2px; }
   .panel__rows .panel__current-files {
@@ -1320,6 +1363,8 @@
 
   .folders__empty {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--color-muted-soft);
     font-size: var(--type-body-sm-size);
   }

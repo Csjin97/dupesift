@@ -31,7 +31,7 @@ fn get_vec<T: serde::de::DeserializeOwned>(
     snake: &str,
     camel: &str,
 ) -> Option<Vec<T>> {
-    get_field(payload, snake, camel).and_then(|v| serde_json::from_value(v.clone()).ok())
+    get_field(payload, snake, camel).and_then(|v| serde::Deserialize::deserialize(v).ok())
 }
 
 fn delete_action_for_mode(mode: &str) -> Result<fn(DeleteRequest) -> Action, &'static str> {
@@ -785,7 +785,7 @@ impl ServerState {
             "cluster_stats" => {
                 let trust: Option<TrustLevel> = payload
                     .get("trust")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+                    .and_then(|v| serde::Deserialize::deserialize(v).ok());
                 let review = review_status(payload);
                 let request = match search_field(payload) {
                     Some(search) => Request::ClusterSearchStats {
@@ -802,7 +802,7 @@ impl ServerState {
             "cluster_tab_counts" => {
                 let trust: Option<TrustLevel> = payload
                     .get("trust")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+                    .and_then(|v| serde::Deserialize::deserialize(v).ok());
                 let Some(review) = review_status(payload) else {
                     return bad_request("request.invalid", "review status is required");
                 };
@@ -813,7 +813,7 @@ impl ServerState {
             "list_clusters" | "cluster_changes" => {
                 let trust: Option<TrustLevel> = payload
                     .get("trust")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+                    .and_then(|v| serde::Deserialize::deserialize(v).ok());
                 let limit = match parse_u32_field(payload, "limit", 50, 1, MAX_QUERY_PAGE_SIZE) {
                     Ok(value) => value,
                     Err(error) => return bad_request("request.invalid", error),
@@ -826,7 +826,7 @@ impl ServerState {
                 let search = search_field(payload);
                 let sort = match payload.get("sort") {
                     None | Some(Value::Null) => None,
-                    Some(value) => match serde_json::from_value::<ClusterSort>(value.clone()) {
+                    Some(value) => match <ClusterSort as serde::Deserialize>::deserialize(value) {
                         Ok(sort) => Some(sort),
                         Err(_) => {
                             return bad_request(
@@ -942,7 +942,7 @@ impl ServerState {
             "review_pair_decisions" | "restore_review_decisions" => {
                 let Some(groups) = payload
                     .get("groups")
-                    .and_then(|v| serde_json::from_value::<Vec<Vec<i64>>>(v.clone()).ok())
+                    .and_then(|v| <Vec<Vec<i64>> as serde::Deserialize>::deserialize(v).ok())
                 else {
                     return bad_request(
                         "request.invalid",
@@ -956,10 +956,8 @@ impl ServerState {
                     ));
                 }
                 let Some(decisions) = payload.get("decisions").and_then(|v| {
-                    serde_json::from_value::<Vec<dupesift_ipc::protocol::ReviewPairDecision>>(
-                        v.clone(),
-                    )
-                    .ok()
+                    <Vec<dupesift_ipc::protocol::ReviewPairDecision> as serde::Deserialize>::deserialize(v)
+                        .ok()
                 }) else {
                     return bad_request("request.invalid", "decisions array is required");
                 };
@@ -1157,7 +1155,7 @@ impl ServerState {
             "bulk_set_review_decision" | "bulk_clear_review_decision" => {
                 let Some(groups) = payload
                     .get("groups")
-                    .and_then(|v| serde_json::from_value::<Vec<Vec<i64>>>(v.clone()).ok())
+                    .and_then(|v| <Vec<Vec<i64>> as serde::Deserialize>::deserialize(v).ok())
                 else {
                     return bad_request(
                         "request.invalid",

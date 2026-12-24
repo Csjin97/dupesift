@@ -36,7 +36,8 @@ pub struct ThrottleControl {
     partial_clips: AtomicBool,
     precise_scan: AtomicBool,
     gpu_inference: AtomicBool,
-    gpu_inference_fallback: RwLock<Option<String>>,
+    /// Shared with the GPU check thread, which publishes its verdict the moment it ends.
+    gpu_inference_fallback: Arc<RwLock<Option<String>>>,
     precise_extracting: AtomicUsize,
     precise_verifying: AtomicBool,
     precise_pass_due: AtomicBool,
@@ -89,7 +90,7 @@ impl Default for ThrottleControl {
             partial_clips: AtomicBool::new(false),
             precise_scan: AtomicBool::new(false),
             gpu_inference: AtomicBool::new(false),
-            gpu_inference_fallback: RwLock::new(None),
+            gpu_inference_fallback: Arc::new(RwLock::new(None)),
             precise_extracting: AtomicUsize::new(0),
             precise_verifying: AtomicBool::new(false),
             precise_pass_due: AtomicBool::new(false),
@@ -325,6 +326,11 @@ impl ThrottleControl {
             .gpu_inference_fallback
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = reason;
+    }
+
+    /// The fallback reason cell, for a thread that outlives the borrow of this control.
+    pub(crate) fn gpu_inference_fallback_cell(&self) -> Arc<RwLock<Option<String>>> {
+        Arc::clone(&self.gpu_inference_fallback)
     }
 
     #[must_use]

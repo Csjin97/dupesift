@@ -11,6 +11,7 @@
   {"id": "t0-doc-baseline", "tier": "T0", "kind": "script", "description": "기준선 검증기 자체 검사(CI doc-baseline과 같은 스크립트)", "args": ["scripts/test-doc-baseline.ps1"], "exitCodeOnly": true, "timeoutMin": 5},
   {"id": "t0-dev-env-exit", "tier": "T0", "kind": "script", "description": "dev-env 진입점 종료 코드·프로세스 경계(CI와 같은 스크립트)", "args": ["scripts/tests/dev-env-exit.Tests.ps1"], "exitCodeOnly": true, "timeoutMin": 5},
   {"id": "t0-python-distill", "tier": "T0", "kind": "script", "description": "증류 도구 Python 단위(torch·onnx 필요, 컴파일 없음)", "args": ["scripts/tests/python.Tests.ps1", "-Suite", "distill"], "exitCodeOnly": true, "timeoutMin": 5},
+  {"id": "t0-python-tools", "tier": "T0", "kind": "script", "description": "평가 요약·연구 코퍼스 도구 Python 단위(표준 라이브러리만, 컴파일 없음)", "args": ["scripts/tests/python.Tests.ps1", "-Suite", "tools"], "exitCodeOnly": true, "timeoutMin": 5},
   {"id": "t0-notices", "tier": "T0", "kind": "npm", "cwd": "app", "description": "제3자 고지문이 Cargo.lock·package-lock·FFmpeg·모델 매니페스트와 일치(CI security와 같은 검사, 컴파일 없음)", "args": ["run", "verify:notices"], "exitCodeOnly": true, "timeoutMin": 2},
   {"id": "t0-fmt", "tier": "T0", "kind": "cargo", "description": "rustfmt 검사(컴파일 없음)", "args": ["fmt", "--all", "--check"], "exitCodeOnly": true, "timeoutMin": 5},
   {"id": "t1-clippy", "tier": "T1", "kind": "cargo", "description": "clippy -D warnings(CI와 같은 명령, Actions 미실행 대비)", "args": ["clippy", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings"], "exitCodeOnly": true, "timeoutMin": 40},
