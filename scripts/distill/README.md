@@ -222,7 +222,20 @@ audited video manifest while reproducing the Open Images preparation step, pass
 5. batch probe
 6. the Small 224 pilot, then export and the DISC21 evaluation
 
-Each stage can rerun alone with `-Stage setup|data|check|cache|probe|pilot` and resumes where it stopped. The log goes to `D:\dupesift-distill\runs\training-pc.log`, which ends with an `EXIT=` line. The result is collected in `D:\dupesift-distill\return\pilot-small-224.zip`: the ONNX model, the reports and the log, without checkpoints.
+Each stage can rerun alone with `-Stage setup|data|check|cache|probe|pilot` and resumes where it stopped. The log goes to `D:\dupesift-distill\runs\training-pc.log`, which ends with an `EXIT=` line. The result is collected in `D:\dupesift-distill\return\<preset>-<backbone>-<size>.zip`: the ONNX model, the reports and the log, without checkpoints.
+
+After the pilot, run the main runs with the cache already in place:
+- `-Stage pilot -Preset full` (125,000 images, 30 epochs)
+- the Medium 256 control: add `-Backbone medium -InputSize 256`. It needs its own probe (`-Stage probe` with the same options) and a teacher cache, which is keyed on the teacher, not on the student size.
+
+Pilot on the RTX 5070 Ti (2026-12-25, Small 224, 50,000 images, 5 epochs, batch 64):
+- data refetch about 2 h 11 min
+- teacher cache 1,140 s (125,000 rows) plus 48 s (DISC21)
+- training 636 s
+- the probe fit batch 256 at 146 ms/step
+- DISC21 teacher-student cosine mean 0.460 (median 0.469, p5 0.332), against 0.613 for the shipped Medium 256 from 30 epochs
+
+The full Small 224 run is estimated at 636 s × 2.5 × 6, about 2.7 h.
 
 ## 0. Teacher ONNX
 

@@ -241,6 +241,7 @@ impl DaemonRequestHandler {
     ) -> Reply {
         let group_id = req.group_id;
         let selected: Vec<FileId> = req.file_ids.iter().map(|&id| FileId(id)).collect();
+        let started = std::time::Instant::now();
 
         let prepared = self.with_db(|db| {
             let groups = DuplicateGroupsRepo::new(db.conn());
@@ -342,6 +343,7 @@ impl DaemonRequestHandler {
             None
         };
         let file_ops: &dyn FileRemover = batch_remover.as_deref().unwrap_or(self.remover.as_ref());
+        let prepared_at = started.elapsed();
 
         let now = unix_now();
         let pending_targets: Vec<(FileId, String)> = targets
@@ -370,6 +372,7 @@ impl DaemonRequestHandler {
             Ok(id) => id,
             Err(err) => return internal(&err),
         };
+        let journaled_at = started.elapsed();
 
         let mut removed: Vec<FileId> = Vec::new();
         let mut removed_at = HashMap::new();
@@ -550,6 +553,7 @@ impl DaemonRequestHandler {
             );
         }
 
+        let removed_at_fs = started.elapsed();
         let removed_set: std::collections::BTreeSet<FileId> = removed.iter().copied().collect();
         let journaled = self.with_db_mut(|db| {
             db.transaction(|conn| {
@@ -592,9 +596,27 @@ impl DaemonRequestHandler {
             Ok(journaled) => journaled,
             Err(err) => return internal(&err),
         };
+        let committed_at = started.elapsed();
 
         self.refresh_best_copies_after_commit(now, &affected, batch_id);
+        let best_at = started.elapsed();
         self.maybe_snapshot(batch_id);
+        let span = |from: std::time::Duration, to: std::time::Duration| {
+            to.saturating_sub(from).as_secs_f64() * 1e3
+        };
+        tracing::info!(
+            stage = "delete_timing",
+            group_id,
+            files = targets.len(),
+            affected_groups = affected.len(),
+            prepare_ms = span(std::time::Duration::ZERO, prepared_at),
+            journal_ms = span(prepared_at, journaled_at),
+            fs_ms = span(journaled_at, removed_at_fs),
+            commit_ms = span(removed_at_fs, committed_at),
+            best_ms = span(committed_at, best_at),
+            snapshot_ms = span(best_at, started.elapsed()),
+            "delete timing"
+        );
 
         // mode가 아니라 실제 RemoveOutcome 3종(Trashed/PermanentlyDeleted/
         // AlreadyAbsent)을 기준으로 문구를 만든다 — Trash 모드에서 파일이
@@ -682,11 +704,55 @@ impl DaemonRequestHandler {
         }
     }
 
+    /// Waits until no post-delete snapshot runs, at most `timeout`; true when idle.
+    pub fn wait_post_delete_snapshots(&self, timeout: std::time::Duration) -> bool {
+        self.snapshots.wait_idle(timeout)
+    }
+
+    /// Every `SNAPSHOT_EVERY_BATCHES` delete batches a snapshot of the index DB becomes due.
+    /// A file DB is copied on a background thread through its own read-only connection, at most
+    /// once per `min_interval` (default `SNAPSHOT_MIN_INTERVAL`); a due copy waits for the first
+    /// delete after the interval and then holds every delete made meanwhile. The copy (VACUUM
+    /// INTO) was 72% of a measured 257-group bulk delete, and on an HDD a background copy still
+    /// competed with the trash moves, so the count of copies is what had to drop. The thread
+    /// holds a work lease, so a reset waits for it.
     pub(super) fn maybe_snapshot(&self, batch_id: i64) {
         let Some(dir) = &self.backup_dir else {
             return;
         };
-        if batch_id % SNAPSHOT_EVERY_BATCHES != 0 {
+        let due_now = batch_id % SNAPSHOT_EVERY_BATCHES == 0;
+        let begun = self.snapshots.try_begin(due_now);
+        if !begun && !due_now {
+            return;
+        }
+        let source = self.with_db(|db| {
+            Ok(db
+                .path()
+                .map(std::path::Path::to_path_buf)
+                .map(|path| (path, db.schema_version())))
+        });
+        if let Ok(Some((db_path, Ok(version)))) = source {
+            if !begun {
+                return;
+            }
+            let Some(lease) = self.throttle_control.work_barrier.enter() else {
+                self.snapshots.finish_without_run();
+                return;
+            };
+            BackgroundSnapshot::run(
+                &self.snapshots,
+                db_path,
+                version,
+                dir.clone(),
+                lease,
+                batch_id,
+            );
+            return;
+        }
+        if begun {
+            self.snapshots.finish_without_run();
+        }
+        if !due_now {
             return;
         }
         let result = self.with_db(|db| crate::backup::snapshot_into(db, dir, unix_now()));
@@ -1267,4 +1333,130 @@ pub(super) fn delete_failed_with_code(
         code,
         params,
     }))
+}
+
+/// Minimum time between two post-delete snapshot starts. One bulk delete of hundreds of groups
+/// then makes one copy instead of one per ten groups.
+pub(crate) const SNAPSHOT_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// One background post-delete snapshot at a time, started at most once per `min_interval`.
+/// A snapshot that falls due meanwhile stays due and is taken by a later delete, or by the
+/// running thread when it finishes after the interval; that copy holds the newer state.
+pub(crate) struct BackgroundSnapshot {
+    state: std::sync::Mutex<SnapshotState>,
+    idle: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct SnapshotState {
+    running: bool,
+    due: bool,
+    last_started: Option<std::time::Instant>,
+    previous_started: Option<std::time::Instant>,
+    min_interval: std::time::Duration,
+}
+
+impl Default for BackgroundSnapshot {
+    fn default() -> Self {
+        Self::with_min_interval(SNAPSHOT_MIN_INTERVAL)
+    }
+}
+
+impl SnapshotState {
+    fn take_due(&mut self) -> bool {
+        let interval_passed = self
+            .last_started
+            .is_none_or(|started| started.elapsed() >= self.min_interval);
+        if !self.due || !interval_passed {
+            return false;
+        }
+        self.due = false;
+        self.previous_started = self.last_started;
+        self.last_started = Some(std::time::Instant::now());
+        true
+    }
+}
+
+impl BackgroundSnapshot {
+    pub(crate) fn with_min_interval(min_interval: std::time::Duration) -> Self {
+        Self {
+            state: std::sync::Mutex::new(SnapshotState {
+                min_interval,
+                ..SnapshotState::default()
+            }),
+            idle: std::sync::Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, SnapshotState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Records a due snapshot and claims the runner when one may start now.
+    fn try_begin(&self, due_now: bool) -> bool {
+        let mut state = self.lock();
+        state.due |= due_now;
+        if state.running || !state.take_due() {
+            return false;
+        }
+        state.running = true;
+        true
+    }
+
+    /// Releases a claim that could not run; the snapshot stays due.
+    fn finish_without_run(&self) {
+        let mut state = self.lock();
+        state.running = false;
+        state.due = true;
+        state.last_started = state.previous_started;
+        self.idle.notify_all();
+    }
+
+    fn run(
+        this: &std::sync::Arc<Self>,
+        db_path: std::path::PathBuf,
+        version: u32,
+        dir: std::path::PathBuf,
+        lease: crate::work_barrier::WorkLease,
+        batch_id: i64,
+    ) {
+        let runner = std::sync::Arc::clone(this);
+        let spawned = std::thread::Builder::new()
+            .name("post-delete-snapshot".to_owned())
+            .spawn(move || {
+                let _lease = lease;
+                loop {
+                    match crate::backup::snapshot_file_into(&db_path, version, &dir, unix_now()) {
+                        Ok(path) => tracing::info!(path = %crate::redact::redact_fs_path(&path), batch_id, "post-delete index snapshot written"),
+                        Err(err) => tracing::warn!(error = %err, batch_id, "post-delete index snapshot failed; continuing"),
+                    }
+                    let mut state = runner.lock();
+                    if state.take_due() {
+                        continue;
+                    }
+                    state.running = false;
+                    runner.idle.notify_all();
+                    break;
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, batch_id, "could not start the post-delete snapshot thread");
+            this.finish_without_run();
+        }
+    }
+
+    /// Blocks until no snapshot runs, at most `timeout`. Returns whether it became idle.
+    pub(crate) fn wait_idle(&self, timeout: std::time::Duration) -> bool {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (state, _) = self
+            .idle
+            .wait_timeout_while(state, timeout, |state| state.running)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        !state.running
+    }
 }

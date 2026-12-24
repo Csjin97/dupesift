@@ -173,6 +173,7 @@ pub struct DaemonRequestHandler {
     throttle_control: Arc<crate::throttle::ThrottleControl>,
     thumbnails: Option<Arc<ThumbnailProvider>>,
     backup_dir: Option<std::path::PathBuf>,
+    snapshots: Arc<delete::BackgroundSnapshot>,
     metrics: crate::metrics::MetricsCollector,
     throughput: crate::metrics::ThroughputTracker,
     autostart_command: Option<String>,
@@ -374,6 +375,7 @@ impl DaemonRequestHandler {
             throttle_control: Arc::new(crate::throttle::ThrottleControl::default()),
             thumbnails: None,
             backup_dir: None,
+            snapshots: Arc::default(),
             metrics: crate::metrics::MetricsCollector::new(),
             throughput: crate::metrics::ThroughputTracker::new(),
             autostart_command: None,
@@ -432,6 +434,13 @@ impl DaemonRequestHandler {
     #[must_use]
     pub fn with_backup_dir(mut self, dir: std::path::PathBuf) -> Self {
         self.backup_dir = Some(dir);
+        self
+    }
+
+    /// Minimum time between post-delete snapshot starts (default five minutes).
+    #[must_use]
+    pub fn with_snapshot_min_interval(mut self, interval: std::time::Duration) -> Self {
+        self.snapshots = Arc::new(delete::BackgroundSnapshot::with_min_interval(interval));
         self
     }
 

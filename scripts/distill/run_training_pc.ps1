@@ -22,10 +22,15 @@ param(
     [string]$Venv = 'D:\dupesift-distill-cuda',
     [string]$Backbone = 'small',
     [int]$InputSize = 224,
-    [int]$Epochs = 5,
-    [int]$MaxImages = 50000,
+    # 'full' is the plan's main run: 125000 images, 30 epochs (plan.md item 3).
+    [ValidateSet('pilot', 'full')]
+    [string]$Preset = 'pilot',
+    [int]$Epochs = 0,
+    [int]$MaxImages = 0,
     [int]$NumWorkers = 6
 )
+if ($Epochs -le 0) { $Epochs = if ($Preset -eq 'full') { 30 } else { 5 } }
+if ($MaxImages -le 0) { $MaxImages = if ($Preset -eq 'full') { 125000 } else { 50000 } }
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
@@ -39,7 +44,7 @@ $trainManifest = Join-Path $data 'pilot-training.jsonl'
 $validManifest = Join-Path $data 'pilot-validation-disc21.jsonl'
 $trainCache = Join-Path $DistillRoot 'cache\sscd-disc-mixup'
 $validCache = Join-Path $DistillRoot 'cache\sscd-disc21-validation'
-$runName = "pilot-$Backbone-$InputSize"
+$runName = "$Preset-$Backbone-$InputSize"
 $runDir = Join-Path $DistillRoot "runs\$runName"
 $probeDir = Join-Path $DistillRoot "runs\batch-probe-$Backbone-$InputSize"
 $log = Join-Path $DistillRoot 'runs\training-pc.log'
@@ -60,6 +65,10 @@ function Write-Log([string]$line) {
 
 function Invoke-Logged([string]$exe, [string[]]$arguments) {
     Write-Log "RUN $exe $($arguments -join ' ')"
+    # Python warnings go to stderr. With 'Stop', PowerShell turns each such line into a terminating
+    # error (the 2026-12-25 run stopped on a torch FutureWarning and an HF Hub notice); only the
+    # exit code decides failure here.
+    $ErrorActionPreference = 'Continue'
     & $exe @arguments 2>&1 | ForEach-Object {
         $text = "$_"
         Write-Host $text
@@ -189,7 +198,7 @@ function Invoke-Pilot {
     $batch = Get-PilotBatch
     Write-Log "pilot batch $batch"
     $trainArgs = @((Join-Path $kit 'train.py'), '--manifest', $trainManifest, '--cache-dir', $trainCache,
-        '--output-dir', $runDir, '--preset', 'pilot', '--max-images', "$MaxImages",
+        '--output-dir', $runDir, '--preset', $Preset, '--max-images', "$MaxImages",
         '--backbone', $Backbone, '--input-size', "$InputSize", '--device', 'cuda',
         '--batch-size', "$batch", '--num-workers', "$NumWorkers", '--epochs', "$Epochs",
         '--seed', '20261124', '--memory-bank-size', '8192')

@@ -272,11 +272,27 @@ pub(crate) fn snapshot_and_preserve(
 }
 
 pub fn snapshot_into(db: &dupesift_db::Database, dir: &Path, now: i64) -> Result<PathBuf> {
-    snapshot_into_with(db, dir, now, |path| db.vacuum_into(path))
+    snapshot_into_with(db.schema_version()?, dir, now, |path| db.vacuum_into(path))
+}
+
+/// Same snapshot as [`snapshot_into`], read through its own read-only connection to the WAL
+/// database file, so it can run beside the writer instead of holding the shared connection.
+pub fn snapshot_file_into(
+    db_path: &Path,
+    expected_version: u32,
+    dir: &Path,
+    now: i64,
+) -> Result<PathBuf> {
+    snapshot_into_with(expected_version, dir, now, |path| {
+        let conn = dupesift_db::open_raw_readonly(db_path)?;
+        conn.execute("VACUUM INTO ?1", [path.to_string_lossy().as_ref()])
+            .map(|_| ())
+            .map_err(map_err)
+    })
 }
 
 fn snapshot_into_with(
-    db: &dupesift_db::Database,
+    expected: u32,
     dir: &Path,
     now: i64,
     write_snapshot: impl FnOnce(&Path) -> Result<()>,
@@ -284,7 +300,6 @@ fn snapshot_into_with(
     std::fs::create_dir_all(dir).map_err(dupesift_core::Error::Io)?;
     let dest = unique_dest(dir, now);
     let partial = PartialSnapshot::reserve(&dest)?;
-    let expected = db.schema_version()?;
     write_snapshot(&partial.0)?;
     if validated_version(&partial.0)? != expected {
         return Err(Error::Database("backup schema version mismatch".into()));
@@ -293,7 +308,8 @@ fn snapshot_into_with(
         .write(true)
         .open(&partial.0)?
         .sync_all()?;
-    // 정상 백업을 덮어쓰지 않는다. 제품 호출자는 같은 DB 잠금 안에서 직렬 실행한다.
+    // 정상 백업을 덮어쓰지 않는다. 삭제 뒤 백그라운드 백업은 한 번에 하나만 돌고(bridge
+    // `BackgroundSnapshot`), 다른 호출자와 겹쳐도 이름 예약(`PartialSnapshot`)과 이 검사가 막는다.
     if dest.try_exists()? {
         return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into());
     }
@@ -615,8 +631,11 @@ mod tests {
         assert!(!partial.exists(), "이전 시작의 미완료 백업을 정리해야 한다");
         assert!(dest.exists());
         for stage in 0..3 {
-            let result =
-                snapshot_into_with(&make_db(), dir.path(), 1_700_000_002 + stage, |path| {
+            let result = snapshot_into_with(
+                make_db().schema_version().unwrap(),
+                dir.path(),
+                1_700_000_002 + stage,
+                |path| {
                     assert_eq!(path.extension().unwrap(), "partial");
                     assert!(
                         !dir.path()
@@ -629,7 +648,8 @@ mod tests {
                         std::fs::write(path, b"interrupted write")?;
                     }
                     Err(Error::Cancelled)
-                });
+                },
+            );
             assert!(result.is_err());
         }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -658,7 +678,7 @@ mod tests {
             .map(|e| e.unwrap().path())
             .collect();
         for wrong_version in [false, true] {
-            assert!(snapshot_into_with(&db, dir.path(), 1_700_000_004, |path| {
+            assert!(snapshot_into_with(db.schema_version().unwrap(), dir.path(), 1_700_000_004, |path| {
                 if wrong_version {
                     db.vacuum_into(path)?;
                     let conn = rusqlite::Connection::open(path).unwrap();
@@ -680,11 +700,16 @@ mod tests {
             .collect();
         let dest = dir.path().join("index-1700000003.db");
         assert!(
-            snapshot_into_with(&db, dir.path(), 1_700_000_003, |path| {
-                db.vacuum_into(path)?;
-                std::fs::write(&dest, b"reserved by another caller")?;
-                Ok(())
-            })
+            snapshot_into_with(
+                db.schema_version().unwrap(),
+                dir.path(),
+                1_700_000_003,
+                |path| {
+                    db.vacuum_into(path)?;
+                    std::fs::write(&dest, b"reserved by another caller")?;
+                    Ok(())
+                }
+            )
             .is_err()
         );
         assert_eq!(std::fs::read(&dest).unwrap(), b"reserved by another caller");
@@ -702,17 +727,22 @@ mod tests {
             .map(|n| snapshot_into(&db, dir.path(), 1_700_000_000 + n).unwrap())
             .collect();
         let mut blocker = None;
-        let result = snapshot_into_with(&db, dir.path(), 1_700_000_003, |path| {
-            db.vacuum_into(path)?;
-            // 읽기·쓰기는 허용하고 rename/delete만 막아 실제 발행 실패를 재현한다.
-            blocker = Some(
-                std::fs::OpenOptions::new()
-                    .read(true)
-                    .share_mode(3)
-                    .open(path)?,
-            );
-            Ok(())
-        });
+        let result = snapshot_into_with(
+            db.schema_version().unwrap(),
+            dir.path(),
+            1_700_000_003,
+            |path| {
+                db.vacuum_into(path)?;
+                // 읽기·쓰기는 허용하고 rename/delete만 막아 실제 발행 실패를 재현한다.
+                blocker = Some(
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(3)
+                        .open(path)?,
+                );
+                Ok(())
+            },
+        );
         assert!(matches!(result, Err(Error::Io(_))));
         assert!(!dir.path().join("index-1700000003.db").exists());
         assert!(good.iter().all(|p| p.exists()));

@@ -584,11 +584,18 @@ fn remove_verified_with<T: FileRemover + ?Sized>(
         staged
     };
 
+    let mutation_started = std::time::Instant::now();
     let mutation = if for_link {
         remover.trash_for_link(operation_path)
     } else {
         remover.remove(operation_path, mode)
     };
+    tracing::debug!(
+        stage = "delete_mutation_timing",
+        mode = ?mode,
+        mutation_ms = mutation_started.elapsed().as_secs_f64() * 1e3,
+        "delete mutation timing"
+    );
     match mutation {
         Ok(outcome) => Ok(outcome),
         Err(error) => {

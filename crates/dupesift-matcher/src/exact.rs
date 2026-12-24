@@ -145,6 +145,7 @@ pub fn rebuild_exact_groups_incremental(
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn apply_group(
     groups: &DuplicateGroupsRepo<'_>,
     group: &ExactGroup,
@@ -198,6 +199,7 @@ fn create_new(
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn extend_existing(
     groups: &DuplicateGroupsRepo<'_>,
     gid: i64,

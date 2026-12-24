@@ -43,7 +43,12 @@ dupesift의 남은 작업만 둔다(2026-12-22 정리). 끝난 일과 수치는 
 
 ### 3. 소형 학생 모델 증류
 
-1~3단계 승인(2026-12-21), 1단계 완료, 학습 PC 대기.
+1~3단계 승인(2026-12-21), 1단계 완료.
+
+Small 224 pilot 완료(2026-12-25, RTX 5070 Ti, `scripts/distill/run_training_pc.ps1`, 결과는 origin 브랜치 `pilot-small-224-20261225`):
+- 발산·메모리 문제 없음. batch 256까지 들어가고, 5 epoch 학습에 636초 걸렸다.
+- DISC21 교사 코사인 평균 0.460. 제품 Medium 256(30 epoch)은 0.613이다.
+- pilot 모델은 제품 평가에 쓰지 않는다. 다음은 `-Preset full` 본 학습이다.
 
 - 1단계 CPU 실측(모델만, ms/frame): 제품 Medium 256 10.87, Medium 224 8.36, Small 256 2.69, **Small 224 1.92(5.66배)**. 처음 검사 절감 상한(추정): Small 224 8.9~19.7%.
 - 다음: Small 224 pilot(50k, 5 epoch)으로 발산·메모리 확인 → `train.py --preset full --max-images 125000 --epochs 30 --device cuda --batch-size 64 --seed 20261124 --backbone <후보> --input-size <후보>`와 Medium 256 대조군. 학습 데이터·교사 캐시·누출 필터는 [scripts/distill/README.md](../scripts/distill/README.md).

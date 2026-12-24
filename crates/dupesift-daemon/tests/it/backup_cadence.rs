@@ -14,6 +14,7 @@ use dupesift_ipc::{Action, DeleteRequest, Request, Response};
 use crate::common::InProcessClient;
 
 const T0: i64 = 1_700_000_000;
+const SNAPSHOT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 const HASH_LEN: usize = 32;
 
 #[derive(Default)]
@@ -102,6 +103,7 @@ fn spawn_with_backup(
     db: Database,
     backup_dir: std::path::PathBuf,
     tmpdir: tempfile::TempDir,
+    interval: std::time::Duration,
 ) -> Harness {
     let remover = Arc::new(RecordingRemover::default());
     let db = Arc::new(Mutex::new(db));
@@ -112,7 +114,8 @@ fn spawn_with_backup(
         "scan".to_owned(),
         Arc::clone(&remover) as Arc<dyn FileRemover>,
     )
-    .with_backup_dir(backup_dir);
+    .with_backup_dir(backup_dir)
+    .with_snapshot_min_interval(interval);
     let handler = Arc::new(handler);
     Harness {
         handler,
@@ -123,6 +126,37 @@ fn spawn_with_backup(
 }
 
 #[tokio::test]
+async fn one_snapshot_per_interval_during_a_bulk_delete() {
+    let tmpdir = tempfile::tempdir().expect("tempdir");
+    let db = dupesift_db::open_file(&tmpdir.path().join("dupesift.db")).expect("open db");
+    let backup_dir = tmpdir.path().join("backups");
+    let groups: Vec<(i64, i64, i64)> = (0u32..30).map(|i| seed_group(&db, i + 400)).collect();
+    let h = spawn_with_backup(
+        db,
+        backup_dir.clone(),
+        tmpdir,
+        std::time::Duration::from_secs(3600),
+    );
+    let mut client = InProcessClient::new(h.handler.clone());
+
+    for (_best, dupe, gid) in &groups {
+        client
+            .request(&Request::Action(Action::DeletePermanent(DeleteRequest {
+                group_id: *gid,
+                file_ids: vec![*dupe],
+                confirm_best: false,
+            })))
+            .await
+            .expect("delete request must succeed at transport level");
+        assert!(h.handler.wait_post_delete_snapshots(SNAPSHOT_WAIT));
+    }
+
+    // Batches 10, 20 and 30 are due, but the interval allows only the first copy.
+    assert_eq!(list_snapshots(&backup_dir).len(), 1);
+    h.shutdown.trigger();
+}
+
+#[tokio::test]
 async fn snapshots_at_batch_10_and_20() {
     let tmpdir = tempfile::tempdir().expect("tempdir");
     let db = dupesift_db::open_file(&tmpdir.path().join("dupesift.db")).expect("open db");
@@ -130,7 +164,7 @@ async fn snapshots_at_batch_10_and_20() {
 
     let groups: Vec<(i64, i64, i64)> = (0u32..20).map(|i| seed_group(&db, i)).collect();
 
-    let h = spawn_with_backup(db, backup_dir.clone(), tmpdir);
+    let h = spawn_with_backup(db, backup_dir.clone(), tmpdir, std::time::Duration::ZERO);
     let mut client = InProcessClient::new(h.handler.clone());
 
     for (idx, (_best, dupe, gid)) in groups.iter().enumerate() {
@@ -142,6 +176,8 @@ async fn snapshots_at_batch_10_and_20() {
             })))
             .await
             .unwrap_or_else(|e| panic!("delete {} transport error: {e}", idx + 1));
+        // The copy runs in the background; wait so each due snapshot is counted on its own.
+        assert!(h.handler.wait_post_delete_snapshots(SNAPSHOT_WAIT));
         match resp {
             Response::Delete(r) => {
                 assert!(r.ok, "delete {} must succeed (got ok=false)", idx + 1);
@@ -220,6 +256,7 @@ async fn invalid_backup_dir_does_not_abort_delete() {
             other => panic!("unexpected response variant: {other:?}"),
         }
     }
+    assert!(handler.wait_post_delete_snapshots(SNAPSHOT_WAIT));
 
     let snaps = list_snapshots(&bad_dir);
     assert_eq!(
@@ -279,7 +316,7 @@ async fn cadence_prune_count_after_forty_batches() {
 
     let groups: Vec<(i64, i64, i64)> = (0u32..40).map(|i| seed_group(&db, i + 200)).collect();
 
-    let h = spawn_with_backup(db, backup_dir.clone(), tmpdir);
+    let h = spawn_with_backup(db, backup_dir.clone(), tmpdir, std::time::Duration::ZERO);
     let mut client = InProcessClient::new(h.handler.clone());
 
     for (_best, dupe, gid) in &groups {
@@ -291,6 +328,7 @@ async fn cadence_prune_count_after_forty_batches() {
             })))
             .await
             .expect("delete request must succeed at transport level");
+        assert!(h.handler.wait_post_delete_snapshots(SNAPSHOT_WAIT));
     }
 
     let snapshots = list_snapshots(&backup_dir);
