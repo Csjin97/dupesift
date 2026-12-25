@@ -2372,12 +2372,42 @@ fn request_kind(request: &Request) -> &'static str {
         Request::CrossGroupConflicts { .. } => "cross_group_conflicts",
         Request::FolderStats => "folder_stats",
         Request::ListRedownloads => "list_redownloads",
+        Request::CountRedownloads => "count_redownloads",
+        Request::ClusterLocate { .. } => "cluster_locate",
         Request::ListHwaccelDevices => "list_hwaccel_devices",
         Request::ListMissingHolds => "list_missing_holds",
         Request::ComparisonEvidence { .. } => "comparison_evidence",
         Request::ReviewPairDecisions { .. } => "review_pair_decisions",
         Request::ClusterSearch { .. } => "cluster_search",
         Request::ClusterSearchStats { .. } => "cluster_search_stats",
+    }
+}
+
+impl DaemonRequestHandler {
+    /// Runs actions in order, like `handle(Request::Action(..))` each, but waits for the
+    /// library view once at the end instead of after every action. A bulk delete of 257 groups
+    /// spent about 3 s of 5.2 s in those per-group waits.
+    pub fn handle_actions(&self, actions: Vec<Action>) -> Vec<Reply> {
+        let replies = actions
+            .into_iter()
+            .map(|action| {
+                let reply = self.action(action);
+                self.invalidate_progress_cache();
+                reply
+            })
+            .collect();
+        self.publish_after_action();
+        replies
+    }
+
+    /// Undoes delete batches newest first (`batch_ids` ends with the newest) and stops at the
+    /// first one that does not restore. One trash listing and one library view wait per call;
+    /// 173 single undos spent about 7 s of 17 s on those.
+    pub fn undo_delete_batches(&self, batch_ids: &[i64]) -> Vec<Reply> {
+        let replies = self.undo_batches(batch_ids);
+        self.invalidate_progress_cache();
+        self.publish_after_action();
+        replies
     }
 }
 
@@ -2415,9 +2445,23 @@ impl RequestHandler for DaemonRequestHandler {
                 Ok(page) => Reply::single(Response::ClusterPage(page)),
                 Err(err) => internal(&err),
             },
-            Request::ClusterChanges { query, base_token } => {
-                match self.cluster_changes(&query, base_token) {
-                    Ok(changes) => Reply::single(Response::ClusterChanges(changes)),
+            Request::ClusterChanges {
+                query,
+                base_token,
+                limit,
+            } => match self.cluster_changes(&query, base_token, limit) {
+                Ok(changes) => Reply::single(Response::ClusterChanges(changes)),
+                Err(err) => internal(&err),
+            },
+            Request::ClusterLocate { group_id, reviews } => {
+                match self.cluster_locate(group_id, &reviews) {
+                    Ok(location) => Reply::single(Response::ClusterLocation(location)),
+                    Err(err) => internal(&err),
+                }
+            }
+            Request::CountRedownloads => {
+                match self.with_read_db(|db| FilesRepo::new(db.conn()).count_redownloads()) {
+                    Ok(count) => Reply::single(Response::RedownloadCount(count)),
                     Err(err) => internal(&err),
                 }
             }

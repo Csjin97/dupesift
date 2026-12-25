@@ -106,6 +106,11 @@ export interface ClusterView {
   total: number;
 }
 
+export interface ClusterLocation extends ClusterView {
+  review: ReviewStatus;
+  index: number;
+}
+
 export type ClusterChanges =
   | { kind: "reset" }
   | { kind: "unchanged"; base: string }
@@ -125,6 +130,8 @@ export interface DataSource {
 
   listRedownloads(): Promise<Redownload[]>;
 
+  countRedownloads(): Promise<number>;
+
   deleteRedownloaded(fileIds: readonly number[], permanent: boolean): Promise<DeleteOutcome>;
 
   /** 다시 나타난 영상을 유지한다. 더 새로운 삭제 기록이 같은 내용을 다시 찾을 때까지 목록에서 빠진다. */
@@ -139,7 +146,9 @@ export interface DataSource {
 
   listClusters(query: GroupPageQuery): Promise<ContentCluster[]>;
 
-  clusterChanges(query: ClusterFilter, base: string): Promise<ClusterChanges>;
+  clusterChanges(query: ClusterFilter, base: string, limit?: number): Promise<ClusterChanges>;
+
+  clusterLocate(groupId: number, reviews: readonly ReviewStatus[]): Promise<ClusterLocation | null>;
 
   thumbnailUrl?(
     fileId: number,
@@ -178,7 +187,7 @@ export interface DataSource {
 
   folderStats(): Promise<FolderStat[]>;
 
-  partialOverlaps(groupIds: readonly number[]): Promise<ClipOverlap[]>;
+  partialOverlaps(groupIds: readonly number[], signal?: AbortSignal): Promise<ClipOverlap[]>;
 
   failedTasks(limit: number): Promise<FailedTask[]>;
 
@@ -198,6 +207,13 @@ export interface DataSource {
    * (`UNDO_BATCH_SUPERSEDED`) when a newer delete was made elsewhere.
    */
   undoLastDelete(expectedBatchId?: number): Promise<UndoOutcome>;
+
+  /**
+   * Undo multiple delete batches (array ends with the newest batch) in one RPC.
+   * Results are returned in execution order (newest first), stopping after the
+   * first result with `ok: false`.
+   */
+  undoDeleteBatches(batchIds: readonly number[]): Promise<UndoOutcome[]>;
 
   /** `fileIds` 사이의 모든 파일 쌍에 리뷰 판단을 저장한다. */
   setReviewDecision(fileIds: readonly number[], decision: ReviewDecision): Promise<void>;

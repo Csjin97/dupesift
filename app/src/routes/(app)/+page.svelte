@@ -55,6 +55,12 @@
     fetchClusterCrossGroupConflicts,
     clearCrossGroupConflictsCache,
   } from "#lib/data/crossGroupConflictsCache.ts";
+  import {
+    clearPartialOverlapsCache,
+    getCachedPartialOverlaps,
+    getPartialOverlapsCacheGeneration,
+    setCachedPartialOverlaps,
+  } from "#lib/data/partialOverlapsCache.ts";
   import type { CrossGroupConflict } from "#lib/model/types.ts";
   import {
     collectUndoableBatchIds,
@@ -76,8 +82,9 @@
   import { filterClusters } from "#lib/model/cluster-filter.ts";
 
   const PAGE_SIZE = 30;
-  const LOAD_ALL_PAGE_SIZE = 300;
+  const LOAD_ALL_PAGE_SIZE = 2000;
   const BASE_ROW_HEIGHT = 140;
+  const PARTIAL_OVERLAPS_DEBOUNCE_MS = 120;
 
   const FRAME_TIMING_SAMPLE_CAPACITY = 120;
 
@@ -130,15 +137,30 @@
     return readClusterPrefix(dataSource, { trust, review: reviewArg(rev), ...listArgs() }, count, MAX_LIST_LIMIT);
   }
 
-  // Only an uninterrupted sequence of pages may seed a delta. A stable display
-  // can differ from server order after a refresh (new items stay pending).
+  // `serverWindow` holds the contiguous server prefix `0..rows.length` for `view`,
+  // even when `mergeStable` keeps `clusters` in a stable display order or holds back `pendingNew`.
   let pageView: ClusterView | undefined;
   let serverWindow: ClusterWindow | undefined;
 
-  function rememberWindow(window: ClusterWindow, displayed: ContentCluster[]): void {
+  function rememberWindow(window: ClusterWindow): void {
     const { view, rows } = window;
-    pageView = rows === displayed ? view : undefined;
-    serverWindow = view && rows.length === view.total ? window : undefined;
+    const valid =
+      Boolean(view) &&
+      rows.length <= view!.total &&
+      (rows.length === view!.total || rows.length > 0);
+    pageView = valid ? view : undefined;
+    serverWindow = valid ? window : undefined;
+  }
+
+  /** Returns `undefined` for a full window (omit `limit`), the held prefix size for a partial window, or `null` if delta is unsupported. */
+  function clusterChangeLimit(window: ClusterWindow): number | undefined | null {
+    const { view, rows } = window;
+    if (!view) return null;
+    if (rows.length === view.total) return undefined;
+    if (rows.length > 0 && rows.length < view.total && rows.length <= MAX_LIST_LIMIT) {
+      return rows.length;
+    }
+    return null;
   }
   // Replacement-only arrays/objects: avoid deep Svelte 5 Proxy wrapping on 10k-50k clusters.
   let clusters = $state.raw<ContentCluster[]>([]);
@@ -271,6 +293,7 @@
 
   onDestroy(() => {
     groupLoadGeneration += 1;
+    cancelPendingOverlapFetch();
     flushPendingSearchUrlSync();
     stopResizeListeners?.();
   });
@@ -557,11 +580,11 @@
   let bulkProgress = $state.raw<{ done: number; total: number } | null>(null);
   let bulkPlan = $state.raw<BulkDeletionPlan | null>(null);
   let bulkConflicts = $state.raw<CrossGroupConflict[]>([]);
+  let bulkDialogAllConflicts: CrossGroupConflict[] = [];
+  let bulkDialogGroupFingerprint = "";
   let bulkPlanChangedNotice = $state("");
   let bulkMode = $state<DeleteMode>("trash");
   let bulkPolicy = $state<BestCopyMode>("archival");
-  let bulkRecomputing = $state(false);
-  let bulkPolicyRequestId = 0;
   let bulkBusy = $state(false);
   let openingBulk = $state(false);
   let deciding = $state(false);
@@ -580,6 +603,35 @@
   let relistInFlight = 0;
   let groupLoadGeneration = 0;
   let selectionRequestId = 0;
+  let overlapDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let overlapAbortController: AbortController | null = null;
+
+  function cancelPendingOverlapFetch(): void {
+    if (overlapDebounceTimer !== null) {
+      clearTimeout(overlapDebounceTimer);
+      overlapDebounceTimer = null;
+    }
+    if (overlapAbortController !== null) {
+      overlapAbortController.abort();
+      overlapAbortController = null;
+    }
+  }
+
+  function currentGroupsRevision(): number | null {
+    const snap = progressSnapshot?.groupsRevision ?? null;
+    if (lastGroupsRevision !== null && snap !== null) {
+      return Math.max(lastGroupsRevision, snap);
+    }
+    return lastGroupsRevision ?? snap;
+  }
+
+  function clearCachesIfUnversioned(revision: number | null): void {
+    if (revision === null) {
+      cancelPendingOverlapFetch();
+      clearCrossGroupConflictsCache();
+      clearPartialOverlapsCache();
+    }
+  }
 
   const frameTimer = new FrameTimingBuffer(FRAME_TIMING_SAMPLE_CAPACITY);
   const scanningActive = $derived(progressSnapshot ? isScanning(progressSnapshot) : false);
@@ -626,17 +678,58 @@
 
   async function selectCluster(cluster: ContentCluster): Promise<void> {
     const requestId = ++selectionRequestId;
+    cancelPendingOverlapFetch();
     selectedCluster = cluster;
     selectedOverlaps = [];
     selectedConflicts = [];
+    const gids = clusterOverlapGroupIds(cluster);
+    if (gids.length === 0) return;
+    const revision = currentGroupsRevision();
+
+    const cachedOverlaps = getCachedPartialOverlaps(gids, revision);
+    const cacheGen = getPartialOverlapsCacheGeneration();
+    if (cachedOverlaps !== undefined) {
+      selectedOverlaps = cachedOverlaps;
+    } else {
+      overlapDebounceTimer = setTimeout(() => {
+        overlapDebounceTimer = null;
+        if (requestId !== selectionRequestId || cacheGen !== getPartialOverlapsCacheGeneration()) {
+          return;
+        }
+        const controller = new AbortController();
+        overlapAbortController = controller;
+        void dataSource
+          .partialOverlaps(gids, controller.signal)
+          .then((overlaps) => {
+            if (controller.signal.aborted || cacheGen !== getPartialOverlapsCacheGeneration()) {
+              return;
+            }
+            setCachedPartialOverlaps(gids, overlaps, revision, cacheGen);
+            if (requestId === selectionRequestId) {
+              selectedOverlaps = overlaps;
+            }
+          })
+          .catch((err) => {
+            if (
+              controller.signal.aborted ||
+              requestId !== selectionRequestId ||
+              cacheGen !== getPartialOverlapsCacheGeneration()
+            ) {
+              return;
+            }
+            errorStore.reportError(err);
+          })
+          .finally(() => {
+            if (overlapAbortController === controller) {
+              overlapAbortController = null;
+            }
+          });
+      }, PARTIAL_OVERLAPS_DEBOUNCE_MS);
+    }
+
     try {
-      const gids = clusterOverlapGroupIds(cluster);
-      const [overlaps, conflicts] = await Promise.all([
-        dataSource.partialOverlaps(gids),
-        fetchClusterCrossGroupConflicts(dataSource, gids),
-      ]);
+      const conflicts = await fetchClusterCrossGroupConflicts(dataSource, gids, revision);
       if (requestId === selectionRequestId) {
-        selectedOverlaps = overlaps;
         selectedConflicts = conflicts;
       }
     } catch (err) {
@@ -670,47 +763,57 @@
     }
     // Stage the prefix separately. A miss or interrupted lookup must not change the user's view.
     try {
-      for (const tab of reviewTabs.toSorted((a, b) => Number(b.id === review) - Number(a.id === review))) {
-        const rows: ContentCluster[] = [];
-        let view: ClusterView | undefined;
-        const count = await dataSource.countClusters(undefined, tab.id);
+      const orderedTabs = reviewTabs.toSorted(
+        (a, b) => Number(b.id === review) - Number(a.id === review),
+      );
+      const reviewOrder = orderedTabs.map((tab) => tab.id);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const located = await dataSource.clusterLocate(groupId, reviewOrder);
         if (stale()) return;
-        while (rows.length < count) {
-          const page = await readClusterPage(dataSource, {
-            review: tab.id, offset: rows.length, limit: Math.min(MAX_LIST_LIMIT, count - rows.length),
-          });
-          if (stale()) return;
-          if (!rows.length) view = page.view;
-          if (!sameView(view, page.view)) throw new Error("Cluster view changed");
-          if (!page.rows.length) break;
-          const target = findClusterByGroupId(page.rows, groupId);
-          rows.push(...page.rows);
-          if (!target) continue;
-          filter = "ALL";
-          review = tab.id;
-          saveReviewTab(review);
-          searchQuery = serverSearch = "";
-          sortMode = "default";
-          lastServerListKey = "|";
-          hideResolved = onlyWithSelected = false;
-          if (target.introOutro) introOutroVisibilityStore.set(true);
-          bulkSelectedIds = new Set();
-          total = view?.total ?? count;
-          replaceClusters(rows, ++groupLoadGeneration);
-          rememberWindow({ rows, view }, rows);
-          lastGroupsRevision = view?.revision ?? null;
-          pendingNew = 0;
-          loading = replacingList = listError = autoLoadStalled = false;
-          loadedOk = true;
-          clearCrossGroupConflictsCache();
-          void refreshTabCounts(filter, review);
-          notice = t("review.goto_found", { tab: t(tab.key) });
-          await tick();
-          if (request !== navigationId || generation + 1 !== groupLoadGeneration) return;
-          virtualList?.scrollToIndex?.(displayedClusters.indexOf(target));
-          await selectCluster(target);
+        if (!located) {
+          notice = t("review.goto_group_not_found", { groupId });
           return;
         }
+        const tab = orderedTabs.find((entry) => entry.id === located.review);
+        if (!tab) throw new Error("Unexpected review status from cluster_locate");
+        const prefixCount = Math.min(located.total, Math.max(PAGE_SIZE, located.index + 1));
+        const window = await readClusterPrefix(
+          dataSource,
+          { review: tab.id },
+          prefixCount,
+          MAX_LIST_LIMIT,
+        );
+        if (stale()) return;
+        const target = findClusterByGroupId(window.rows, groupId);
+        if (!target) {
+          if (attempt === 0 && window.view && !sameView(located, window.view)) continue;
+          notice = t("review.goto_group_not_found", { groupId });
+          return;
+        }
+        filter = "ALL";
+        review = tab.id;
+        saveReviewTab(review);
+        searchQuery = serverSearch = "";
+        sortMode = "default";
+        lastServerListKey = "|";
+        hideResolved = onlyWithSelected = false;
+        if (target.introOutro) introOutroVisibilityStore.set(true);
+        bulkSelectedIds = new Set();
+        total = window.view?.total ?? located.total;
+        replaceClusters(window.rows, ++groupLoadGeneration);
+        rememberWindow(window);
+        lastGroupsRevision = window.view?.revision ?? located.revision;
+        pendingNew = 0;
+        loading = replacingList = listError = autoLoadStalled = false;
+        loadedOk = true;
+        clearCachesIfUnversioned(lastGroupsRevision);
+        void refreshTabCounts(filter, review);
+        notice = t("review.goto_found", { tab: t(tab.key) });
+        await tick();
+        if (request !== navigationId || generation + 1 !== groupLoadGeneration) return;
+        virtualList?.scrollToIndex?.(displayedClusters.indexOf(target));
+        await selectCluster(target);
+        return;
       }
       notice = t("review.goto_group_not_found", { groupId });
     } catch {
@@ -826,24 +929,29 @@
     try {
       if (!keepSelection) {
         selectionRequestId += 1;
+        cancelPendingOverlapFetch();
         selectedCluster = null;
         selectedOverlaps = [];
         selectedConflicts = [];
       }
       const args = listArgs();
       const requestedReview = reviewArg();
-      const [nextTotal, nextClusters] = await Promise.all([
-        dataSource.countClusters(requestedTrust, requestedReview, args.search),
-        readClusterPage(dataSource, {
-          trust: requestedTrust,
-          review: requestedReview,
-          limit: PAGE_SIZE,
-          offset: 0,
-          ...args,
-        }),
-      ]);
+      const nextClusters = await readClusterPage(dataSource, {
+        trust: requestedTrust,
+        review: requestedReview,
+        limit: PAGE_SIZE,
+        offset: 0,
+        ...args,
+      });
       if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return;
-      total = nextClusters.view?.total ?? nextTotal;
+      let nextTotal: number;
+      if (nextClusters.view !== undefined) {
+        nextTotal = nextClusters.view.total;
+      } else {
+        nextTotal = await dataSource.countClusters(requestedTrust, requestedReview, args.search);
+        if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return;
+      }
+      total = nextTotal;
       // A search total is not the tab's count; the badges keep counting the whole tab.
       if (!args.search && review !== "ALL") {
         trustCounts = { ...trustCounts, [filter]: total };
@@ -851,13 +959,13 @@
       }
       void refreshTabCounts(filter, review);
       replaceClusters(nextClusters.rows, generation);
-      rememberWindow(nextClusters, clusters);
+      rememberWindow(nextClusters);
       pendingNew = 0;
       autoLoadStalled = false;
       loadedOk = true;
       listError = false;
       lastGroupsRevision = nextClusters.view?.revision ?? requestedRevision;
-      clearCrossGroupConflictsCache();
+      clearCachesIfUnversioned(lastGroupsRevision);
     } catch (err) {
       if (generation === groupLoadGeneration) {
         warnCode("cluster reload failed", err);
@@ -910,17 +1018,20 @@
     const args = listArgs();
     const requestedReview = reviewArg();
     const baseline = serverWindow;
+    const changeLimit = baseline ? clusterChangeLimit(baseline) : null;
     loading = true;
     try {
       let window: ClusterWindow | null = null;
       let counts: ClusterTabCounts | undefined;
-      if (revisionChanged && baseline?.view && requestedReview !== undefined) {
+      if (revisionChanged && baseline?.view && changeLimit !== null && requestedReview !== undefined) {
         try {
           const change = await dataSource.clusterChanges(
-            { trust: requestedTrust, review: requestedReview, ...args }, baseline.view.token,
+            { trust: requestedTrust, review: requestedReview, ...args },
+            baseline.view.token,
+            changeLimit,
           );
           if (stale() || baseline !== serverWindow) return;
-          window = applyClusterChanges(baseline, change);
+          window = applyClusterChanges(baseline, change, changeLimit);
           if (window && change.kind === "delta") counts = change.counts;
         } catch {
           // Lost response, invalid payload or reset: retry via the full prefix below.
@@ -939,19 +1050,19 @@
         if (stale()) return;
         total = window.view?.total ?? newTotal;
       } else {
-        total = window.rows.length;
+        total = window.view?.total ?? window.rows.length;
       }
       // 보고 있는 순서를 흔들지 않는다. 새 묶음은 "새 결과 · 갱신" 버튼으로 받는다.
       const merged = mergeStable(clusters, window.rows);
       if (!clustersEqual(clusters, merged.clusters)) {
         replaceClusters(merged.clusters, generation);
       }
-      rememberWindow(window, clusters);
+      rememberWindow(window);
       pruneBulkSelection(merged.clusters);
       pendingNew = merged.newCount;
       loadedOk = true;
       lastGroupsRevision = window.view?.revision ?? groupsRevision;
-      clearCrossGroupConflictsCache();
+      clearCachesIfUnversioned(lastGroupsRevision);
       listError = false;
       if (counts) {
         tabCountRequestId++;
@@ -973,11 +1084,13 @@
   }
 
   async function loadMore(): Promise<void> {
-    if (loading || clusters.length >= total) return;
+    const baseWindow = serverWindow;
+    const canExtend = Boolean(baseWindow?.view && pageView && sameView(pageView, baseWindow.view));
+    const offset = canExtend ? baseWindow!.rows.length : clusters.length;
+    if (loading || offset >= total) return;
     const generation = groupLoadGeneration;
     const requestedFilter = viewKey();
     const requestedTrust = trustArg();
-    const offset = clusters.length;
     loading = true;
     try {
       const page = await readClusterPage(dataSource, {
@@ -990,8 +1103,17 @@
       if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return;
       // 순서를 지키느라 새 묶음을 끼워 넣지 않았으면 서버 쪽 위치가 밀려 이미 보이는 묶음이 다시 올 수 있다.
       const addedCount = appendUniqueClusters(page.rows, generation);
-      if (!sameView(pageView, page.view) || addedCount !== page.rows.length) pageView = undefined;
-      rememberWindow({ view: pageView, rows: clusters }, clusters);
+      const extendsWindow =
+        canExtend &&
+        baseWindow === serverWindow &&
+        Boolean(page.view) &&
+        sameView(pageView, page.view) &&
+        addedCount === page.rows.length;
+      if (extendsWindow) {
+        rememberWindow({ view: page.view, rows: baseWindow!.rows.concat(page.rows) });
+      } else {
+        rememberWindow({ view: undefined, rows: clusters });
+      }
       // 더한 것이 없으면(서버 순서가 밀려 이미 보이는 것만 왔음) 자동으로 이어 불러오기를 멈춘다.
       autoLoadStalled = addedCount === 0;
       listError = false;
@@ -1085,17 +1207,19 @@
       if (stale()) return false;
       const requestedRevision = progressSnapshot?.groupsRevision ?? null;
       const baseline = serverWindow;
+      const changeLimit = baseline ? clusterChangeLimit(baseline) : null;
       let nextClusters: ClusterWindow | null = null;
       let counts: ClusterTabCounts | undefined;
-      if (baseline?.view && requestedReviewArg !== undefined) {
+      if (baseline?.view && changeLimit !== null && requestedReviewArg !== undefined) {
         try {
           const change = await dataSource.clusterChanges(
             { trust: requestedTrust, review: requestedReviewArg, ...args },
             baseline.view.token,
+            changeLimit,
           );
           if (stale()) return false;
           if (baseline === serverWindow) {
-            nextClusters = applyClusterChanges(baseline, change);
+            nextClusters = applyClusterChanges(baseline, change, changeLimit);
             if (nextClusters && change.kind === "delta") counts = change.counts;
           }
         } catch {
@@ -1122,12 +1246,12 @@
       }
       total = nextTotal;
       replaceClusters(nextClusters.rows, generation);
-      rememberWindow(nextClusters, clusters);
+      rememberWindow(nextClusters);
       pendingNew = 0;
       autoLoadStalled = false;
       pruneBulkSelection(nextClusters.rows);
       lastGroupsRevision = nextClusters.view?.revision ?? requestedRevision;
-      clearCrossGroupConflictsCache();
+      clearCachesIfUnversioned(lastGroupsRevision);
       if (counts) {
         tabCountRequestId++;
         applyTabCounts(counts);
@@ -1164,6 +1288,7 @@
       await selectCluster(next);
     } else {
       selectionRequestId += 1;
+      cancelPendingOverlapFetch();
       selectedCluster = null;
       selectedOverlaps = [];
       selectedConflicts = [];
@@ -1261,11 +1386,13 @@
       activeBestCopyMode,
     );
 
-    return executeDeleteRequests(requests, mode, async (...args) => {
+    return executeDeleteRequests(requests, mode, async (batch, deleteMode) => {
       try {
-        return await dataSource.deleteFiles(...args);
+        return await dataSource.bulkDeleteFiles(batch, deleteMode);
       } finally {
+        cancelPendingOverlapFetch();
         clearCrossGroupConflictsCache();
+        clearPartialOverlapsCache();
       }
     });
   }
@@ -1388,11 +1515,16 @@
   const LOAD_ALL_FLUSH_INTERVAL_MS = 180;
 
   async function loadAllRemaining(): Promise<void> {
-    if (loading || listError || clusters.length >= total) return;
+    const baseWindow = serverWindow;
+    let serverRows: ContentCluster[] | null =
+      baseWindow?.view && pageView && sameView(pageView, baseWindow.view)
+        ? baseWindow.rows.slice()
+        : null;
+    let loadedCount = serverRows ? serverRows.length : clusters.length;
+    if (loading || listError || loadedCount >= total) return;
     const generation = groupLoadGeneration;
     const requestedFilter = viewKey();
     const requestedTrust = trustArg();
-    let loadedCount = clusters.length;
     let buffered: ContentCluster[] = [];
     let lastFlushAt = performance.now();
 
@@ -1418,7 +1550,7 @@
           ...listArgs(),
         });
         if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return;
-        if (page.view && !sameView(pageView, page.view)) {
+        if (page.view && (!pageView || !sameView(pageView, page.view))) {
           // The first page or a buffered page expired. Re-read a coherent
           // prefix, without letting the old buffer overwrite the replacement.
           const fresh = await listPrefix(requestedTrust, review, page.view.total || PAGE_SIZE);
@@ -1426,16 +1558,23 @@
           buffered = [];
           total = fresh.view?.total ?? fresh.rows.length;
           replaceClusters(fresh.rows, generation);
-          rememberWindow(fresh, clusters);
+          rememberWindow(fresh);
           pruneBulkSelection(clusters);
           pendingNew = 0;
           if (fresh.view) lastGroupsRevision = fresh.view.revision;
-          clearCrossGroupConflictsCache();
+          clearCachesIfUnversioned(lastGroupsRevision);
           void refreshTabCounts(filter, review);
           return;
         }
         const added = shownClusterIds.filterUnique(page.rows, generation, clusters);
-        if (!page.view || added.length !== page.rows.length) pageView = undefined;
+        if (!page.view || added.length !== page.rows.length) {
+          pageView = undefined;
+          serverRows = null;
+        } else if (serverRows) {
+          for (let i = 0; i < page.rows.length; i += 1) {
+            serverRows.push(page.rows[i]);
+          }
+        }
         if (added.length === 0) {
           autoLoadStalled = true;
           break;
@@ -1450,10 +1589,11 @@
         }
       }
       flushBuffered();
-      rememberWindow({ view: pageView, rows: clusters }, clusters);
+      rememberWindow({ view: pageView, rows: serverRows ?? clusters });
     } catch (err) {
       if (generation === groupLoadGeneration) {
         flushBuffered();
+        rememberWindow({ view: pageView, rows: serverRows ?? clusters });
         warnCode("load more failed", err);
         appendFailed = true;
         listError = true;
@@ -1483,36 +1623,51 @@
           ? (groups: number[][]) => dataSource.bulkSetReviewDecision(groups, decision)
           : (groups: number[][]) => dataSource.bulkClearReviewDecision(groups);
 
-      // One request per cluster, so a stale or oversized cluster fails alone.
-      const decideEach = async (list: ContentCluster[]): Promise<void> => {
-        let cursor = 0;
-        const workerCount = Math.min(BULK_DECIDE_CONCURRENCY, list.length);
-        await Promise.all(
-          Array.from({ length: workerCount }, async () => {
-            while (cursor < list.length) {
-              const target = list[cursor++];
-              const fileIds = target.members.map((m) => m.fileId);
-              try {
-                if (decision) await dataSource.setReviewDecision(fileIds, decision);
-                else await dataSource.clearReviewDecision(fileIds);
-                succeededIds.add(target.clusterId);
-              } catch (err) {
-                if (firstError === null) firstError = err;
-              }
-            }
-          }),
-        );
+      let activeSlots = 0;
+      const slotWaiters: Array<() => void> = [];
+      const withSlot = async (fn: () => Promise<void>): Promise<void> => {
+        if (activeSlots < BULK_DECIDE_CONCURRENCY) {
+          activeSlots += 1;
+        } else {
+          await new Promise<void>((resolve) => slotWaiters.push(resolve));
+        }
+        try {
+          await fn();
+        } finally {
+          const next = slotWaiters.shift();
+          if (next) {
+            next();
+          } else {
+            activeSlots -= 1;
+          }
+        }
+      };
+
+      // The batch is all-or-nothing; bisect failed slices recursively (still at most
+      // BULK_DECIDE_CONCURRENCY in flight) to isolate bad clusters without retrying one by one.
+      const bisectDecide = async (list: readonly ContentCluster[]): Promise<void> => {
+        if (list.length === 0) return;
+        const groups = list.map((target) => target.members.map((m) => m.fileId));
+        try {
+          await withSlot(() => bulkOp(groups));
+          for (const target of list) succeededIds.add(target.clusterId);
+          return;
+        } catch (err) {
+          if (list.length <= 1) {
+            if (firstError === null) firstError = err;
+            return;
+          }
+        }
+        const mid = Math.ceil(list.length / 2);
+        await Promise.all([
+          bisectDecide(list.slice(0, mid)),
+          bisectDecide(list.slice(mid)),
+        ]);
       };
 
       for (let i = 0; i < targets.length; i += BULK_DECIDE_BATCH_LIMIT) {
         const chunk = targets.slice(i, i + BULK_DECIDE_BATCH_LIMIT);
-        try {
-          await bulkOp(chunk.map((target) => target.members.map((m) => m.fileId)));
-          for (const target of chunk) succeededIds.add(target.clusterId);
-        } catch {
-          // The batch is all-or-nothing; retry per cluster to keep the valid ones.
-          await decideEach(chunk);
-        }
+        await bisectDecide(chunk);
       }
 
       if (firstError !== null) {
@@ -1551,6 +1706,7 @@
       !clusters.some((c) => c.clusterId === selectedCluster?.clusterId)
     ) {
       selectionRequestId += 1;
+      cancelPendingOverlapFetch();
       selectedCluster = null;
       selectedOverlaps = [];
       selectedConflicts = [];
@@ -1586,6 +1742,33 @@
     return true;
   }
 
+  function bulkConflictGroupIds(targets: readonly ContentCluster[]): number[] {
+    const ids: number[] = [];
+    for (let i = 0; i < targets.length; i += 1) {
+      const members = targets[i].members;
+      for (let j = 0; j < members.length; j += 1) {
+        if (members[j].trust !== "POSSIBLE") {
+          ids.push(members[j].groupId);
+        }
+      }
+    }
+    return ids;
+  }
+
+  function bulkTargetsGroupFingerprint(targets: readonly ContentCluster[]): string {
+    const entries: string[] = [];
+    for (let i = 0; i < targets.length; i += 1) {
+      const cluster = targets[i];
+      const members = cluster.members
+        .map((m) => `${m.groupId}:${m.fileId}:${m.trust}`)
+        .sort()
+        .join(",");
+      entries.push(`${cluster.clusterId}[${members}]`);
+    }
+    entries.sort();
+    return entries.join("|");
+  }
+
   async function openBulkDialog(
     mode: DeleteMode,
     explicitTargets?: readonly ContentCluster[],
@@ -1598,14 +1781,19 @@
     const plan = planBulkDeletion(targets, mode, initialPolicy);
     const generation = groupLoadGeneration;
     const requestedFilter = viewKey();
+    const fingerprint = bulkTargetsGroupFingerprint(targets);
     openingBulk = true;
     try {
-      const groupIds = plan.perCluster.flatMap(({ cluster }) =>
-        cluster.members.map((member) => member.groupId),
+      const groupIds = bulkConflictGroupIds(targets);
+      const conflicts = await fetchClusterCrossGroupConflicts(
+        dataSource,
+        groupIds,
+        currentGroupsRevision(),
       );
-      const conflicts = await fetchClusterCrossGroupConflicts(dataSource, groupIds);
       // 기다리는 사이 탭·목록이 바뀌었으면 지난 화면의 계획으로 대화상자를 열지 않는다.
       if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return;
+      bulkDialogAllConflicts = conflicts;
+      bulkDialogGroupFingerprint = fingerprint;
       const deletingIds = new Set(plan.toDelete.map((item) => item.fileId));
       bulkConflicts = conflicts.filter((conflict) => deletingIds.has(conflict.fileId));
     } catch (err) {
@@ -1639,40 +1827,42 @@
     const targetIds = bulkTargetClusterIds.size > 0 ? bulkTargetClusterIds : bulkSelectedIds;
     const targets = clusters.filter((c) => targetIds.has(c.clusterId));
     if (targets.length === 0) return;
-    const requestId = ++bulkPolicyRequestId;
-    const generation = groupLoadGeneration;
-    const requestedFilter = viewKey();
     const nextPlan = planBulkDeletion(targets, bulkMode, nextPolicy);
+    const deletingIds = new Set(nextPlan.toDelete.map((item) => item.fileId));
+    const currentFingerprint = bulkTargetsGroupFingerprint(targets);
     bulkPolicy = nextPolicy;
     bulkPlan = nextPlan;
     bulkPlanChangedNotice = "";
-    bulkRecomputing = true;
+    if (currentFingerprint === bulkDialogGroupFingerprint) {
+      bulkConflicts = bulkDialogAllConflicts.filter((conflict) => deletingIds.has(conflict.fileId));
+      return;
+    }
+    const generation = groupLoadGeneration;
+    const requestedFilter = viewKey();
+    bulkBusy = true;
     try {
-      const groupIds = nextPlan.perCluster.flatMap(({ cluster }) =>
-        cluster.members.map((member) => member.groupId),
+      const conflicts = await fetchClusterCrossGroupConflicts(
+        dataSource,
+        bulkConflictGroupIds(targets),
+        currentGroupsRevision(),
       );
-      const conflicts = await fetchClusterCrossGroupConflicts(dataSource, groupIds);
-      if (
-        requestId !== bulkPolicyRequestId ||
-        generation !== groupLoadGeneration ||
-        requestedFilter !== viewKey() ||
-        !bulkDialogOpen
-      ) {
+      if (generation !== groupLoadGeneration || requestedFilter !== viewKey() || !bulkDialogOpen) {
         return;
       }
-      const deletingIds = new Set(nextPlan.toDelete.map((item) => item.fileId));
+      bulkDialogAllConflicts = conflicts;
+      bulkDialogGroupFingerprint = currentFingerprint;
       bulkConflicts = conflicts.filter((conflict) => deletingIds.has(conflict.fileId));
     } catch (err) {
-      if (requestId === bulkPolicyRequestId && bulkDialogOpen) {
+      if (generation === groupLoadGeneration && requestedFilter === viewKey() && bulkDialogOpen) {
         errorStore.reportError(err);
       }
     } finally {
-      if (requestId === bulkPolicyRequestId) bulkRecomputing = false;
+      bulkBusy = false;
     }
   }
 
   async function confirmBulkDelete(excludedClusterIds?: ReadonlySet<number>): Promise<void> {
-    if (bulkBusy || bulkRecomputing) return;
+    if (bulkBusy) return;
     // bulkPlan은 다이얼로그를 연 시점의 스냅샷이다. 대화상자가 열린 동안
     // 백그라운드 새로고침으로 clusters가 갱신됐다면 최신 계획과 대조해,
     // 삭제 대상이 달라진 경우 무통지 삭제 대신 계획·충돌을 갱신하고 재확인을 요구한다.
@@ -1684,23 +1874,34 @@
       bulkDialogOpen = false;
       bulkSelectedIds = new Set();
       bulkTargetClusterIds = new Set();
+      bulkDialogAllConflicts = [];
+      bulkDialogGroupFingerprint = "";
       bulkConflicts = [];
       notice = t("bulk_dialog.desc_empty");
       return;
     }
 
-    if (!bulkPlan || !sameFileIdSet(fullPlan.toDelete, bulkPlan.toDelete)) {
+    const currentFingerprint = bulkTargetsGroupFingerprint(allTargets);
+    if (
+      !bulkPlan ||
+      !sameFileIdSet(fullPlan.toDelete, bulkPlan.toDelete) ||
+      currentFingerprint !== bulkDialogGroupFingerprint
+    ) {
       const generation = groupLoadGeneration;
       const requestedFilter = viewKey();
       bulkBusy = true;
       try {
-        const groupIds = fullPlan.perCluster.flatMap(({ cluster }) =>
-          cluster.members.map((member) => member.groupId),
+        const groupIds = bulkConflictGroupIds(allTargets);
+        const conflicts = await fetchClusterCrossGroupConflicts(
+          dataSource,
+          groupIds,
+          currentGroupsRevision(),
         );
-        const conflicts = await fetchClusterCrossGroupConflicts(dataSource, groupIds);
         if (generation !== groupLoadGeneration || requestedFilter !== viewKey() || !bulkDialogOpen) {
           return;
         }
+        bulkDialogAllConflicts = conflicts;
+        bulkDialogGroupFingerprint = currentFingerprint;
         const deletingIds = new Set(fullPlan.toDelete.map((item) => item.fileId));
         bulkConflicts = conflicts.filter((conflict) => deletingIds.has(conflict.fileId));
         bulkPlan = fullPlan;
@@ -1753,7 +1954,9 @@
       anyFailed = true;
     } finally {
       bulkProgress = null;
+      cancelPendingOverlapFetch();
       clearCrossGroupConflictsCache();
+      clearPartialOverlapsCache();
     }
     const batchIds = collectUndoableBatchIds(outcomes, bulkMode);
     totalRemoved = outcomes.reduce((sum, outcome) => sum + outcome.removedFileIds.length, 0);
@@ -1765,6 +1968,8 @@
     bulkDialogOpen = false;
     bulkSelectedIds = new Set();
     bulkTargetClusterIds = new Set();
+    bulkDialogAllConflicts = [];
+    bulkDialogGroupFingerprint = "";
     bulkConflicts = [];
     bulkPlanChangedNotice = "";
 
@@ -1807,7 +2012,7 @@
     undoInProgress = true;
     const result = await executeUndoBatches(
       undoBatchIds,
-      (batchId) => dataSource.undoLastDelete(batchId),
+      (batchIds) => dataSource.undoDeleteBatches(batchIds),
     );
     undoInProgress = false;
     undoBatchIds = result.remainingBatchIds;
@@ -1815,6 +2020,9 @@
       errorStore.reportError(result.error);
     }
     if (result.changed) {
+      cancelPendingOverlapFetch();
+      clearCrossGroupConflictsCache();
+      clearPartialOverlapsCache();
       // 보던 범위·선택을 그대로 두고 다시 받는다(처음 페이지로 돌아가지 않는다). 열린 묶음은
       // 복구된 구성원으로 다시 읽는다.
       try {
@@ -1843,7 +2051,7 @@
       !listError &&
       !autoLoadStalled &&
       clusters.length + pendingNew < total &&
-      visibleClusters.length < PAGE_SIZE
+      visibleClusters.length + pendingNew < PAGE_SIZE
     ) {
       void loadMore();
     }
@@ -1916,6 +2124,8 @@
 
   function closeSelectedCluster(): void {
     const closedId = selectedCluster?.clusterId ?? null;
+    selectionRequestId += 1;
+    cancelPendingOverlapFetch();
     selectedCluster = null;
     selectedOverlaps = [];
     selectedConflicts = [];
@@ -2665,7 +2875,6 @@
       bind:mode={bulkMode}
       policy={bulkPolicy}
       defaultPolicy={activeBestCopyMode}
-      recomputing={bulkRecomputing}
       busy={bulkBusy}
       conflicts={bulkConflicts}
       notice={bulkPlanChangedNotice}

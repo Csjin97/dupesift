@@ -34,6 +34,48 @@ fn get_vec<T: serde::de::DeserializeOwned>(
     get_field(payload, snake, camel).and_then(|v| serde::Deserialize::deserialize(v).ok())
 }
 
+fn action_result_from_reply(response: IpcResponse) -> dupesift_ipc::protocol::ActionResult {
+    match response {
+        IpcResponse::Action(result) => result,
+        IpcResponse::Error(err) => dupesift_ipc::protocol::ActionResult {
+            accepted: false,
+            detail: err.message,
+            code: Some(err.code),
+            params: err.params,
+        },
+        _ => dupesift_ipc::protocol::ActionResult {
+            accepted: false,
+            detail: "unexpected response".to_owned(),
+            code: Some("UNEXPECTED_RESPONSE".to_owned()),
+            params: ParamMap::new(),
+        },
+    }
+}
+
+fn undo_result_from_reply(response: IpcResponse) -> dupesift_ipc::protocol::UndoResult {
+    let refused = |detail: String, code: Option<String>, params: ParamMap| {
+        dupesift_ipc::protocol::UndoResult {
+            ok: false,
+            group_id: None,
+            restored_file_ids: Vec::new(),
+            missing_paths: Vec::new(),
+            detail,
+            code,
+            params,
+        }
+    };
+    match response {
+        IpcResponse::Undo(result) => result,
+        IpcResponse::Error(err) => refused(err.message, Some(err.code), err.params),
+        IpcResponse::Action(action) => refused(action.detail, action.code, action.params),
+        _ => refused(
+            "unexpected response".to_owned(),
+            Some("UNEXPECTED_RESPONSE".to_owned()),
+            ParamMap::new(),
+        ),
+    }
+}
+
 fn delete_action_for_mode(mode: &str) -> Result<fn(DeleteRequest) -> Action, &'static str> {
     match mode {
         "trash" => Ok(Action::MoveToTrash),
@@ -445,6 +487,18 @@ impl ServerState {
         Ok(permit)
     }
 
+    fn enter_control_slot(&self) -> std::result::Result<ControlSlot, RpcFailure> {
+        ControlSlot::try_enter(&self.control_in_flight).ok_or_else(|| {
+            RpcFailure::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "server.control_busy",
+                format!(
+                    "Too many control requests in progress ({MAX_CONTROL_IN_FLIGHT}); please retry"
+                ),
+            )
+        })
+    }
+
     /// 긴급 상태 제어 명령(start, pause, stop, reset 등)을 세마포어 대기 없이 즉시 분기 실행합니다.
     /// 진단 내보내기 등 무거운 블로킹 작업은 세마포어 제어를 받도록 dispatch를 사용해야 합니다.
     pub async fn dispatch_control(
@@ -459,16 +513,7 @@ impl ServerState {
         let slot = if is_run_state_action(&req) {
             None
         } else {
-            let Some(slot) = ControlSlot::try_enter(&self.control_in_flight) else {
-                return Err(RpcFailure::new(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "server.control_busy",
-                    format!(
-                        "Too many control requests in progress ({MAX_CONTROL_IN_FLIGHT}); please retry"
-                    ),
-                ));
-            };
-            Some(slot)
+            Some(self.enter_control_slot()?)
         };
         let handler = self.get_handler().await?;
         tokio::task::spawn_blocking(move || {
@@ -860,7 +905,12 @@ impl ServerState {
                             return bad_request("request.invalid", "invalid base_token");
                         };
                         return Some(handle_single!(
-                            self.dispatch(Request::ClusterChanges { query, base_token: token.to_owned() }).await,
+                            self.dispatch(Request::ClusterChanges {
+                                query,
+                                base_token: token.to_owned(),
+                                // Only a client that names its held rows gets a prefix delta.
+                                limit: payload.get("limit").is_some().then_some(limit),
+                            }).await,
                             IpcResponse::ClusterChanges(changes) => changes_json(changes)
                         ));
                     }
@@ -1013,6 +1063,47 @@ impl ServerState {
                 Some(handle_single!(
                     self.dispatch(Request::OperationArtifactPreview { artifact_ids }).await,
                     IpcResponse::OperationArtifactPreview(preview) => preview
+                ))
+            }
+            "count_redownloads" => Some(handle_single!(
+                self.dispatch(Request::CountRedownloads).await,
+                IpcResponse::RedownloadCount(count) => count
+            )),
+            "cluster_locate" => {
+                let Some(group_id) =
+                    get_field(payload, "group_id", "groupId").and_then(Value::as_i64)
+                else {
+                    return bad_request("request.invalid", "groupId must be an integer");
+                };
+                let Some(names) = get_vec::<String>(payload, "reviews", "reviews") else {
+                    return bad_request("request.invalid", "reviews must be a string array");
+                };
+                let mut reviews = Vec::with_capacity(names.len());
+                for name in names {
+                    match review_status(&serde_json::json!({ "review": name })) {
+                        Some(review) => reviews.push(review),
+                        None => {
+                            return bad_request(
+                                "request.invalid",
+                                "reviews must be unreviewed, hold or done",
+                            );
+                        }
+                    }
+                }
+                Some(handle_single!(
+                    self.dispatch(Request::ClusterLocate { group_id, reviews }).await,
+                    IpcResponse::ClusterLocation(location) => location.map(|found| serde_json::json!({
+                        // Same spelling as the request's `reviews`.
+                        "review": match found.review {
+                            ReviewStatus::Unreviewed => "unreviewed",
+                            ReviewStatus::Hold => "hold",
+                            ReviewStatus::Done => "done",
+                        },
+                        "index": found.index,
+                        "total": found.total,
+                        "view_token": found.view_token,
+                        "revision": found.revision,
+                    }))
                 ))
             }
             "list_redownloads" => Some(handle_single!(
@@ -1229,9 +1320,9 @@ impl ServerState {
                 let task_res = tokio::task::spawn_blocking(move || {
                     let _guard = permit;
                     let mut results = Vec::new();
-                    for req in group_requests {
-                        let action = make_action(req);
-                        match handler.handle(Request::Action(action)) {
+                    let actions = group_requests.into_iter().map(make_action).collect();
+                    for reply in handler.handle_actions(actions) {
+                        match reply {
                             dupesift_ipc::Reply(IpcResponse::Delete(res)) => results.push(res),
                             dupesift_ipc::Reply(IpcResponse::Error(err)) => {
                                 results.push(DeleteResult {
@@ -1273,6 +1364,39 @@ impl ServerState {
                     }
                 }
             }
+            "undo_delete_batches" => {
+                let Some(batch_ids) = get_vec::<i64>(payload, "batch_ids", "batchIds") else {
+                    return bad_request("INVALID_BATCH_ID", "batchIds must be an integer array");
+                };
+                let permit = match self.try_acquire_query_permit().await {
+                    Ok(permit) => permit,
+                    Err(rejection) => return Some(rejection.bulk_delete_response()),
+                };
+                let handler = match self.get_handler().await {
+                    Ok(h) => h,
+                    Err(failure) => return Some(failure.into_response()),
+                };
+                let task_res = tokio::task::spawn_blocking(move || {
+                    let _guard = permit;
+                    handler
+                        .undo_delete_batches(&batch_ids)
+                        .into_iter()
+                        .map(|reply| undo_result_from_reply(reply.0))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+                match task_res {
+                    Ok(results) => Some(Json(results).into_response()),
+                    Err(join_err) => {
+                        tracing::error!(error = %join_err, "undo_delete_batches worker panicked or failed");
+                        Some(error_response(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "BULK_UNDO_PANIC",
+                            "Undo failed unexpectedly. Some files may already be restored. Please refresh the library view to check current status.",
+                        ))
+                    }
+                }
+            }
             "undo_last_delete" => {
                 let expected_batch_id = match parse_expected_batch_id(payload) {
                     Ok(id) => id,
@@ -1292,6 +1416,44 @@ impl ServerState {
                     self.dispatch_control(Request::Action(Action::Rescan { path }))
                         .await,
                 ))
+            }
+            "force_rescan_paths" => {
+                // The dashboard retries up to 100 failed paths; one call takes one control slot and
+                // one library view wait instead of one per path.
+                let Some(paths) = get_vec::<String>(payload, "paths", "paths") else {
+                    return bad_request("INVALID_PATHS", "paths must be a string array");
+                };
+                if self.shutdown.is_triggered() {
+                    return Some(
+                        shutting_down("Server is shutting down. Control request rejected.")
+                            .into_response(),
+                    );
+                }
+                let slot = match self.enter_control_slot() {
+                    Ok(slot) => slot,
+                    Err(failure) => return Some(failure.into_response()),
+                };
+                let handler = match self.get_handler().await {
+                    Ok(h) => h,
+                    Err(failure) => return Some(failure.into_response()),
+                };
+                let results = tokio::task::spawn_blocking(move || {
+                    let _slot = slot;
+                    let actions = paths
+                        .into_iter()
+                        .map(|path| Action::ForceRescan { path })
+                        .collect();
+                    handler
+                        .handle_actions(actions)
+                        .into_iter()
+                        .map(|reply| action_result_from_reply(reply.0))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+                Some(match results {
+                    Ok(results) => Json(results).into_response(),
+                    Err(error) => dispatch_join_error(error).into_response(),
+                })
             }
             "force_rescan_directory" => {
                 let path = payload
@@ -2161,6 +2323,37 @@ mod tests {
                     "{command}: {mode}"
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_endpoints_reject_malformed_id_lists_before_dispatch() {
+        let state = ServerState::new_pending(
+            dupesift_daemon::ShutdownToken::new(),
+            Arc::new(tokio::sync::RwLock::new(
+                crate::engine::EngineStatus::default(),
+            )),
+            None,
+            std::path::PathBuf::from("/synthetic"),
+        );
+        for (command, payload) in [
+            (
+                "force_rescan_paths",
+                serde_json::json!({ "paths": "/v/a.mp4" }),
+            ),
+            ("force_rescan_paths", serde_json::json!({ "paths": [1, 2] })),
+            (
+                "undo_delete_batches",
+                serde_json::json!({ "batchIds": ["x"] }),
+            ),
+            ("undo_delete_batches", serde_json::json!({})),
+        ] {
+            let response = state.handle_action(command, &payload).await.unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "{command}: {payload}"
+            );
         }
     }
 

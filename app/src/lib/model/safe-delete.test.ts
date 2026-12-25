@@ -676,6 +676,47 @@ describe("buildBulkDeleteRequests", () => {
     const requests = buildBulkDeleteRequests(plan, []);
     expect(requests).toEqual([{ groupId: 101, fileIds: [2], confirmBest: false }]);
   });
+
+  it("indexes conflicts once across many clusters and preserves per-file confirmBest accuracy", () => {
+    const clusters: ContentCluster[] = Array.from({ length: 400 }, (_, i) => {
+      const id = i + 1;
+      const keepId = id * 10 + 1;
+      const delId = id * 10 + 2;
+      return {
+        clusterId: id,
+        representativeTrust: "VERY_LIKELY",
+        bestFileId: keepId,
+        members: [
+          clusterMember(keepId, "VERY_LIKELY", id, { width: 3840, height: 2160, sizeBytes: 4_000_000 }),
+          clusterMember(delId, "VERY_LIKELY", id, { width: 1920, height: 1080, sizeBytes: 2_000_000 }),
+        ],
+      };
+    });
+    const conflicts: CrossGroupConflict[] = [
+      // Duplicate fileId entries: first is non-best, second is best -> must still mark confirmBest=true.
+      {
+        fileId: 52,
+        path: "/v/52.mp4",
+        memberships: [{ groupId: 9001, trust: "POSSIBLE", isBest: false }],
+      },
+      {
+        fileId: 52,
+        path: "/v/52.mp4",
+        memberships: [{ groupId: 9002, trust: "EXACT", isBest: true }],
+      },
+      {
+        fileId: 2502,
+        path: "/v/2502.mp4",
+        memberships: [{ groupId: 9003, trust: "EXACT", isBest: true }],
+      },
+    ];
+    const plan = planBulkDeletion(clusters, "trash");
+    const requests = buildBulkDeleteRequests(plan, conflicts);
+
+    expect(requests).toHaveLength(400);
+    const confirmBestGroups = requests.filter((r) => r.confirmBest).map((r) => r.groupId);
+    expect(confirmBestGroups).toEqual([5, 250]);
+  });
 });
 
 describe("assessDeletion — EXACT byte-identical groups (UX-03)", () => {

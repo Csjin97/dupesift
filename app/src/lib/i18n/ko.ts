@@ -399,7 +399,6 @@ export const ko = {
   "bulk_dialog.plan_changed_reconfirm": "대화상자가 열린 동안 목록이 바뀌어 삭제 대상을 최신 상태로 갱신했습니다. 변경된 내용을 확인한 뒤 다시 눌러 주세요.",
   "bulk_dialog.policy_label": "보존 정책 (미리보기)",
   "bulk_dialog.policy_custom_hint": "기본 설정({defaultLabel})과 다른 정책으로 이번 일괄 정리를 미리 보고 있습니다.",
-  "bulk_dialog.policy_recomputing": "정책 기준으로 대상 다시 계산 중…",
   "bulk_dialog.queue_exclude_btn": "제외",
   "bulk_dialog.queue_include_btn": "포함",
   "bulk_dialog.queue_excluded_badge": "제외됨",

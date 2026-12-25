@@ -54,14 +54,24 @@ export function collectUndoableBatchIds(
 export async function executeDeleteRequests(
   requests: readonly DeleteBatchRequest[],
   mode: DeleteMode,
-  remove: (
-    groupId: number,
-    fileIds: readonly number[],
+  bulkRemove: (
+    requests: readonly DeleteBatchRequest[],
     mode: DeleteMode,
-    confirmBest?: boolean,
-  ) => Promise<DeleteOutcome>,
+  ) => Promise<DeleteOutcome[]>,
 ): Promise<ClusterDeleteExecution> {
-  let ok = requests.length > 0;
+  if (requests.length === 0) {
+    return {
+      ok: false,
+      removedFileIds: [],
+      reclaimedBytes: 0,
+      detail: "",
+      rejectCode: null,
+      batchIds: [],
+      uncertainSideEffect: false,
+    };
+  }
+
+  let ok = true;
   const batchIds: number[] = [];
   const removedFileIds: number[] = [];
   let reclaimedBytes = 0;
@@ -69,14 +79,13 @@ export async function executeDeleteRequests(
   let rejectCode: string | null = null;
   let uncertainSideEffect = false;
 
-  for (const request of requests) {
-    try {
-      const outcome = await remove(
-        request.groupId,
-        request.fileIds,
-        mode,
-        request.confirmBest,
-      );
+  try {
+    const outcomes = await bulkRemove(requests, mode);
+    if (outcomes.length !== requests.length) {
+      ok = false;
+      uncertainSideEffect = true;
+    }
+    for (const outcome of outcomes) {
       ok = ok && outcome.ok;
       if (outcome.removedFileIds.length > 0) {
         removedFileIds.push(...outcome.removedFileIds);
@@ -86,7 +95,9 @@ export async function executeDeleteRequests(
           batchIds.push(batchId);
         }
       }
-      details.push(outcome.detail);
+      if (outcome.detail) {
+        details.push(outcome.detail);
+      }
       if (
         !outcome.ok &&
         outcome.rejectCode !== null &&
@@ -94,14 +105,13 @@ export async function executeDeleteRequests(
       ) {
         rejectCode = outcome.rejectCode;
       }
-    } catch (error) {
-      ok = false;
-      uncertainSideEffect = true;
-      details.push(
-        error instanceof Error ? error.message : t("delete_messages.request_failed"),
-      );
-      break;
     }
+  } catch (error) {
+    ok = false;
+    uncertainSideEffect = true;
+    details.push(
+      error instanceof Error ? error.message : t("delete_messages.request_failed"),
+    );
   }
 
   return {
@@ -140,7 +150,7 @@ export function undoOutcomeEndsBatch(
 
 export async function executeUndoBatches(
   batchIds: readonly number[],
-  undo: (batchId: number) => Promise<UndoOutcome>,
+  undoBatches: (batchIds: readonly number[]) => Promise<UndoOutcome[]>,
 ): Promise<{
   restoredBatches: number;
   remainingBatchIds: number[];
@@ -154,10 +164,14 @@ export async function executeUndoBatches(
   let changed = false;
   let error: unknown = null;
 
+  if (remainingBatchIds.length === 0) {
+    return { restoredBatches, remainingBatchIds, lastOutcome, changed, error };
+  }
+
   try {
-    while (remainingBatchIds.length > 0) {
-      const batchId = remainingBatchIds[remainingBatchIds.length - 1];
-      const outcome = await undo(batchId);
+    const outcomes = await undoBatches(batchIds);
+    for (const outcome of outcomes) {
+      if (remainingBatchIds.length === 0) break;
       lastOutcome = outcome;
       changed ||= outcome.restoredFileIds.length > 0;
       if (!outcome.ok) {

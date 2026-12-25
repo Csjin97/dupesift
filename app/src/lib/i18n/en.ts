@@ -401,7 +401,6 @@ export const en: Record<TranslationKey, string> = {
   "bulk_dialog.plan_changed_reconfirm": "The cluster list changed while this dialog was open, so deletion targets were refreshed. Review the updated summary and confirm again.",
   "bulk_dialog.policy_label": "Keep policy (preview)",
   "bulk_dialog.policy_custom_hint": "Previewing this bulk cleanup with a policy different from your default ({defaultLabel}).",
-  "bulk_dialog.policy_recomputing": "Recalculating targets for policy…",
   "bulk_dialog.queue_exclude_btn": "Exclude",
   "bulk_dialog.queue_include_btn": "Include",
   "bulk_dialog.queue_excluded_badge": "Excluded",

@@ -4,12 +4,15 @@ import { t } from "#lib/i18n/index.ts";
 import type { BrowseDirectoryResult, DirectoryEntry } from "../model/types";
 import { parseServerErrorResponse } from "./error-response";
 import {
+  IpcValidationError,
+  validateActionResultArray,
   validateBrowseDirectory,
   validateNullResponse,
   validatePingVersion,
   validatePrecisePaused,
   validateShutdownResponse,
   validateStringResponse,
+  type WireActionResult,
   type WireShutdownResponse,
 } from "./validate";
 
@@ -91,6 +94,7 @@ export const SAFE_READ_COMMANDS = new Set([
   "engine_status",
   "list_clusters",
   "cluster_changes",
+  "cluster_locate",
   "cluster_stats",
   "cluster_tab_counts",
   "folder_stats",
@@ -99,6 +103,7 @@ export const SAFE_READ_COMMANDS = new Set([
   "cross_group_conflicts",
   "operation_artifact_list",
   "list_redownloads",
+  "count_redownloads",
   "list_missing_holds",
   "list_directories",
   "list_hwaccel_devices",
@@ -369,6 +374,20 @@ export async function forceRescanDirectory(path: string): Promise<string> {
     "force_rescan_directory",
     await invokeSafe("force_rescan_directory", { path }),
   );
+}
+
+export type { WireActionResult };
+
+export async function forceRescanPaths(paths: readonly string[]): Promise<WireActionResult[]> {
+  if (paths.length === 0) return [];
+  const results = validateActionResultArray(
+    "force_rescan_paths",
+    await invokeSafe("force_rescan_paths", { paths: [...paths] }),
+  );
+  if (results.length !== paths.length) {
+    throw new IpcValidationError("force_rescan_paths", "length", results.length);
+  }
+  return results;
 }
 
 export async function exportDiagnostics(dest: string): Promise<string> {

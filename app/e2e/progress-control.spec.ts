@@ -29,6 +29,7 @@ test("제어 상태, 완료 후 새 작업, 같은 개수의 결과 변경을 �
         break;
       }
       case "cluster_stats": body = { cluster_count: 1, reclaimable_bytes: 100 }; break;
+      case "count_redownloads": body = 0; break;
       case "list_clusters": body = [{
         cluster_id: 1, learned_grades: [], representative_trust: "Exact", best_file_id: 1,
         group_best: [{ group_id: 1, by_mode: { archival: 1, space_saving: 1, max_quality: 1, min_size: 1, compatible: 1, max_resolution: 1 }, reason_by_mode: { archival: "id", space_saving: "id", max_quality: "id", min_size: "id", compatible: "id", max_resolution: "id" } }],

@@ -589,7 +589,7 @@ fn protocol_v69_match_rate_sort_and_extra_similar_count_round_trip() {
 
 #[test]
 fn cluster_changes_round_trip() {
-    use dupesift_ipc::protocol::{ClusterChanges, ClusterPage, ClusterQuery};
+    use dupesift_ipc::protocol::{ClusterChanges, ClusterLocation, ClusterPage, ClusterQuery};
     let query = ClusterQuery {
         trust: None,
         review: ReviewStatus::Unreviewed,
@@ -602,9 +602,29 @@ fn cluster_changes_round_trip() {
         offset: 0,
     });
     round_trip_request(&Request::ClusterChanges {
+        query: query.clone(),
+        base_token: "v1".into(),
+        limit: None,
+    });
+    round_trip_request(&Request::ClusterChanges {
         query,
         base_token: "v1".into(),
+        limit: Some(300),
     });
+    round_trip_request(&Request::ClusterLocate {
+        group_id: 7,
+        reviews: vec![ReviewStatus::Unreviewed, ReviewStatus::Done],
+    });
+    round_trip_request(&Request::CountRedownloads);
+    round_trip_response(&Response::RedownloadCount(3));
+    round_trip_response(&Response::ClusterLocation(None));
+    round_trip_response(&Response::ClusterLocation(Some(ClusterLocation {
+        review: ReviewStatus::Hold,
+        index: 12,
+        total: 40,
+        view_token: "v1".into(),
+        revision: 2,
+    })));
     round_trip_response(&Response::ClusterPage(ClusterPage {
         view_token: "v1".into(),
         revision: 1,

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { IpcValidationError } from "../ipc/validate";
 
 const invokeSafe = vi.fn();
 vi.mock("../ipc/rpc", () => ({
@@ -16,6 +17,21 @@ describe("RpcDataSource redownloads", () => {
     invokeSafe.mockResolvedValueOnce([{ file_id: 7, path: "/videos/back.mp4", size_bytes: 120, deleted_at: 10, deleted_path: "/old/back.mp4" }]);
     const ds = new RpcDataSource();
     await expect(ds.listRedownloads()).resolves.toEqual([{ fileId: 7, path: "/videos/back.mp4", sizeBytes: 120, deletedAt: 10, deletedPath: "/old/back.mp4" }]);
+  });
+
+  it("validates countRedownloads and rejects non-integer responses", async () => {
+    const ds = new RpcDataSource();
+    invokeSafe.mockResolvedValueOnce(3);
+    await expect(ds.countRedownloads()).resolves.toBe(3);
+    expect(invokeSafe).toHaveBeenCalledWith("count_redownloads");
+
+    invokeSafe.mockResolvedValueOnce(0);
+    await expect(ds.countRedownloads()).resolves.toBe(0);
+
+    for (const bad of [-1, 1.5, "3", null, []]) {
+      invokeSafe.mockResolvedValueOnce(bad);
+      await expect(ds.countRedownloads()).rejects.toBeInstanceOf(IpcValidationError);
+    }
   });
 
   it("sends selected ids and the chosen deletion mode", async () => {
@@ -581,6 +597,57 @@ describe("RpcDataSource.undoLastDelete", () => {
   });
 });
 
+describe("RpcDataSource.undoDeleteBatches", () => {
+  it("sends batchIds in one RPC and maps wire UndoResult[] to UndoOutcome[]", async () => {
+    invokeSafe.mockResolvedValueOnce([
+      {
+        ok: true,
+        group_id: 2,
+        restored_file_ids: [22],
+        missing_paths: [],
+        detail: "restored 22",
+      },
+      {
+        ok: false,
+        group_id: null,
+        restored_file_ids: [],
+        missing_paths: ["/synthetic/missing.mp4"],
+        code: "UNDO_FILES_MISSING",
+        params: {},
+        detail: "missing",
+      },
+    ]);
+    const ds = new RpcDataSource();
+    const out = await ds.undoDeleteBatches([10, 20]);
+    expect(invokeSafe).toHaveBeenCalledWith("undo_delete_batches", {
+      batchIds: [10, 20],
+    });
+    expect(out).toHaveLength(2);
+    expect(out[0]).toEqual({
+      ok: true,
+      groupId: 2,
+      restoredFileIds: [22],
+      missingPaths: [],
+      detail: "restored 22",
+    });
+    expect(out[1].ok).toBe(false);
+    expect(out[1].code).toBe("UNDO_FILES_MISSING");
+    expect(out[1].missingPaths).toEqual(["/synthetic/missing.mp4"]);
+  });
+
+  it("rejects non-array or malformed responses via IpcValidationError", async () => {
+    invokeSafe.mockResolvedValueOnce({ ok: true });
+    await expect(new RpcDataSource().undoDeleteBatches([10])).rejects.toBeInstanceOf(
+      IpcValidationError,
+    );
+
+    invokeSafe.mockResolvedValueOnce([{ unexpected: true }]);
+    await expect(new RpcDataSource().undoDeleteBatches([10])).rejects.toBeInstanceOf(
+      IpcValidationError,
+    );
+  });
+});
+
 describe("RpcDataSource garbage / transport-failure handling (§M3)", () => {
   it("propagates a transport error so the caller can catch it (no swallow)", async () => {
     invokeSafe.mockRejectedValueOnce(new Error("postcard: unexpected end of input"));
@@ -787,5 +854,78 @@ describe("RpcDataSource IPC v59 batch and tab count methods", () => {
 
     invokeSafe.mockResolvedValueOnce({ ok: true });
     await expect(ds.bulkClearReviewDecision([[1, 2]])).rejects.toThrow();
+  });
+});
+
+describe("RpcDataSource clusterChanges limit and clusterLocate", () => {
+  const tokenA = "a".repeat(64);
+  const tokenB = "b".repeat(64);
+
+  it("omits limit for full windows and forwards limit for partial windows in clusterChanges", async () => {
+    const ds = new RpcDataSource();
+    invokeSafe.mockResolvedValueOnce({ kind: "unchanged", base_token: tokenA });
+    await expect(ds.clusterChanges({ review: "UNREVIEWED" }, tokenA)).resolves.toEqual({
+      kind: "unchanged",
+      base: tokenA,
+    });
+    expect(invokeSafe).toHaveBeenLastCalledWith("cluster_changes", {
+      trust: null,
+      review: "unreviewed",
+      base_token: tokenA,
+    });
+
+    invokeSafe.mockResolvedValueOnce({
+      kind: "delta",
+      base_token: tokenA,
+      next_token: tokenB,
+      revision: 2,
+      total: 100,
+      removed_ids: [30],
+      upserts: [],
+      tab_counts: { all: 100, exact: 100, very_likely: 0, possible: 0, unreviewed: 100, hold: 0, done: 0 },
+    });
+    const out = await ds.clusterChanges({ trust: "EXACT", review: "UNREVIEWED" }, tokenA, 30);
+    expect(out.kind).toBe("delta");
+    expect(invokeSafe).toHaveBeenLastCalledWith("cluster_changes", {
+      trust: "Exact",
+      review: "unreviewed",
+      base_token: tokenA,
+      limit: 30,
+    });
+  });
+
+  it("maps found, null, and invalid clusterLocate responses", async () => {
+    const ds = new RpcDataSource();
+    invokeSafe.mockResolvedValueOnce({
+      review: "hold",
+      index: 35,
+      total: 100,
+      view_token: tokenA,
+      revision: 7,
+    });
+    await expect(ds.clusterLocate(999, ["UNREVIEWED", "HOLD", "DONE"])).resolves.toEqual({
+      review: "HOLD",
+      index: 35,
+      total: 100,
+      token: tokenA,
+      revision: 7,
+    });
+    expect(invokeSafe).toHaveBeenLastCalledWith("cluster_locate", {
+      groupId: 999,
+      reviews: ["unreviewed", "hold", "done"],
+    });
+
+    invokeSafe.mockResolvedValueOnce(null);
+    await expect(ds.clusterLocate(999, ["HOLD", "UNREVIEWED", "DONE"])).resolves.toBeNull();
+
+    for (const bad of [
+      { review: "bogus", index: 0, total: 1, view_token: tokenA, revision: 1 },
+      { review: "hold", index: 1, total: 1, view_token: tokenA, revision: 1 },
+      { review: "hold", index: -1, total: 1, view_token: tokenA, revision: 1 },
+      { review: "hold", index: 0.5, total: 2, view_token: tokenA, revision: 1 },
+    ]) {
+      invokeSafe.mockResolvedValueOnce(bad);
+      await expect(ds.clusterLocate(999, ["UNREVIEWED"])).rejects.toBeInstanceOf(IpcValidationError);
+    }
   });
 });

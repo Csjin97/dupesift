@@ -7,6 +7,7 @@ import {
   cancelPendingAuthWaits,
   exportDiagnostics,
   forceRescanDirectory,
+  forceRescanPaths,
   getAuthToken,
   invokeSafe,
   login,
@@ -74,6 +75,7 @@ describe("SAFE_READ_COMMANDS", () => {
       "delete_files",
       "bulk_delete_files",
       "undo_last_delete",
+      "undo_delete_batches",
       "set_settings",
       "rescan_directory",
       "force_rescan_directory",
@@ -483,6 +485,24 @@ describe("RPC & bootstrap runtime response validation", () => {
 
     fetchMock.mockResolvedValueOnce(Response.json(false));
     await expect(forceRescanDirectory("/lib")).rejects.toThrow(IpcValidationError);
+
+    fetchMock.mockResolvedValueOnce(Response.json({ not: "an array" }));
+    await expect(forceRescanPaths(["/lib/a.mp4"])).rejects.toThrow(IpcValidationError);
+
+    fetchMock.mockResolvedValueOnce(
+      Response.json([{ accepted: true, detail: "ok", code: null, params: {} }]),
+    );
+    await expect(forceRescanPaths(["/lib/a.mp4", "/lib/b.mp4"])).rejects.toThrow(
+      IpcValidationError,
+    );
+
+    fetchMock.mockResolvedValueOnce(
+      Response.json([{ accepted: true, detail: "ok", code: null, params: {} }]),
+    );
+    await expect(forceRescanPaths(["/lib/a.mp4"])).resolves.toEqual([
+      { accepted: true, detail: "ok", code: null, params: {} },
+    ]);
+    await expect(forceRescanPaths([])).resolves.toEqual([]);
 
     fetchMock.mockResolvedValueOnce(Response.json(null));
     await expect(exportDiagnostics("/tmp/diag.zip")).rejects.toThrow(IpcValidationError);

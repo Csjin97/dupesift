@@ -6,6 +6,7 @@ import {
   validateClusterStats,
   validateClusterTabCounts,
   validateClusterChanges,
+  validateClusterLocation,
   validateClusterPage,
   type WireClusterSummary,
   type WireClusterTabCounts,
@@ -13,9 +14,11 @@ import {
   validateDeleteResult,
   validateDeleteResultArray,
   validateMissingHolds,
+  validateRedownloadCount,
   validateRedownloads,
   validateKept,
   validateUndoResult,
+  validateUndoResultArray,
   validateClipOverlapArray,
   validateComparisonEvidence,
   validateFailedTaskArray,
@@ -29,14 +32,16 @@ import {
   validateReviewPairDecisionArray,
   type WireReviewDecision,
   type WireReviewStatus,
+  type WireLowerReviewStatus,
   type WireTrustLevel,
   type WireOperationArtifact,
   type WireClusterMemberDetail,
   type WireCrossGroupConflict,
   type WireDeleteResult,
   type WireFileDetail,
+  type WireUndoResult,
 } from "../ipc/validate";
-import type { ClusterChanges, ClusterFilter, ClusterTabCounts, DataSource, DeleteBatchRequest, DeleteOutcome, GroupPageQuery, UndoOutcome } from "./datasource";
+import type { ClusterChanges, ClusterFilter, ClusterLocation, ClusterTabCounts, DataSource, DeleteBatchRequest, DeleteOutcome, GroupPageQuery, UndoOutcome } from "./datasource";
 import {
   deleteRejectedFallback,
   wireRejectMessage,
@@ -97,6 +102,17 @@ function mapReviewStatus(status: WireReviewStatus): ReviewStatus {
     case "Hold":
       return "HOLD";
     case "Done":
+      return "DONE";
+  }
+}
+
+function mapLowerReviewStatus(status: WireLowerReviewStatus): ReviewStatus {
+  switch (status) {
+    case "unreviewed":
+      return "UNREVIEWED";
+    case "hold":
+      return "HOLD";
+    case "done":
       return "DONE";
   }
 }
@@ -289,6 +305,10 @@ export class RpcDataSource implements DataSource {
     return rows.map((row) => ({ fileId: row.file_id, path: row.path, sizeBytes: row.size_bytes, deletedAt: row.deleted_at, deletedPath: row.deleted_path }));
   }
 
+  async countRedownloads(): Promise<number> {
+    return validateRedownloadCount("count_redownloads", await invokeSafe("count_redownloads"));
+  }
+
   async deleteRedownloaded(fileIds: readonly number[], permanent: boolean): Promise<DeleteOutcome> {
     const result: WireDeleteResult = validateDeleteResult("delete_redownloaded", await invokeSafe("delete_redownloaded", { file_ids: [...fileIds], permanent }));
     return toDeleteOutcome(result);
@@ -347,16 +367,32 @@ export class RpcDataSource implements DataSource {
       .filter((cluster) => cluster.members.length > 0);
   }
 
-  async clusterChanges(query: ClusterFilter, base: string): Promise<ClusterChanges> {
+  async clusterChanges(query: ClusterFilter, base: string, limit?: number): Promise<ClusterChanges> {
     const change = validateClusterChanges(await invokeSafe("cluster_changes", {
       ...clusterFilter(query),
       base_token: base,
+      ...(limit !== undefined ? { limit } : {}),
     }));
     if (change.kind !== "delta") return change;
     return {
       ...change,
       counts: toCounts(change.counts),
       upserts: change.upserts.map(({ index, summary }) => ({ index, summary: toCluster(summary) })),
+    };
+  }
+
+  async clusterLocate(groupId: number, reviews: readonly ReviewStatus[]): Promise<ClusterLocation | null> {
+    const located = validateClusterLocation(await invokeSafe("cluster_locate", {
+      groupId,
+      reviews: reviews.map((review) => review.toLowerCase()),
+    }));
+    if (located === null) return null;
+    return {
+      review: mapLowerReviewStatus(located.review),
+      index: located.index,
+      total: located.total,
+      token: located.token,
+      revision: located.revision,
     };
   }
 
@@ -578,8 +614,10 @@ export class RpcDataSource implements DataSource {
     };
   }
 
-  async partialOverlaps(groupIds: readonly number[]): Promise<ClipOverlap[]> {
-    const raw = await invokeSafe("partial_overlaps", { groupIds: [...groupIds] });
+  async partialOverlaps(groupIds: readonly number[], signal?: AbortSignal): Promise<ClipOverlap[]> {
+    const raw = signal
+      ? await invokeSafe("partial_overlaps", { groupIds: [...groupIds] }, { signal })
+      : await invokeSafe("partial_overlaps", { groupIds: [...groupIds] });
     const overlaps = validateClipOverlapArray("partial_overlaps", raw);
     return overlaps.map((o) => ({
       clipFileId: o.clip_file_id,
@@ -660,17 +698,27 @@ export class RpcDataSource implements DataSource {
       expectedBatchId === undefined
         ? await invokeSafe("undo_last_delete")
         : await invokeSafe("undo_last_delete", { batchId: expectedBatchId });
-    const result = validateUndoResult("undo_last_delete", raw);
-    return {
-      ok: result.ok,
-      groupId: result.group_id,
-      restoredFileIds: result.restored_file_ids,
-      missingPaths: result.missing_paths,
-      detail: undoMessage(result.code, result.params) ?? result.detail,
-      ...(result.code !== null ? { code: result.code } : {}),
-      ...(result.params && Object.keys(result.params).length > 0 ? { params: result.params } : {}),
-    };
+    return toUndoOutcome(validateUndoResult("undo_last_delete", raw));
   }
+
+  async undoDeleteBatches(batchIds: readonly number[]): Promise<UndoOutcome[]> {
+    const raw = await invokeSafe("undo_delete_batches", {
+      batchIds: [...batchIds],
+    });
+    return validateUndoResultArray("undo_delete_batches", raw).map(toUndoOutcome);
+  }
+}
+
+function toUndoOutcome(result: WireUndoResult): UndoOutcome {
+  return {
+    ok: result.ok,
+    groupId: result.group_id,
+    restoredFileIds: result.restored_file_ids,
+    missingPaths: result.missing_paths,
+    detail: undoMessage(result.code, result.params) ?? result.detail,
+    ...(result.code !== null ? { code: result.code } : {}),
+    ...(result.params && Object.keys(result.params).length > 0 ? { params: result.params } : {}),
+  };
 }
 
 /**

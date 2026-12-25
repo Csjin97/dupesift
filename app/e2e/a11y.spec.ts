@@ -89,6 +89,7 @@ async function installA11yRoutes(page: import("@playwright/test").Page): Promise
           deleted_at: 1700000000, deleted_path: `/synthetic/old/again-${id}.mp4`,
         }));
         break;
+      case "count_redownloads": body = 2; break;
       case "folder_stats": body = []; break;
       case "list_hwaccel_devices": body = []; break;
       case "operation_artifact_list": body = []; break;

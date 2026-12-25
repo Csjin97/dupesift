@@ -34,6 +34,7 @@ test("조회·재스캔·재시도·종료의 접수와 실패를 구분한다",
         if (listFails || statsFailures-- > 0) { await route.fulfill({ status: 503, json: { error: "합성 통계 오류" } }); return; }
         body = { cluster_count: 0, reclaimable_bytes: 1024 }; break;
       case "list_clusters": body = []; break;
+      case "count_redownloads": body = 0; break;
       case "failed_tasks":
         if (failureListFails) { await route.fulfill({ status: 503, json: { error: "합성 실패 목록 오류" } }); return; }
         body = failures.slice(0, route.request().postDataJSON().limit); break;
@@ -42,6 +43,14 @@ test("조회·재스캔·재시도·종료의 접수와 실패를 구분한다",
         await new Promise<void>((resolve) => { rescanRelease = resolve; });
         body = "accepted"; break;
       case "force_rescan_directory": retries.push(route.request().postDataJSON().path); body = "accepted"; break;
+      case "force_rescan_paths": {
+        const paths: string[] = Array.isArray(route.request().postDataJSON()?.paths)
+          ? route.request().postDataJSON().paths
+          : [];
+        retries.push(...paths);
+        body = paths.map(() => ({ accepted: true, detail: "accepted", code: null, params: {} }));
+        break;
+      }
       case "shutdown_server":
         if (shutdownFails) { await route.fulfill({ status: 503, json: { error: "합성 종료 실패" } }); return; }
         body = { status: "shutting_down" }; break;

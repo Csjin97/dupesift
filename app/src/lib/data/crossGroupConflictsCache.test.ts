@@ -216,4 +216,76 @@ describe("crossGroupConflictsCache", () => {
     expect(crossGroupConflicts).toHaveBeenCalledTimes(2);
     expect(fresh).toEqual([]);
   });
+
+  it("keys entries by groups revision so same-revision lookups hit and newer revisions refetch", async () => {
+    const updatedConflict: CrossGroupConflict = {
+      fileId: 42,
+      path: "/v/42.mp4",
+      memberships: [
+        { groupId: 1, trust: "EXACT", isBest: false },
+        { groupId: 5, trust: "VERY_LIKELY", isBest: true },
+      ],
+    };
+    const crossGroupConflicts = vi
+      .fn()
+      .mockResolvedValueOnce([mockConflict])
+      .mockResolvedValueOnce([updatedConflict]);
+    const ds = { crossGroupConflicts } as unknown as DataSource;
+
+    expect(await fetchClusterCrossGroupConflicts(ds, [1], 10)).toEqual([mockConflict]);
+    expect(await fetchClusterCrossGroupConflicts(ds, [1], 10)).toEqual([mockConflict]);
+    expect(crossGroupConflicts).toHaveBeenCalledTimes(1);
+
+    // Advancing revision refetches without needing an explicit clear.
+    expect(await fetchClusterCrossGroupConflicts(ds, [1], 11)).toEqual([updatedConflict]);
+    expect(await fetchClusterCrossGroupConflicts(ds, [1], 11)).toEqual([updatedConflict]);
+    expect(crossGroupConflicts).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not cache an older revision response that resolves after a newer revision", async () => {
+    let resolveRev1!: (v: CrossGroupConflict[]) => void;
+    const rev1Promise = new Promise<CrossGroupConflict[]>((resolve) => {
+      resolveRev1 = resolve;
+    });
+    const crossGroupConflicts = vi
+      .fn()
+      .mockReturnValueOnce(rev1Promise)
+      .mockResolvedValueOnce([]);
+    const ds = { crossGroupConflicts } as unknown as DataSource;
+
+    const p1 = fetchClusterCrossGroupConflicts(ds, [1], 1);
+    const p2 = fetchClusterCrossGroupConflicts(ds, [1], 2);
+    expect(await p2).toEqual([]);
+
+    resolveRev1([mockConflict]);
+    expect(await p1).toEqual([mockConflict]);
+
+    // Revision 2 stays cached and unpoisoned.
+    expect(await fetchClusterCrossGroupConflicts(ds, [1], 2)).toEqual([]);
+    expect(crossGroupConflicts).toHaveBeenCalledTimes(2);
+  });
+
+  it("resets cache when a lower revision arrives after DB recreation instead of treating responses as superseded", async () => {
+    const afterRecreate: CrossGroupConflict = {
+      fileId: 50,
+      path: "/v/50.mp4",
+      memberships: [
+        { groupId: 1, trust: "EXACT", isBest: false },
+        { groupId: 7, trust: "EXACT", isBest: true },
+      ],
+    };
+    const crossGroupConflicts = vi
+      .fn()
+      .mockResolvedValueOnce([mockConflict])
+      .mockResolvedValueOnce([afterRecreate]);
+    const ds = { crossGroupConflicts } as unknown as DataSource;
+
+    expect(await fetchClusterCrossGroupConflicts(ds, [1], 10)).toEqual([mockConflict]);
+    expect(crossGroupConflicts).toHaveBeenCalledTimes(1);
+
+    // Lower revision (DB recreated at rev 1) resets the cache and caches the new result.
+    expect(await fetchClusterCrossGroupConflicts(ds, [1], 1)).toEqual([afterRecreate]);
+    expect(await fetchClusterCrossGroupConflicts(ds, [1], 1)).toEqual([afterRecreate]);
+    expect(crossGroupConflicts).toHaveBeenCalledTimes(2);
+  });
 });

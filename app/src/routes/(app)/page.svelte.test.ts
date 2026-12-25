@@ -15,11 +15,13 @@ const mocks = vi.hoisted(() => ({
   clearReviewDecision: vi.fn(),
   clusterTabCounts: vi.fn(),
   clusterChanges: vi.fn(),
+  clusterLocate: vi.fn(),
   bulkSetReviewDecision: vi.fn(),
   bulkClearReviewDecision: vi.fn(),
   reviewPairDecisions: vi.fn(),
   restoreReviewDecisions: vi.fn(),
   undoLastDelete: vi.fn(),
+  undoDeleteBatches: vi.fn(),
   fetchThumbnail: vi.fn(async () => null),
   comparisonEvidence: vi.fn(async () => null),
   groupsChanged: vi.fn(),
@@ -51,6 +53,10 @@ import { page as pageState } from "$app/state";
 import Page from "./+page.svelte";
 import AppShell from "#lib/components/AppShell.svelte";
 import * as conflictsCache from "#lib/data/crossGroupConflictsCache.ts";
+import {
+  clearPartialOverlapsCache,
+  getCachedPartialOverlaps,
+} from "#lib/data/partialOverlapsCache.ts";
 import * as settingsData from "#lib/data/settings.ts";
 import * as lazyReview from "#lib/components/lazy-review.ts";
 import * as rpcModule from "#lib/ipc/rpc.ts";
@@ -163,6 +169,7 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    clearPartialOverlapsCache();
     localStorage.clear();
     introOutroVisibilityStore.set(false);
     settingsStore.reset();
@@ -184,14 +191,16 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     mocks.listClusters.mockResolvedValue([cluster1, cluster2]);
     mocks.partialOverlaps.mockResolvedValue([]);
     mocks.fetchThumbnail.mockResolvedValue(null);
-    mocks.deleteFiles.mockResolvedValue({
-      ok: true,
-      removedFileIds: [12],
-      reclaimedBytes: 1_000_000,
-      detail: "deleted",
-      rejectCode: null,
-      batchId: 101,
-    });
+    mocks.bulkDeleteFiles.mockResolvedValue([
+      {
+        ok: true,
+        removedFileIds: [12],
+        reclaimedBytes: 1_000_000,
+        detail: "deleted",
+        rejectCode: null,
+        batchId: 101,
+      },
+    ]);
   });
 
   afterEach(() => {
@@ -229,9 +238,7 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
 
   it("입력창(input)에 포커스가 있으면 단축키 입력을 무시한다", async () => {
     render(Page);
-    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalled());
-
-    const input = screen.getByRole("searchbox");
+    const input = await screen.findByRole("searchbox");
     input.focus();
 
     await fireEvent.keyDown(input, { key: "j" });
@@ -315,7 +322,8 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     // Delete 키 입력
     await fireEvent.keyDown(window, { key: "Delete" });
 
-    // 삭제 API(deleteFiles)는 아직 호출되지 않아야 함
+    // 삭제 API(bulkDeleteFiles / deleteFiles)는 아직 호출되지 않아야 함
+    expect(mocks.bulkDeleteFiles).not.toHaveBeenCalled();
     expect(mocks.deleteFiles).not.toHaveBeenCalled();
 
     // 대신 확인 대화상자가 열려 있어야 함
@@ -341,26 +349,33 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
       }),
     );
 
-    await waitFor(() => expect(mocks.deleteFiles).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.bulkDeleteFiles).toHaveBeenCalledTimes(1));
     expect(
       screen.queryByRole("button", { name: t("review.undo") }),
     ).not.toBeInTheDocument();
   });
 
-  it("나중 그룹 요청이 실패해도 앞선 삭제 결과를 유지하고 목록을 다시 불러온다", async () => {
+  it("단일 클러스터의 여러 하위 그룹을 bulkDeleteFiles 한 번으로 보내고 부분 실패 시 앞선 결과를 유지한다", async () => {
     const multi = makeMultiGroupCluster(9);
     mocks.listClusters.mockResolvedValue([multi]);
     mocks.countClusters.mockResolvedValue(1);
-    mocks.deleteFiles
-      .mockResolvedValueOnce({
+    mocks.bulkDeleteFiles.mockResolvedValueOnce([
+      {
         ok: true,
         removedFileIds: [92],
         reclaimedBytes: 1_000_000,
         detail: "first group removed",
         rejectCode: null,
         batchId: 201,
-      })
-      .mockRejectedValueOnce(new Error("connection lost"));
+      },
+      {
+        ok: false,
+        removedFileIds: [],
+        reclaimedBytes: 0,
+        detail: "second group failed",
+        rejectCode: null,
+      },
+    ]);
 
     render(Page);
     await waitFor(() =>
@@ -377,22 +392,58 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
       }),
     );
 
-    await waitFor(() => expect(mocks.deleteFiles).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mocks.bulkDeleteFiles).toHaveBeenCalledTimes(1));
+    expect(mocks.deleteFiles).not.toHaveBeenCalled();
+    expect(mocks.bulkDeleteFiles.mock.calls[0][0]).toHaveLength(2);
+    expect(mocks.bulkDeleteFiles.mock.calls[0][1]).toBe("trash");
+    expect(conflictsCache.clearCrossGroupConflictsCache).toHaveBeenCalled();
     await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(2));
-    expect(screen.getByText(/first group removed.*connection lost/)).toBeInTheDocument();
+    expect(screen.getByText(/first group removed.*second group failed/)).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: t("review.undo") }),
     ).toBeInTheDocument();
   });
 
+  it("단일 클러스터 삭제 요청이 예외를 던지면 uncertainSideEffect로 오류 배너를 띄우고 목록을 다시 불러온다", async () => {
+    const multi = makeMultiGroupCluster(9);
+    mocks.listClusters.mockResolvedValue([multi]);
+    mocks.countClusters.mockResolvedValue(1);
+    mocks.bulkDeleteFiles.mockRejectedValueOnce(new Error("connection lost"));
+
+    render(Page);
+    await waitFor(() =>
+      expect(document.querySelector('[data-cluster-id="9"] .card__title')).toHaveTextContent(
+        "cluster_9_best.mp4",
+      ),
+    );
+    await fireEvent.keyDown(window, { key: "j" });
+    await fireEvent.click(await screen.findByTestId("compare-delete-trigger"));
+    const dialog = screen.getByRole("dialog");
+    await fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: t("delete_dialog.btn_trash"),
+      }),
+    );
+
+    await waitFor(() => expect(mocks.bulkDeleteFiles).toHaveBeenCalledTimes(1));
+    expect(conflictsCache.clearCrossGroupConflictsCache).toHaveBeenCalled();
+    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(2));
+    expect(screen.getByText(/connection lost/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: t("review.undo") }),
+    ).not.toBeInTheDocument();
+  });
+
   it("삭제 되돌리기 배너는 다른 화면에 다녀와도 남고, 되돌린 뒤 열린 묶음을 그대로 둔다", async () => {
-    mocks.undoLastDelete.mockResolvedValue({
-      ok: true,
-      groupId: 1,
-      restoredFileIds: [12],
-      missingPaths: [],
-      detail: "restored",
-    });
+    mocks.undoDeleteBatches.mockResolvedValue([
+      {
+        ok: true,
+        groupId: 1,
+        restoredFileIds: [12],
+        missingPaths: [],
+        detail: "restored",
+      },
+    ]);
     const first = render(Page);
     await waitFor(() => expect(mocks.listClusters).toHaveBeenCalled());
     await fireEvent.keyDown(window, { key: "j" });
@@ -413,8 +464,8 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
       expect(document.querySelector('[data-cluster-id="1"].card--selected')).not.toBeNull(),
     );
     await fireEvent.click(undo);
-    await waitFor(() => expect(mocks.undoLastDelete).toHaveBeenCalledTimes(1));
-    expect(mocks.undoLastDelete).toHaveBeenCalledWith(101);
+    await waitFor(() => expect(mocks.undoDeleteBatches).toHaveBeenCalledTimes(1));
+    expect(mocks.undoDeleteBatches).toHaveBeenCalledWith([101]);
     expect(await screen.findByText("restored")).toBeInTheDocument();
     expect(document.querySelector('[data-cluster-id="1"].card--selected')).not.toBeNull();
     expect(screen.queryByRole("button", { name: t("review.undo") })).not.toBeInTheDocument();
@@ -427,23 +478,27 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     mocks.countClusters
       .mockResolvedValueOnce(2)
       .mockResolvedValue(1);
-    mocks.deleteFiles.mockResolvedValueOnce({
-      ok: true,
-      removedFileIds: [12],
-      reclaimedBytes: 1_000_000,
-      detail: "deleted",
-      rejectCode: null,
-      batchId: 41,
-    });
+    mocks.bulkDeleteFiles.mockResolvedValueOnce([
+      {
+        ok: true,
+        removedFileIds: [12],
+        reclaimedBytes: 1_000_000,
+        detail: "deleted",
+        rejectCode: null,
+        batchId: 41,
+      },
+    ]);
     const supersededDetail = t("undo_messages.batch_superseded");
-    mocks.undoLastDelete.mockResolvedValueOnce({
-      ok: false,
-      groupId: null,
-      restoredFileIds: [],
-      missingPaths: [],
-      code: "UNDO_BATCH_SUPERSEDED",
-      detail: supersededDetail,
-    });
+    mocks.undoDeleteBatches.mockResolvedValueOnce([
+      {
+        ok: false,
+        groupId: null,
+        restoredFileIds: [],
+        missingPaths: [],
+        code: "UNDO_BATCH_SUPERSEDED",
+        detail: supersededDetail,
+      },
+    ]);
 
     render(Page);
     await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
@@ -461,8 +516,8 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     const listCallsBeforeUndo = mocks.listClusters.mock.calls.length;
 
     await fireEvent.click(undo);
-    await waitFor(() => expect(mocks.undoLastDelete).toHaveBeenCalledTimes(1));
-    expect(mocks.undoLastDelete).toHaveBeenCalledWith(41);
+    await waitFor(() => expect(mocks.undoDeleteBatches).toHaveBeenCalledTimes(1));
+    expect(mocks.undoDeleteBatches).toHaveBeenCalledWith([41]);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(supersededDetail);
     // Nothing restored in the UI state: no reload, cluster 1 stays gone, Undo button dismissed.
@@ -473,13 +528,15 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
   });
 
   it("batchId가 없는 삭제 결과는 배너에 되돌리기 버튼을 표시하지 않는다", async () => {
-    mocks.deleteFiles.mockResolvedValueOnce({
-      ok: true,
-      removedFileIds: [12],
-      reclaimedBytes: 1_000_000,
-      detail: "deleted without batch id",
-      rejectCode: null,
-    });
+    mocks.bulkDeleteFiles.mockResolvedValueOnce([
+      {
+        ok: true,
+        removedFileIds: [12],
+        reclaimedBytes: 1_000_000,
+        detail: "deleted without batch id",
+        rejectCode: null,
+      },
+    ]);
 
     render(Page);
     await waitFor(() => expect(mocks.listClusters).toHaveBeenCalled());
@@ -493,10 +550,10 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
 
     expect(await screen.findByText("deleted without batch id")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: t("review.undo") })).not.toBeInTheDocument();
-    expect(mocks.undoLastDelete).not.toHaveBeenCalled();
+    expect(mocks.undoDeleteBatches).not.toHaveBeenCalled();
   });
 
-  it("일괄 삭제 되돌리기는 최신 batchId부터 역순으로 undoLastDelete를 호출한다", async () => {
+  it("일괄 삭제 되돌리기는 전체 batchIds를 undoDeleteBatches 한 번으로 호출한다", async () => {
     mocks.bulkDeleteFiles.mockResolvedValueOnce([
       {
         ok: true,
@@ -515,21 +572,22 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
         batchId: 502,
       },
     ]);
-    mocks.undoLastDelete
-      .mockResolvedValueOnce({
+    mocks.undoDeleteBatches.mockResolvedValueOnce([
+      {
         ok: true,
         groupId: 2,
         restoredFileIds: [22],
         missingPaths: [],
         detail: "restored 502",
-      })
-      .mockResolvedValueOnce({
+      },
+      {
         ok: true,
         groupId: 1,
         restoredFileIds: [12],
         missingPaths: [],
         detail: "restored 501",
-      });
+      },
+    ]);
 
     render(Page);
     await waitFor(() => expect(mocks.listClusters).toHaveBeenCalled());
@@ -547,8 +605,9 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
 
     const undo = await screen.findByRole("button", { name: t("review.undo") });
     await fireEvent.click(undo);
-    await waitFor(() => expect(mocks.undoLastDelete).toHaveBeenCalledTimes(2));
-    expect(mocks.undoLastDelete.mock.calls).toEqual([[502], [501]]);
+    await waitFor(() => expect(mocks.undoDeleteBatches).toHaveBeenCalledTimes(1));
+    expect(mocks.undoDeleteBatches).toHaveBeenCalledWith([501, 502]);
+    expect(mocks.undoLastDelete).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: t("review.undo") })).not.toBeInTheDocument();
   });
 
@@ -618,7 +677,7 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
 
   it("유사도 필터 그룹에 접근성 라벨과 aria-pressed를 제공하고 검색 영역에 search 랜드마크를 쓴다", async () => {
     const { container } = render(Page);
-    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalled());
+    await screen.findByRole("searchbox");
 
     const trustNav = screen.getByRole("group", { name: t("review.trust_tabs_aria") });
     expect(trustNav).toBeInTheDocument();
@@ -821,9 +880,27 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     expect(String(urlArg)).toContain("q=cluster_2");
   });
 
-  it.each([true, false])("충돌 그룹을 다른 탭까지 확인하고 찾은 때만 이동한다 (%s)", async found => {
-    mocks.listClusters.mockImplementation(async ({ review }: { review: string }) =>
-      found && review === "HOLD" ? [makeCluster(999), makeCluster(5)] : [cluster1, cluster2]);
+  it.each([true, false])("충돌 그룹을 clusterLocate 단일 호출로 찾고 해당 순번까지만 불러와 이동한다 (%s)", async found => {
+    const holdRows = [
+      ...Array.from({ length: 35 }, (_, i) => makeCluster(200 + i)),
+      makeCluster(999),
+    ];
+    mocks.clusterLocate.mockResolvedValueOnce(
+      found
+        ? { review: "HOLD", index: 35, total: 100, token: "a".repeat(64), revision: 4 }
+        : null,
+    );
+    mocks.listClusters.mockImplementation(async (q: {
+      review?: string;
+      limit?: number;
+      onView?: (v: { token: string; revision: number; total: number }) => void;
+    }) => {
+      if (q.review === "HOLD") {
+        q.onView?.({ token: "a".repeat(64), revision: 4, total: 100 });
+        return holdRows.slice(0, q.limit ?? 30);
+      }
+      return [cluster1, cluster2];
+    });
     vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts).mockResolvedValue([
       {
         fileId: 12,
@@ -837,16 +914,55 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     render(Page);
     await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
     await fireEvent.keyDown(window, { key: "j" });
+    mocks.listClusters.mockClear();
+    mocks.countClusters.mockClear();
 
     await fireEvent.click(await screen.findByRole("button", { name: "이동 →" }));
+    expect(mocks.clusterLocate).toHaveBeenCalledTimes(1);
+    expect(mocks.clusterLocate).toHaveBeenCalledWith(999, ["UNREVIEWED", "HOLD", "DONE"]);
+    expect(mocks.countClusters).not.toHaveBeenCalled();
+
     if (found) {
       await screen.findByText(t("review.goto_found", { tab: t("review.status_hold") }));
-      await waitFor(() => expect(document.querySelector('button.card[data-cluster-id="999"]')).toHaveAttribute("aria-pressed", "true"));
+      expect(mocks.listClusters).toHaveBeenCalledTimes(1);
+      expect(mocks.listClusters).toHaveBeenCalledWith(
+        expect.objectContaining({ review: "HOLD", offset: 0, limit: 36 }),
+      );
+      await waitFor(() =>
+        expect(document.querySelector('button.card[data-cluster-id="999"]')).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        ),
+      );
     } else {
       await screen.findByText(t("review.goto_group_not_found", { groupId: 999 }));
-      expect(mocks.listClusters).toHaveBeenCalledWith(expect.objectContaining({ review: "DONE" }));
+      expect(mocks.listClusters).not.toHaveBeenCalled();
       expect(document.querySelector('button.card[data-cluster-id="1"]')).toBeTruthy();
     }
+    vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts).mockResolvedValue([]);
+  });
+
+  it("clusterLocate가 실패하거나 잘못된 응답으로 거부되면 뷰를 바꾸지 않고 실패 안내를 표시한다", async () => {
+    mocks.clusterLocate.mockRejectedValueOnce(new Error("invalid cluster_locate payload"));
+    vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts).mockResolvedValue([
+      {
+        fileId: 12,
+        path: "/videos/cluster_1_dup.mp4",
+        memberships: [
+          { groupId: 1, trust: "EXACT", isBest: false },
+          { groupId: 999, trust: "EXACT", isBest: true },
+        ],
+      },
+    ]);
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+    await fireEvent.keyDown(window, { key: "j" });
+    mocks.listClusters.mockClear();
+
+    await fireEvent.click(await screen.findByRole("button", { name: "이동 →" }));
+    await screen.findByText(t("review.goto_failed"));
+    expect(mocks.listClusters).not.toHaveBeenCalled();
+    expect(document.querySelector('button.card[data-cluster-id="1"]')).toBeTruthy();
     vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts).mockResolvedValue([]);
   });
 
@@ -1060,19 +1176,18 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     expect(mocks.countClusters).toHaveBeenCalledTimes(1);
   });
 
-  it("bulkDecide는 부분 실패 시 성공한 클러스터만 반영·선택 해제하고 실패 항목은 유지한다", async () => {
+  it("bulkDecide는 부분 실패 시 이진 분할로 성공한 클러스터만 반영·선택 해제하고 실패 항목은 유지한다", async () => {
     const cluster3 = makeCluster(3);
     let remainingCount = 3;
     mocks.countClusters.mockImplementation(async () => remainingCount);
     mocks.listClusters
       .mockResolvedValueOnce([cluster1, cluster2, cluster3])
       .mockResolvedValueOnce([cluster2]);
-    mocks.bulkSetReviewDecision.mockRejectedValueOnce(new Error("batch partial failure"));
-    mocks.setReviewDecision.mockImplementation(async (fileIds: number[]) => {
-      if (fileIds.includes(21)) {
+    mocks.bulkSetReviewDecision.mockImplementation(async (groups: number[][]) => {
+      if (groups.some((fileIds) => fileIds.includes(21))) {
         throw new Error("synthetic decision failure");
       }
-      remainingCount -= 1;
+      remainingCount -= groups.length;
     });
 
     render(Page);
@@ -1083,8 +1198,10 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
 
     await fireEvent.click(screen.getByTestId("bulk-decide-keep"));
 
-    await waitFor(() => expect(mocks.setReviewDecision).toHaveBeenCalledTimes(3));
     await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(2));
+    // Bisected batches: [1,2,3] fails -> [1,2] fails, [3] succeeds -> [1] succeeds, [2] fails.
+    expect(mocks.bulkSetReviewDecision.mock.calls.map(([g]) => g.length)).toEqual([3, 2, 1, 1, 1]);
+    expect(mocks.setReviewDecision).not.toHaveBeenCalled();
     // Only the failed cluster (cluster2) remains selected for retry.
     expect(screen.getByTestId("bulk-action-bar")).toHaveTextContent("1");
   });
@@ -1125,25 +1242,39 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     expect(mocks.setReviewDecision).not.toHaveBeenCalled();
   });
 
-  it("배치 요청이 거부되면 클러스터별로 다시 보내 유효한 항목은 저장하고 실패 항목만 선택에 남긴다", async () => {
-    const cluster3 = makeCluster(3);
-    mocks.bulkSetReviewDecision.mockRejectedValueOnce(new Error("REVIEW_FILES_INACTIVE"));
-    mocks.countClusters.mockResolvedValue(3);
-    mocks.listClusters
-      .mockResolvedValueOnce([cluster1, cluster2, cluster3])
-      .mockResolvedValueOnce([cluster2]);
-    mocks.setReviewDecision.mockImplementation(async (fileIds: number[]) => {
-      if (fileIds.includes(21)) throw new Error("synthetic stale cluster");
+  it("배치 요청이 거부되면 이진 분할로 최대 4개 동시 요청을 지키며 실패 항목만 선택에 남긴다", async () => {
+    const batch = Array.from({ length: 16 }, (_, i) => makeCluster(i + 1));
+    const badFileId = 7 * 10 + 1;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let remainingCount = 16;
+    mocks.bulkSetReviewDecision.mockImplementation(async (groups: number[][]) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight -= 1;
+      if (groups.some((fileIds) => fileIds.includes(badFileId))) {
+        throw new Error("REVIEW_FILES_INACTIVE");
+      }
+      remainingCount -= groups.length;
     });
+    mocks.countClusters.mockImplementation(async () => remainingCount);
+    mocks.listClusters
+      .mockResolvedValueOnce(batch)
+      .mockResolvedValueOnce([batch[6]]);
+
     render(Page);
-    await waitFor(() => expect(document.querySelector('[data-cluster-id="3"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
 
     await fireEvent.click(screen.getByTestId("select-all-checkbox"));
     await fireEvent.click(screen.getByTestId("bulk-decide-keep"));
 
-    await waitFor(() => expect(mocks.bulkSetReviewDecision).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(mocks.setReviewDecision).toHaveBeenCalledTimes(3));
-    // Only the stale cluster (cluster2) stays selected.
+    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(2));
+    // 16 -> 8+8 -> 4+4 -> 2+2 -> 1+1: 9 RPCs total instead of 1 + 16 = 17.
+    expect(mocks.bulkSetReviewDecision).toHaveBeenCalledTimes(9);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
+    expect(mocks.setReviewDecision).not.toHaveBeenCalled();
+    // Only the stale cluster (cluster 7) stays selected.
     await waitFor(() =>
       expect(screen.getByTestId("bulk-action-bar")).toHaveTextContent("1"),
     );
@@ -1209,8 +1340,8 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("loadAllRemaining은 첫 화면 30건을 유지한 채 큰 페이지(300)로 누락·중복 없이 받고 필터 전환 시 즉시 중단한다", async () => {
-    const all = Array.from({ length: 650 }, (_, i) => makeCluster(i + 1));
+  it("loadAllRemaining은 첫 화면 30건을 유지한 채 큰 페이지(2000)로 누락·중복 없이 받고 필터 전환 시 즉시 중단한다", async () => {
+    const all = Array.from({ length: 4050 }, (_, i) => makeCluster(i + 1));
     mocks.countClusters.mockResolvedValue(all.length);
     mocks.listClusters.mockImplementation(async (q: { offset?: number; limit?: number }) => {
       const offset = q.offset ?? 0;
@@ -1219,23 +1350,24 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     });
 
     render(Page);
-    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(1));
+    const loadAllBtn = await screen.findByTestId("load-all-clusters");
+    expect(mocks.listClusters).toHaveBeenCalledTimes(1);
     expect(mocks.listClusters).toHaveBeenLastCalledWith(
       expect.objectContaining({ offset: 0, limit: 30 }),
     );
 
-    await fireEvent.click(screen.getByTestId("load-all-clusters"));
+    await fireEvent.click(loadAllBtn);
     await waitFor(() => expect(screen.queryByTestId("load-all-clusters")).not.toBeInTheDocument());
 
-    // Initial 30 + 3 chunks of 300 (offsets 30, 330, 630) = 4 RPCs total.
+    // Initial 30 + 3 chunks of 2000 (offsets 30, 2030, 4030) = 4 RPCs total.
     expect(mocks.listClusters).toHaveBeenCalledTimes(4);
     expect(mocks.listClusters.mock.calls.slice(1).map(([q]) => [q.offset, q.limit])).toEqual([
-      [30, 300],
-      [330, 300],
-      [630, 300],
+      [30, 2000],
+      [2030, 2000],
+      [4030, 2000],
     ]);
     await fireEvent.click(screen.getByTestId("select-all-checkbox"));
-    expect(screen.getByTestId("bulk-action-bar")).toHaveTextContent("650");
+    expect(screen.getByTestId("bulk-action-bar")).toHaveTextContent("4,050");
 
     // Switching filter mid-loadAllRemaining cancels remaining chunks and drops stale response.
     cleanup();
@@ -1265,7 +1397,7 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
       expect(document.querySelector('[data-cluster-id="9001"]')).not.toBeNull(),
     );
 
-    releaseStaleLoadAll(all.slice(30, 330));
+    releaseStaleLoadAll(all.slice(30, 2030));
     await Promise.resolve();
     await Promise.resolve();
     expect(document.querySelector('[data-cluster-id="9001"]')).not.toBeNull();
@@ -1670,9 +1802,7 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
 
   it("C5-1: clears loading and replacingList when relistCurrentView supersedes an in-flight reload", async () => {
     let resolveReloadList!: (value: ContentCluster[]) => void;
-    let resolveReloadCount!: (value: number) => void;
     let holdNextSortReload = false;
-    let heldCount = false;
     let heldList = false;
     let relistListCalled = false;
 
@@ -1685,13 +1815,7 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
       hold: 0,
       done: 0,
     });
-    mocks.countClusters.mockImplementation(() => {
-      if (holdNextSortReload && !heldCount) {
-        heldCount = true;
-        return new Promise<number>((r) => { resolveReloadCount = r; });
-      }
-      return Promise.resolve(heldCount ? 1 : 2);
-    });
+    mocks.countClusters.mockImplementation(() => Promise.resolve(heldList ? 1 : 2));
     mocks.listClusters.mockImplementation((q?: { sort?: string }) => {
       if (holdNextSortReload && !heldList && q?.sort === "reclaimable") {
         heldList = true;
@@ -1726,7 +1850,6 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     await waitFor(() => expect(relistListCalled).toBe(true));
 
     // Resolve the superseded reload after relistCurrentView finishes
-    resolveReloadCount(2);
     resolveReloadList([cluster1, cluster2]);
 
     await waitFor(() => {
@@ -2056,6 +2179,7 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     expect(mocks.clusterChanges).toHaveBeenCalledWith(
       expect.objectContaining({ review: "UNREVIEWED" }),
       "tok-1",
+      undefined,
     );
     expect(mocks.progress.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.clusterChanges.mock.invocationCallOrder[0],
@@ -2085,6 +2209,7 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     expect(mocks.clusterChanges).toHaveBeenLastCalledWith(
       expect.objectContaining({ review: "UNREVIEWED" }),
       "tok-2",
+      undefined,
     );
     expect(mocks.listClusters).not.toHaveBeenCalled();
     expect(mocks.countClusters).not.toHaveBeenCalled();
@@ -2156,8 +2281,719 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     expect(mocks.clusterChanges).toHaveBeenCalledWith(
       expect.objectContaining({ review: "UNREVIEWED" }),
       "tok-2",
+      undefined,
     );
     expect(mocks.listClusters).toHaveBeenCalledTimes(1);
     expect(mocks.countClusters).toHaveBeenCalledTimes(1);
+  });
+
+  it("전체 새로고침(performReload)은 readClusterPage가 view.total을 돌려주면 별도 countClusters를 생략하고, 충돌 캐시를 비우지 않는다", async () => {
+    mocks.listClusters.mockImplementation(async (q?: { onView?: (v: { token: string; revision: number; total: number }) => void }) => {
+      q?.onView?.({ token: "tok-reload-1", revision: 7, total: 2 });
+      return [cluster1, cluster2];
+    });
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+
+    expect(mocks.listClusters).toHaveBeenCalledTimes(1);
+    expect(mocks.countClusters).not.toHaveBeenCalled();
+    expect(conflictsCache.clearCrossGroupConflictsCache).not.toHaveBeenCalled();
+
+    // Selecting cluster passes revision 7 to the conflicts cache.
+    await fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() =>
+      expect(conflictsCache.fetchClusterCrossGroupConflicts).toHaveBeenCalledWith(
+        expect.anything(),
+        [1],
+        7,
+      ),
+    );
+  });
+
+  it("일괄 정리 대화상자에서 보존 정책만 바꿀 때는 충돌을 다시 조회하지 않고 deletingIds 필터만 다시 계산한다", async () => {
+    const fetchConflictsSpy = vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts);
+    // Cluster 1: archival keeps file 11 (deletes 12), min_size keeps file 12 (deletes 11).
+    fetchConflictsSpy.mockResolvedValueOnce([
+      {
+        fileId: 11,
+        path: "/videos/cluster_1_best.mp4",
+        memberships: [
+          { groupId: 1, trust: "EXACT", isBest: true },
+          { groupId: 88, trust: "EXACT", isBest: true },
+        ],
+      },
+      {
+        fileId: 12,
+        path: "/videos/cluster_1_dup.mp4",
+        memberships: [
+          { groupId: 1, trust: "EXACT", isBest: false },
+          { groupId: 99, trust: "EXACT", isBest: true },
+        ],
+      },
+    ]);
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+    await fireEvent.click(screen.getByTestId("select-all-checkbox"));
+    await fireEvent.click(screen.getByTestId("bulk-delete-trash"));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(fetchConflictsSpy).toHaveBeenCalledTimes(1);
+    // Under archival, file 12 is deleted -> shows cluster_1_dup.mp4 conflict, not cluster_1_best.mp4.
+    expect(within(dialog).getByTestId("bulk-cross-group-conflicts")).toHaveTextContent("cluster_1_dup.mp4");
+    expect(within(dialog).getByTestId("bulk-cross-group-conflicts")).not.toHaveTextContent("cluster_1_best.mp4");
+
+    // Switch policy to min_size -> file 11 becomes deleted, no second fetchClusterCrossGroupConflicts RPC.
+    await fireEvent.change(within(dialog).getByTestId("bulk-policy-select"), {
+      target: { value: "min_size" },
+    });
+    expect(fetchConflictsSpy).toHaveBeenCalledTimes(1);
+    expect(within(dialog).getByTestId("bulk-cross-group-conflicts")).toHaveTextContent("cluster_1_best.mp4");
+    expect(within(dialog).getByTestId("bulk-cross-group-conflicts")).not.toHaveTextContent("cluster_1_dup.mp4");
+  });
+
+  it("클러스터 선택 시 partialOverlaps를 디바운스하고 (groupId, groupsRevision) LRU 캐시로 재사용하며 이전 요청을 취소한다", async () => {
+    mocks.listClusters.mockImplementation(async (q?: { onView?: (v: { token: string; revision: number; total: number }) => void }) => {
+      q?.onView?.({ token: "tok-ov-1", revision: 4, total: 2 });
+      return [cluster1, cluster2];
+    });
+    const receivedSignals: Array<AbortSignal | undefined> = [];
+    mocks.partialOverlaps.mockImplementation(async (_gids: number[], signal?: AbortSignal) => {
+      receivedSignals.push(signal);
+      return [];
+    });
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="2"]')).not.toBeNull());
+
+    // Rapid J -> J within debounce window (120ms): only cluster 2 triggers partialOverlaps.
+    await fireEvent.keyDown(window, { key: "j" });
+    await fireEvent.keyDown(window, { key: "j" });
+    expect(mocks.partialOverlaps).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(mocks.partialOverlaps).toHaveBeenCalledTimes(1), { timeout: 600 });
+    expect(mocks.partialOverlaps).toHaveBeenLastCalledWith([2], expect.any(AbortSignal));
+
+    // Step to cluster 1 and hold its in-flight request, then immediately step back to cached cluster 2.
+    let releaseCluster1!: (val: []) => void;
+    mocks.partialOverlaps.mockImplementationOnce((_gids: number[], signal?: AbortSignal) => {
+      receivedSignals.push(signal);
+      return new Promise<[]>((resolve) => { releaseCluster1 = resolve; });
+    });
+    await fireEvent.keyDown(window, { key: "k" });
+    await waitFor(() => expect(releaseCluster1).toBeDefined(), { timeout: 600 });
+    expect(mocks.partialOverlaps).toHaveBeenCalledTimes(2);
+    expect(receivedSignals[1]?.aborted).toBe(false);
+
+    // Returning to cluster 2 aborts cluster 1's in-flight request and hits cache with zero extra RPCs.
+    await fireEvent.keyDown(window, { key: "j" });
+    expect(receivedSignals[1]?.aborted).toBe(true);
+    releaseCluster1([]);
+    await new Promise((r) => setTimeout(r, 180));
+    expect(mocks.partialOverlaps).toHaveBeenCalledTimes(2);
+  });
+
+  it("일괄 정리 대화상자가 열린 동안 대상 클러스터에 새 하위 그룹이 합류하면 정책 변경과 확정 시 충돌을 다시 조회한다", async () => {
+    const fetchConflictsSpy = vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts);
+    const initial = makeCluster(1);
+    const expanded = makeMultiGroupCluster(1);
+    // Cluster 1 initially has group 1 only; background refresh adds group 101 (files 13, 14).
+    const expandedConflict = {
+      fileId: 13,
+      path: "/videos/cluster_1_other_best.mp4",
+      memberships: [
+        { groupId: 101, trust: "EXACT" as const, isBest: true },
+        { groupId: 777, trust: "EXACT" as const, isBest: true },
+      ],
+    };
+    mocks.countClusters.mockResolvedValue(1);
+    mocks.listClusters
+      .mockResolvedValueOnce([initial])
+      .mockResolvedValue([expanded]);
+    fetchConflictsSpy
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([expandedConflict]);
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+    await fireEvent.click(screen.getByTestId("select-all-checkbox"));
+    await fireEvent.click(screen.getByTestId("bulk-delete-trash"));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(fetchConflictsSpy).toHaveBeenCalledTimes(1);
+
+    // Background refresh adds group 101 to cluster 1 while the dialog stays open.
+    await pushSnapshot({
+      pending: 0,
+      running: 0,
+      done: 4,
+      failed: 0,
+      runState: "idle",
+      groupsRevision: 2,
+    });
+    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(2));
+
+    // Switching policy detects the changed group-membership fingerprint and refetches conflicts.
+    await fireEvent.change(within(dialog).getByTestId("bulk-policy-select"), {
+      target: { value: "min_size" },
+    });
+    await waitFor(() => expect(fetchConflictsSpy).toHaveBeenCalledTimes(2));
+    expect(within(dialog).getByTestId("bulk-cross-group-conflicts")).toHaveTextContent(
+      "cluster_1_other_best.mp4",
+    );
+
+    // Confirm path also refetches if group membership changes even when toDelete fileIds stay identical.
+    const sameFilesDifferentGroup: ContentCluster = {
+      ...expanded,
+      groupBest: [
+        makeGroupBest(1, 11, 12),
+        makeGroupBest(202, 13, 14),
+      ],
+      members: expanded.members.map((m) =>
+        m.groupId === 101 ? { ...m, groupId: 202 } : m,
+      ),
+    };
+    mocks.listClusters.mockResolvedValue([sameFilesDifferentGroup]);
+    fetchConflictsSpy.mockResolvedValueOnce([
+      {
+        fileId: 13,
+        path: "/videos/cluster_1_other_best.mp4",
+        memberships: [
+          { groupId: 202, trust: "EXACT" as const, isBest: true },
+          { groupId: 888, trust: "EXACT" as const, isBest: true },
+        ],
+      },
+    ]);
+    await pushSnapshot({
+      pending: 0,
+      running: 0,
+      done: 5,
+      failed: 0,
+      runState: "idle",
+      groupsRevision: 3,
+    });
+    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(3));
+
+    // Acknowledge current conflict and click confirm -> fingerprint mismatch forces conflict refetch & reconfirm.
+    await fireEvent.click(within(dialog).getByRole("checkbox"));
+    await fireEvent.click(within(dialog).getByRole("button", { name: /휴지통으로 이동 \(1개 그룹\)/ }));
+
+    await waitFor(() => expect(fetchConflictsSpy).toHaveBeenCalledTimes(3));
+    expect(mocks.bulkDeleteFiles).not.toHaveBeenCalled();
+    expect(within(dialog).getByTestId("bulk-plan-changed-notice")).toBeInTheDocument();
+  });
+
+  it("삭제가 진행 중이던 partialOverlaps 조회를 취소하고 늦게 도착한 응답이 캐시를 오염시키지 않게 막는다", async () => {
+    mocks.listClusters.mockImplementation(async (q?: { onView?: (v: { token: string; revision: number; total: number }) => void }) => {
+      q?.onView?.({ token: "tok-del-1", revision: 5, total: 2 });
+      return [cluster1, cluster2];
+    });
+    const staleOverlap = {
+      clipFileId: 12,
+      sourceFileId: 11,
+      matchedScenes: 4,
+      clipScenes: 5,
+      startMs: 0,
+      endMs: 5000,
+      clipStartMs: 0,
+      clipEndMs: 5000,
+      introOutro: false,
+    };
+    let releaseStaleOverlaps!: (val: typeof staleOverlap[]) => void;
+    let capturedSignal: AbortSignal | undefined;
+    mocks.partialOverlaps.mockImplementationOnce((_gids: number[], signal?: AbortSignal) => {
+      capturedSignal = signal;
+      return new Promise<typeof staleOverlap[]>((resolve) => {
+        releaseStaleOverlaps = resolve;
+      });
+    });
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+
+    // Select cluster 1 and wait for its debounced partialOverlaps fetch to be in flight.
+    await fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() => expect(releaseStaleOverlaps).toBeDefined(), { timeout: 600 });
+    expect(capturedSignal?.aborted).toBe(false);
+
+    // Delete from cluster 1 while partialOverlaps is still in flight.
+    await fireEvent.click(await screen.findByTestId("compare-delete-trigger"));
+    const dialog = screen.getByRole("dialog");
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: t("delete_dialog.btn_trash") }),
+    );
+    await waitFor(() => expect(mocks.bulkDeleteFiles).toHaveBeenCalledTimes(1));
+
+    // The in-flight overlap request was aborted and its late resolution must not repopulate the cache.
+    expect(capturedSignal?.aborted).toBe(true);
+    releaseStaleOverlaps([staleOverlap]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(getCachedPartialOverlaps([1], 5)).toBeUndefined();
+  });
+
+  it("부분 로드 창(30/100)에서도 limit을 넘겨 델타(유입·제거·재정렬)를 적용하고 토큰 불일치 시 전체 접두사를 재조회한다", async () => {
+    const first30 = Array.from({ length: 30 }, (_, i) => makeCluster(i + 1));
+    const tok1 = "1".repeat(64);
+    const tok2 = "2".repeat(64);
+    const tok3 = "3".repeat(64);
+    const tok4 = "4".repeat(64);
+
+    mocks.listClusters.mockImplementationOnce(async (q?: { onView?: (v: { token: string; revision: number; total: number }) => void }) => {
+      q?.onView?.({ token: tok1, revision: 1, total: 100 });
+      return first30;
+    });
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+    await screen.findByTestId("load-all-clusters");
+
+    mocks.listClusters.mockClear();
+    mocks.countClusters.mockClear();
+    mocks.clusterChanges.mockClear();
+    mocks.clusterTabCounts.mockClear();
+
+    // 1) Revision 2: cluster 999 enters prefix at index 0, cluster 30 leaves prefix; full total grows to 101.
+    mocks.clusterChanges.mockResolvedValueOnce({
+      kind: "delta",
+      base: tok1,
+      token: tok2,
+      revision: 2,
+      total: 101,
+      counts: { all: 101, exact: 101, veryLikely: 0, possible: 0, unreviewed: 101, hold: 0, done: 0 },
+      removed: [30],
+      upserts: [{ index: 0, summary: makeCluster(999) }],
+    });
+
+    await pushSnapshot({
+      pending: 0,
+      running: 1,
+      done: 10,
+      failed: 0,
+      runState: "running",
+      groupsRevision: 2,
+    });
+
+    await waitFor(() => expect(mocks.clusterChanges).toHaveBeenCalledTimes(1));
+    expect(mocks.clusterChanges).toHaveBeenLastCalledWith(
+      expect.objectContaining({ review: "UNREVIEWED" }),
+      tok1,
+      30,
+    );
+    expect(mocks.listClusters).not.toHaveBeenCalled();
+    expect(mocks.countClusters).not.toHaveBeenCalled();
+    // New entry stays pending (mergeStable), while total reflects full server count 101.
+    await screen.findByText(t("review.refresh_new_results", { count: "1" }));
+    expect(document.querySelector(".review__total")).toHaveTextContent("101");
+
+    // 2) Revision 3: reorder inside prefix (modified cluster 2 moves to index 0) using updated tok2 + limit 30.
+    const moved2 = { ...makeCluster(2), introOutro: false };
+    mocks.clusterChanges.mockResolvedValueOnce({
+      kind: "delta",
+      base: tok2,
+      token: tok3,
+      revision: 3,
+      total: 101,
+      counts: { all: 101, exact: 101, veryLikely: 0, possible: 0, unreviewed: 101, hold: 0, done: 0 },
+      removed: [],
+      upserts: [{ index: 0, summary: moved2 }],
+    });
+
+    await pushSnapshot({
+      pending: 0,
+      running: 1,
+      done: 11,
+      failed: 0,
+      runState: "running",
+      groupsRevision: 3,
+    });
+
+    await waitFor(() => expect(mocks.clusterChanges).toHaveBeenCalledTimes(2));
+    expect(mocks.clusterChanges).toHaveBeenLastCalledWith(
+      expect.objectContaining({ review: "UNREVIEWED" }),
+      tok2,
+      30,
+    );
+    expect(mocks.listClusters).not.toHaveBeenCalled();
+    expect(mocks.countClusters).not.toHaveBeenCalled();
+
+    // 3) Revision 4: stale/mismatched base token -> applyClusterChanges returns null -> falls back to full prefix reload.
+    mocks.clusterChanges.mockResolvedValueOnce({
+      kind: "delta",
+      base: tok1, // mismatched! current serverWindow token is tok3
+      token: tok4,
+      revision: 4,
+      total: 102,
+      counts: { all: 102, exact: 102, veryLikely: 0, possible: 0, unreviewed: 102, hold: 0, done: 0 },
+      removed: [],
+      upserts: [],
+    });
+    mocks.countClusters.mockResolvedValueOnce(102);
+    mocks.listClusters.mockImplementationOnce(async (q?: { onView?: (v: { token: string; revision: number; total: number }) => void }) => {
+      q?.onView?.({ token: tok4, revision: 4, total: 102 });
+      return [makeCluster(999), ...first30.slice(0, 29)];
+    });
+
+    await pushSnapshot({
+      pending: 0,
+      running: 1,
+      done: 12,
+      failed: 0,
+      runState: "running",
+      groupsRevision: 4,
+    });
+
+    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(1));
+    expect(mocks.clusterChanges).toHaveBeenCalledTimes(3);
+    expect(mocks.listClusters).toHaveBeenCalledWith(
+      expect.objectContaining({ review: "UNREVIEWED", offset: 0, limit: 30 }),
+    );
+  });
+
+  it("델타 적용 뒤 loadMore를 거쳐도 pageView·serverWindow가 유지되어 다음 리비전이 limit 60 델타로 이어진다", async () => {
+    const page1 = Array.from({ length: 30 }, (_, i) => makeCluster(i + 1));
+    const page2 = Array.from({ length: 30 }, (_, i) => makeCluster(i + 31));
+    const tok1 = "a".repeat(64);
+    const tok2 = "b".repeat(64);
+    const tok3 = "c".repeat(64);
+    const tok4 = "d".repeat(64);
+
+    mocks.listClusters.mockImplementationOnce(async (q?: { onView?: (v: { token: string; revision: number; total: number }) => void }) => {
+      q?.onView?.({ token: tok1, revision: 1, total: 100 });
+      return page1;
+    });
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+    await screen.findByTestId("load-all-clusters");
+
+    mocks.listClusters.mockClear();
+    mocks.countClusters.mockClear();
+    mocks.clusterChanges.mockClear();
+
+    // 1) Revision 2 delta on 30-row partial window (in-place update, newCount=0) keeps pageView valid.
+    mocks.clusterChanges.mockResolvedValueOnce({
+      kind: "delta",
+      base: tok1,
+      token: tok2,
+      revision: 2,
+      total: 100,
+      counts: { all: 100, exact: 100, veryLikely: 0, possible: 0, unreviewed: 100, hold: 0, done: 0 },
+      removed: [],
+      upserts: [{ index: 0, summary: { ...makeCluster(1), origin: "learned" } }],
+    });
+    await pushSnapshot({ pending: 0, running: 1, done: 10, failed: 0, runState: "running", groupsRevision: 2 });
+    await waitFor(() => expect(mocks.clusterChanges).toHaveBeenCalledTimes(1));
+    expect(mocks.clusterChanges).toHaveBeenLastCalledWith(
+      expect.objectContaining({ review: "UNREVIEWED" }),
+      tok1,
+      30,
+    );
+    expect(mocks.listClusters).not.toHaveBeenCalled();
+
+    // 2) Scroll to bottom to trigger loadMore: fetches offset 30 with same view tok2 -> window grows to 60 rows.
+    mocks.listClusters.mockImplementationOnce(async (q?: { onView?: (v: { token: string; revision: number; total: number }) => void }) => {
+      q?.onView?.({ token: tok2, revision: 2, total: 100 });
+      return page2;
+    });
+    const scroller = document.querySelector(".vlist") as HTMLDivElement;
+    expect(scroller).not.toBeNull();
+    scroller.scrollTop = 30 * 140;
+    await fireEvent.scroll(scroller);
+    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(1));
+    expect(mocks.listClusters).toHaveBeenLastCalledWith(
+      expect.objectContaining({ review: "UNREVIEWED", offset: 30, limit: 30 }),
+    );
+    mocks.listClusters.mockClear();
+    mocks.countClusters.mockClear();
+
+    // 3) Revision 3 and 4: two consecutive revisions both use deltas with limit 60 (no countClusters / listClusters).
+    mocks.clusterChanges.mockResolvedValueOnce({
+      kind: "delta",
+      base: tok2,
+      token: tok3,
+      revision: 3,
+      total: 101,
+      counts: { all: 101, exact: 101, veryLikely: 0, possible: 0, unreviewed: 101, hold: 0, done: 0 },
+      removed: [60],
+      upserts: [{ index: 0, summary: makeCluster(901) }],
+    });
+    await pushSnapshot({ pending: 0, running: 1, done: 11, failed: 0, runState: "running", groupsRevision: 3 });
+    await waitFor(() => expect(mocks.clusterChanges).toHaveBeenCalledTimes(2));
+    expect(mocks.clusterChanges).toHaveBeenLastCalledWith(
+      expect.objectContaining({ review: "UNREVIEWED" }),
+      tok2,
+      60,
+    );
+
+    mocks.clusterChanges.mockResolvedValueOnce({
+      kind: "delta",
+      base: tok3,
+      token: tok4,
+      revision: 4,
+      total: 102,
+      counts: { all: 102, exact: 102, veryLikely: 0, possible: 0, unreviewed: 102, hold: 0, done: 0 },
+      removed: [59],
+      upserts: [{ index: 0, summary: makeCluster(902) }],
+    });
+    await pushSnapshot({ pending: 0, running: 1, done: 12, failed: 0, runState: "running", groupsRevision: 4 });
+    await waitFor(() => expect(mocks.clusterChanges).toHaveBeenCalledTimes(3));
+    expect(mocks.clusterChanges).toHaveBeenLastCalledWith(
+      expect.objectContaining({ review: "UNREVIEWED" }),
+      tok3,
+      60,
+    );
+    expect(mocks.listClusters).not.toHaveBeenCalled();
+    expect(mocks.countClusters).not.toHaveBeenCalled();
+  });
+
+  it("부분 로드 창에서 판단 뒤 relistCurrentView가 limit 30 델타로 다음 묶음으로 이동한다", async () => {
+    const first30 = Array.from({ length: 30 }, (_, i) => makeCluster(i + 1));
+    const tok1 = "1".repeat(64);
+    const tok2 = "2".repeat(64);
+
+    mocks.listClusters.mockImplementationOnce(async (q?: { onView?: (v: { token: string; revision: number; total: number }) => void }) => {
+      q?.onView?.({ token: tok1, revision: 1, total: 100 });
+      return first30;
+    });
+    mocks.setReviewDecision.mockResolvedValue(undefined);
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+    await fireEvent.keyDown(window, { key: "j" });
+    await waitFor(() => expect(screen.getByTestId("compare-delete-trigger")).toBeInTheDocument());
+
+    mocks.listClusters.mockClear();
+    mocks.countClusters.mockClear();
+    mocks.clusterTabCounts.mockClear();
+    mocks.clusterChanges.mockClear();
+
+    mocks.progress.mockResolvedValueOnce({
+      pending: 0,
+      running: 0,
+      done: 100,
+      failed: 0,
+      runState: "idle",
+      groupsRevision: 2,
+    });
+    mocks.clusterChanges.mockResolvedValueOnce({
+      kind: "delta",
+      base: tok1,
+      token: tok2,
+      revision: 2,
+      total: 99,
+      counts: { all: 99, exact: 99, veryLikely: 0, possible: 0, unreviewed: 99, hold: 0, done: 1 },
+      removed: [1],
+      upserts: [{ index: 29, summary: makeCluster(31) }],
+    });
+
+    await fireEvent.keyDown(window, { key: "1" });
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="2"].card--selected')).not.toBeNull());
+    expect(mocks.clusterChanges).toHaveBeenCalledTimes(1);
+    expect(mocks.clusterChanges).toHaveBeenCalledWith(
+      expect.objectContaining({ review: "UNREVIEWED" }),
+      tok1,
+      30,
+    );
+    expect(mocks.listClusters).not.toHaveBeenCalled();
+    expect(mocks.countClusters).not.toHaveBeenCalled();
+    expect(mocks.clusterTabCounts).not.toHaveBeenCalled();
+    expect(document.querySelector(".review__total")).toHaveTextContent("99");
+  });
+
+  it("navigateToGroup 뒤의 리비전 갱신은 불러온 접두사 개수(36)로 델타를 요청한다", async () => {
+    const holdRows = [
+      ...Array.from({ length: 35 }, (_, i) => makeCluster(200 + i)),
+      makeCluster(999),
+    ];
+    const tokA = "a".repeat(64);
+    const tokB = "b".repeat(64);
+    mocks.clusterLocate.mockResolvedValueOnce({
+      review: "HOLD",
+      index: 35,
+      total: 100,
+      token: tokA,
+      revision: 4,
+    });
+    mocks.listClusters.mockImplementation(async (q: {
+      review?: string;
+      limit?: number;
+      onView?: (v: { token: string; revision: number; total: number }) => void;
+    }) => {
+      if (q.review === "HOLD") {
+        q.onView?.({ token: tokA, revision: 4, total: 100 });
+        return holdRows.slice(0, q.limit ?? 30);
+      }
+      return [cluster1, cluster2];
+    });
+    vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts).mockResolvedValue([
+      {
+        fileId: 12,
+        path: "/videos/cluster_1_dup.mp4",
+        memberships: [
+          { groupId: 1, trust: "EXACT", isBest: false },
+          { groupId: 999, trust: "EXACT", isBest: true },
+        ],
+      },
+    ]);
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+    await fireEvent.keyDown(window, { key: "j" });
+    await fireEvent.click(await screen.findByRole("button", { name: "이동 →" }));
+    await screen.findByText(t("review.goto_found", { tab: t("review.status_hold") }));
+
+    mocks.listClusters.mockClear();
+    mocks.countClusters.mockClear();
+    mocks.clusterChanges.mockClear();
+    mocks.clusterChanges.mockResolvedValueOnce({
+      kind: "delta",
+      base: tokA,
+      token: tokB,
+      revision: 5,
+      total: 101,
+      counts: { all: 101, exact: 101, veryLikely: 0, possible: 0, unreviewed: 0, hold: 101, done: 0 },
+      removed: [999],
+      upserts: [{ index: 0, summary: makeCluster(500) }],
+    });
+
+    await pushSnapshot({ pending: 0, running: 1, done: 20, failed: 0, runState: "running", groupsRevision: 5 });
+    await waitFor(() => expect(mocks.clusterChanges).toHaveBeenCalledTimes(1));
+    expect(mocks.clusterChanges).toHaveBeenCalledWith(
+      expect.objectContaining({ review: "HOLD" }),
+      tokA,
+      36,
+    );
+    expect(mocks.listClusters).not.toHaveBeenCalled();
+    expect(mocks.countClusters).not.toHaveBeenCalled();
+    vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts).mockResolvedValue([]);
+  });
+
+  it("navigateToGroup은 첫 조회에서 뷰가 바뀌어 대상을 놓치면 clusterLocate를 한 번 재시도해 이동한다", async () => {
+    const tokA = "a".repeat(64);
+    const tokB = "b".repeat(64);
+    const tokC = "c".repeat(64);
+    mocks.clusterLocate
+      .mockResolvedValueOnce({ review: "HOLD", index: 0, total: 2, token: tokA, revision: 4 })
+      .mockResolvedValueOnce({ review: "DONE", index: 0, total: 1, token: tokC, revision: 5 });
+    mocks.listClusters.mockImplementation(async (q: {
+      review?: string;
+      onView?: (v: { token: string; revision: number; total: number }) => void;
+    }) => {
+      if (q.review === "HOLD") {
+        // View changed between locate (tokA, rev 4) and prefix read (tokB, rev 5): target 999 moved out.
+        q.onView?.({ token: tokB, revision: 5, total: 2 });
+        return [makeCluster(50), makeCluster(51)];
+      }
+      if (q.review === "DONE") {
+        q.onView?.({ token: tokC, revision: 5, total: 1 });
+        return [makeCluster(999)];
+      }
+      return [cluster1, cluster2];
+    });
+    vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts).mockResolvedValue([
+      {
+        fileId: 12,
+        path: "/videos/cluster_1_dup.mp4",
+        memberships: [
+          { groupId: 1, trust: "EXACT", isBest: false },
+          { groupId: 999, trust: "EXACT", isBest: true },
+        ],
+      },
+    ]);
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+    await fireEvent.keyDown(window, { key: "j" });
+    await fireEvent.click(await screen.findByRole("button", { name: "이동 →" }));
+
+    await screen.findByText(t("review.goto_found", { tab: t("review.status_done") }));
+    expect(mocks.clusterLocate).toHaveBeenCalledTimes(2);
+    await waitFor(() =>
+      expect(document.querySelector('button.card[data-cluster-id="999"]')).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
+    );
+    vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts).mockResolvedValue([]);
+  });
+
+  it("부분 창의 보유 행 수가 MAX_LIST_LIMIT(10,000)을 넘으면 clusterChanges를 생략하고 재조회로 폴백한다", async () => {
+    const tokA = "a".repeat(64);
+    const tokB = "b".repeat(64);
+    const largeHold = Array.from({ length: 10_001 }, (_, i) => ({
+      ...cluster1,
+      clusterId: i === 10_000 ? 999 : i + 1000,
+      members: i === 10_000 ? [{ ...cluster1.members[0], groupId: 999 }] : cluster1.members,
+    }));
+
+    mocks.clusterLocate.mockResolvedValueOnce({
+      review: "HOLD",
+      index: 10_000,
+      total: 10_005,
+      token: tokA,
+      revision: 4,
+    });
+    mocks.listClusters.mockImplementation(async (q: {
+      review?: string;
+      offset?: number;
+      limit?: number;
+      onView?: (v: { token: string; revision: number; total: number }) => void;
+    }) => {
+      if (q.review === "HOLD") {
+        const offset = q.offset ?? 0;
+        const limit = q.limit ?? 30;
+        q.onView?.({ token: tokA, revision: 4, total: 10_005 });
+        return largeHold.slice(offset, offset + limit);
+      }
+      return [cluster1, cluster2];
+    });
+    vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts).mockResolvedValue([
+      {
+        fileId: 12,
+        path: "/videos/cluster_1_dup.mp4",
+        memberships: [
+          { groupId: 1, trust: "EXACT", isBest: false },
+          { groupId: 999, trust: "EXACT", isBest: true },
+        ],
+      },
+    ]);
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+    await fireEvent.keyDown(window, { key: "j" });
+    await fireEvent.click(await screen.findByRole("button", { name: "이동 →" }));
+    await screen.findByText(t("review.goto_found", { tab: t("review.status_hold") }));
+
+    mocks.listClusters.mockClear();
+    mocks.countClusters.mockClear();
+    mocks.clusterChanges.mockClear();
+    mocks.countClusters.mockResolvedValueOnce(10_005);
+    mocks.listClusters.mockImplementation(async (q: {
+      offset?: number;
+      limit?: number;
+      onView?: (v: { token: string; revision: number; total: number }) => void;
+    }) => {
+      const offset = q.offset ?? 0;
+      const limit = q.limit ?? 30;
+      q.onView?.({ token: tokB, revision: 5, total: 10_005 });
+      return largeHold.slice(offset, offset + limit);
+    });
+
+    await pushSnapshot({ pending: 0, running: 1, done: 30, failed: 0, runState: "running", groupsRevision: 5 });
+    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(2));
+    expect(mocks.clusterChanges).not.toHaveBeenCalled();
+    expect(mocks.countClusters).toHaveBeenCalledTimes(1);
+    expect(mocks.listClusters).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ review: "HOLD", offset: 0, limit: 10_000 }),
+    );
+    expect(mocks.listClusters).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ review: "HOLD", offset: 10_000, limit: 1 }),
+    );
+    vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts).mockResolvedValue([]);
   });
 });

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from "#lib/i18n/index.ts";
+  import { t, translateServerError } from "#lib/i18n/index.ts";
   import DataFreshness from "#lib/components/DataFreshness.svelte";
   import { onMount, tick } from "svelte";
   import FailureAccordion from "#lib/components/FailureAccordion.svelte";
@@ -8,7 +8,6 @@
   import { loadMissingHoldsDialog } from "#lib/components/lazy-shell.ts";
   import { createLazyComponent } from "#lib/util/lazy-component.svelte.ts";
   import { dataSource } from "#lib/app-data.ts";
-  import { normalizeError } from "#lib/errors/normalizeError.ts";
   import { engineStatusLabel } from "#lib/model/engine-status.ts";
   import {
     DASHBOARD_POLL_OPTIONS,
@@ -42,10 +41,11 @@
   import type { FailedTask, FolderStat, ProgressSnapshot } from "#lib/model/types.ts";
   import {
     runCommand as invokeRunCommand,
-    forceRescanDirectory,
+    forceRescanPaths,
     pickFolder,
     rescanDirectory,
   } from "#lib/ipc/rpc.ts";
+  import { IpcValidationError } from "#lib/ipc/validate.ts";
   import { errorStore } from "#lib/stores/errorStore.svelte.ts";
   import { warnCode } from "#lib/errors/logCode.ts";
   import { progressStore } from "#lib/stores/progressStore.svelte.ts";
@@ -318,24 +318,41 @@
 
   async function retryFailures(tasks: FailedTask[]): Promise<void> {
     if (retryingFailures || tasks.length === 0) return;
+    const uniquePaths = [...new Set(tasks.map((task) => task.path).filter(Boolean))];
+    if (uniquePaths.length === 0) return;
     retryingFailures = true;
     retryMessage = t("dashboard.retry_requesting");
     let accepted = 0;
     const errors: string[] = [];
     try {
-      for (const path of new Set(tasks.map((task) => task.path).filter(Boolean))) {
-        if (!mounted) return;
-        try { await forceRescanDirectory(path); accepted += 1; }
-        catch (err) { errors.push(`${path}: ${normalizeError(err).message}`); }
-      }
+      const results = await forceRescanPaths(uniquePaths);
       if (!mounted) return;
+      if (results.length !== uniquePaths.length) {
+        throw new IpcValidationError("force_rescan_paths", "length", results.length);
+      }
+      for (let i = 0; i < uniquePaths.length; i += 1) {
+        const path = uniquePaths[i];
+        const result = results[i];
+        if (result.accepted) {
+          accepted += 1;
+        } else {
+          const reason = translateServerError(result.code, result.params) ?? result.detail;
+          errors.push(`${path}: ${reason}`);
+        }
+      }
       retryMessage = t("dashboard.retry_accepted", { accepted });
       if (errors.length) retryMessage += t("dashboard.retry_failures", { errors: errors.join(" / ") });
       await progressStore.refreshAfterControl();
       if (!mounted) return;
       await refreshFailedTasks();
-    } catch (err) { if (mounted) errorStore.reportError(err); }
-    finally { retryingFailures = false; }
+    } catch (err) {
+      if (mounted) {
+        retryMessage = "";
+        errorStore.reportError(err);
+      }
+    } finally {
+      retryingFailures = false;
+    }
   }
 
   async function refreshRedownloads(
@@ -346,8 +363,8 @@
     redownloadRevision = revision;
     lastRedownloadsMs = timestampMs;
     try {
-      const items = await dataSource.listRedownloads();
-      if (requestId === redownloadRequestId) redownloadCount = items.length;
+      const count = await dataSource.countRedownloads();
+      if (requestId === redownloadRequestId) redownloadCount = count;
     } catch (err) {
       if (requestId === redownloadRequestId) {
         warnCode("redownload count refresh failed", err);
@@ -356,15 +373,7 @@
   }
 
   function folderStatsKeyFor(s: ProgressSnapshot): string {
-    return [
-      s.groupsRevision ?? "null",
-      s.done,
-      s.failed,
-      s.pending,
-      s.folderScanning ?? "null",
-      s.scanDiscovered ?? "null",
-      s.lastPassFinishedAt ?? "null",
-    ].join(":");
+    return `${s.groupsRevision ?? "null"}:${s.lastPassFinishedAt ?? "null"}`;
   }
 
   function processSnapshot(next: ProgressSnapshot): void {

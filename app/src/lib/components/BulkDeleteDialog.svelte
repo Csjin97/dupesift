@@ -15,7 +15,6 @@
     mode = $bindable(),
     policy,
     defaultPolicy,
-    recomputing = false,
     busy = false,
     conflicts = [],
     notice = "",
@@ -28,7 +27,6 @@
     mode: DeleteMode;
     policy?: BestCopyMode;
     defaultPolicy?: BestCopyMode;
-    recomputing?: boolean;
     busy?: boolean;
     conflicts?: CrossGroupConflict[];
     notice?: string;
@@ -193,7 +191,7 @@
     canProceed && (needsModeAcknowledgement(mode) || deleteConflicts.length > 0),
   );
   const confirmDisabled = $derived(
-    busy || recomputing || !canProceed || (requiresAck && !acknowledged),
+    busy || !canProceed || (requiresAck && !acknowledged),
   );
 
   $effect.pre(() => {
@@ -250,7 +248,7 @@
               class="input"
               data-testid="bulk-policy-select"
               value={policy}
-              disabled={busy || recomputing}
+              disabled={busy}
               onchange={(e) => onpolicychange(e.currentTarget.value as BestCopyMode)}
             >
               {#each BEST_COPY_MODE_OPTIONS as opt (opt.value)}
@@ -264,12 +262,6 @@
       {#if policy && defaultPolicy && policy !== defaultPolicy}
         <p class="dlg__policy-hint" data-testid="bulk-policy-custom-hint">
           {t("bulk_dialog.policy_custom_hint", { defaultLabel: defaultPolicyLabel })}
-        </p>
-      {/if}
-
-      {#if recomputing}
-        <p class="dlg__progress" role="status" aria-live="polite">
-          {t("bulk_dialog.policy_recomputing")}
         </p>
       {/if}
 
@@ -463,7 +455,7 @@
           type="button"
           class="btn {mode === 'permanent' ? 'btn--danger' : 'btn--primary'}"
           disabled={confirmDisabled}
-          aria-busy={busy || recomputing}
+          aria-busy={busy}
           onclick={() => onconfirm(allExcludedClusterIds.size > 0 ? allExcludedClusterIds : undefined)}
         >
           {t("bulk_dialog.btn_confirm_groups", { label: confirmLabel, count: formatNumber(effectivePerCluster.length) })}

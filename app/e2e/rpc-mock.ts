@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Page } from "@playwright/test";
 import { EXPECTED_PING } from "./fixtures";
 
@@ -143,20 +144,56 @@ export async function mockRpc(
 ): Promise<void> {
   const clusters = makeClusters(count, options?.partialClipCount);
   const decisions = new Map<number, Decision>();
+  let revision = 1;
+  let previousDecisions: Map<number, Decision> | null = null;
   let settings = wireSettings();
   let missingHolds: MockMissingHold[] = options?.missingHolds ? [...options.missingHolds] : [];
   let redownloads: MockRedownload[] = options?.redownloads ? [...options.redownloads] : [];
   let kept: MockRedownload[] = [];
   let nextBatchId = 1;
   let lastDeleteBatch: { id: number; rows: MockRedownload[] } | null = null;
-  const status = (c: MockCluster) => {
-    const d = decisions.get(c.id);
+  const statusIn = (dec: ReadonlyMap<number, Decision>, c: MockCluster) => {
+    const d = dec.get(c.id);
     return d === undefined ? "Unreviewed" : d === "hold" ? "Hold" : "Done";
   };
-  const visible = (trust: string | null, review: string | null) =>
-    clusters.filter((c) => decisions.get(c.id) !== "not_duplicate"
+  const visibleIn = (dec: ReadonlyMap<number, Decision>, trust: string | null, review: string | null) =>
+    clusters.filter((c) => dec.get(c.id) !== "not_duplicate"
       && (!trust || c.trust === trust)
-      && (!review || status(c).toLowerCase() === review));
+      && (!review || statusIn(dec, c).toLowerCase() === review));
+  const status = (c: MockCluster) => statusIn(decisions, c);
+  const visible = (trust: string | null, review: string | null) => visibleIn(decisions, trust, review);
+  const viewToken = (
+    rev: number,
+    trust: string | null,
+    review: string | null,
+    search: unknown,
+    sort: unknown,
+  ) =>
+    createHash("sha256")
+      .update(
+        JSON.stringify([
+          rev,
+          trust ?? null,
+          review ?? null,
+          typeof search === "string" ? search.trim() : "",
+          sort ?? null,
+        ]),
+      )
+      .digest("hex");
+  const tabCountsFor = (trust: string | null, rev: string) => ({
+    all: visible(null, rev).length,
+    exact: visible("Exact", rev).length,
+    very_likely: visible("VeryLikely", rev).length,
+    possible: visible("Possible", rev).length,
+    unreviewed: visible(trust, "unreviewed").length,
+    hold: visible(trust, "hold").length,
+    done: visible(trust, "done").length,
+  });
+  const mutateDecisions = (apply: () => void) => {
+    previousDecisions = new Map(decisions);
+    apply();
+    revision += 1;
+  };
   // Mirrors the server: path substring or exact cluster id, then members / max size / reclaimable descending.
   const searched = (list: MockCluster[], search: unknown, sort: unknown) => {
     const q = typeof search === "string" ? search.trim().toLowerCase() : "";
@@ -201,7 +238,7 @@ export async function mockRpc(
         out = settings;
         break;
       }
-      case "daemon_progress": out = { pending: 0, running: 0, done: count, failed: 0, run_state: "idle", groups_revision: 1, missing_holds: missingHolds.length }; break;
+      case "daemon_progress": out = { pending: 0, running: 0, done: count, failed: 0, run_state: "idle", groups_revision: revision, missing_holds: missingHolds.length }; break;
       case "list_missing_holds":
         out = missingHolds;
         break;
@@ -226,6 +263,9 @@ export async function mockRpc(
       }
       case "list_redownloads":
         out = redownloads;
+        break;
+      case "count_redownloads":
+        out = redownloads.length;
         break;
       case "delete_redownloaded": {
         const ids: number[] = body.file_ids ?? [];
@@ -273,52 +313,142 @@ export async function mockRpc(
       case "cluster_tab_counts": {
         const trust = body.trust ?? null;
         const rev = body.review ?? "unreviewed";
-        out = {
-          all: visible(null, rev).length,
-          exact: visible("Exact", rev).length,
-          very_likely: visible("VeryLikely", rev).length,
-          possible: visible("Possible", rev).length,
-          unreviewed: visible(trust, "unreviewed").length,
-          hold: visible(trust, "hold").length,
-          done: visible(trust, "done").length,
-        };
+        out = tabCountsFor(trust, rev);
         break;
       }
       case "list_clusters": {
+        const trust = body.trust ?? null;
+        const review = body.review ?? null;
         const offset = body.offset ?? 0;
-        out = searched(visible(body.trust ?? null, body.review ?? null), body.search, body.sort).slice(offset, offset + (body.limit ?? 30)).map((c) => ({
+        const limit = body.limit ?? 30;
+        const all = searched(visible(trust, review), body.search, body.sort);
+        const items = all.slice(offset, offset + limit).map((c) => ({
           ...wireCluster(c, status(c), options?.extraSimilarByFileId),
           ...(options?.comparisonEvidence === "learned" && c.trust === "Possible" ? { origin: "learned" } : {}),
         }));
+        out = body.with_view && review
+          ? {
+              view_token: viewToken(revision, trust, review, body.search, body.sort),
+              revision,
+              total: all.length,
+              items,
+            }
+          : items;
+        break;
+      }
+      case "cluster_changes": {
+        const trust = body.trust ?? null;
+        const review = body.review ?? null;
+        const baseToken = typeof body.base_token === "string" ? body.base_token : "";
+        const nextToken = viewToken(revision, trust, review, body.search, body.sort);
+        if (!review) {
+          out = { kind: "reset", reason: "no_compatible_delta" };
+          break;
+        }
+        if (baseToken === nextToken) {
+          out = { kind: "unchanged", base_token: baseToken };
+          break;
+        }
+        const prevToken = viewToken(revision - 1, trust, review, body.search, body.sort);
+        if (!previousDecisions || baseToken !== prevToken) {
+          out = { kind: "reset", reason: "no_compatible_delta" };
+          break;
+        }
+        const toWire = (dec: ReadonlyMap<number, Decision>, c: MockCluster) => ({
+          ...wireCluster(c, statusIn(dec, c), options?.extraSimilarByFileId),
+          ...(options?.comparisonEvidence === "learned" && c.trust === "Possible" ? { origin: "learned" } : {}),
+        });
+        const beforeAll = searched(visibleIn(previousDecisions, trust, review), body.search, body.sort);
+        const afterAll = searched(visibleIn(decisions, trust, review), body.search, body.sort);
+        const lim = typeof body.limit === "number" ? body.limit : null;
+        const beforeRows = (lim === null ? beforeAll : beforeAll.slice(0, lim)).map((c) => toWire(previousDecisions!, c));
+        const afterRows = (lim === null ? afterAll : afterAll.slice(0, lim)).map((c) => toWire(decisions, c));
+        const ranks = new Map(beforeRows.map((row, idx) => [row.cluster_id, { rank: idx, json: JSON.stringify(row) }]));
+        const upserts: { index: number; summary: ReturnType<typeof wireCluster> }[] = [];
+        let lastRank = -1;
+        let reset = false;
+        for (let idx = 0; idx < afterRows.length; idx += 1) {
+          const row = afterRows[idx];
+          const prev = ranks.get(row.cluster_id);
+          if (prev) {
+            ranks.delete(row.cluster_id);
+            if (prev.json === JSON.stringify(row)) {
+              if (prev.rank <= lastRank) {
+                reset = true;
+                break;
+              }
+              lastRank = prev.rank;
+              continue;
+            }
+          }
+          upserts.push({ index: idx, summary: row });
+        }
+        out = reset
+          ? { kind: "reset", reason: "no_compatible_delta" }
+          : {
+              kind: "delta",
+              base_token: baseToken,
+              next_token: nextToken,
+              revision,
+              total: afterAll.length,
+              tab_counts: tabCountsFor(trust, review),
+              removed_ids: [...ranks.keys()].sort((a, b) => a - b),
+              upserts,
+            };
+        break;
+      }
+      case "cluster_locate": {
+        const groupId = typeof body.groupId === "number" ? body.groupId : body.group_id;
+        const reviews: string[] = Array.isArray(body.reviews) ? body.reviews : [];
+        let found: { review: string; index: number; total: number; view_token: string; revision: number } | null = null;
+        for (const rev of reviews) {
+          const list = visible(null, rev);
+          const index = list.findIndex((c) => c.id === groupId);
+          if (index >= 0) {
+            found = {
+              review: rev,
+              index,
+              total: list.length,
+              view_token: viewToken(revision, null, rev, null, null),
+              revision,
+            };
+            break;
+          }
+        }
+        out = found;
         break;
       }
       case "set_review_decision": {
         const c = clusterOf(body.file_ids ?? []);
-        if (c) decisions.set(c.id, body.decision as Decision);
+        if (c) mutateDecisions(() => { decisions.set(c.id, body.decision as Decision); });
         out = "review decision updated";
         break;
       }
       case "clear_review_decision": {
         const c = clusterOf(body.file_ids ?? []);
-        if (c) decisions.delete(c.id);
+        if (c) mutateDecisions(() => { decisions.delete(c.id); });
         out = "review decision cleared";
         break;
       }
       case "bulk_set_review_decision": {
         const groups: number[][] = Array.isArray(body.groups) ? body.groups : [];
-        for (const fileIds of groups) {
-          const c = clusterOf(fileIds);
-          if (c) decisions.set(c.id, body.decision as Decision);
-        }
+        mutateDecisions(() => {
+          for (const fileIds of groups) {
+            const c = clusterOf(fileIds);
+            if (c) decisions.set(c.id, body.decision as Decision);
+          }
+        });
         out = "review decisions updated";
         break;
       }
       case "bulk_clear_review_decision": {
         const groups: number[][] = Array.isArray(body.groups) ? body.groups : [];
-        for (const fileIds of groups) {
-          const c = clusterOf(fileIds);
-          if (c) decisions.delete(c.id);
-        }
+        mutateDecisions(() => {
+          for (const fileIds of groups) {
+            const c = clusterOf(fileIds);
+            if (c) decisions.delete(c.id);
+          }
+        });
         out = "review decisions cleared";
         break;
       }
@@ -342,13 +472,15 @@ export async function mockRpc(
         const groups: number[][] = Array.isArray(body.groups) ? body.groups : [];
         const pairs: { file_a: number; file_b: number; decision: keyof typeof local }[] =
           Array.isArray(body.decisions) ? body.decisions : [];
-        for (const fileIds of groups) {
-          const c = clusterOf(fileIds);
-          if (!c) continue;
-          const pair = pairs.find((p) => fileIds.includes(p.file_a) && fileIds.includes(p.file_b));
-          if (pair) decisions.set(c.id, local[pair.decision]);
-          else decisions.delete(c.id);
-        }
+        mutateDecisions(() => {
+          for (const fileIds of groups) {
+            const c = clusterOf(fileIds);
+            if (!c) continue;
+            const pair = pairs.find((p) => fileIds.includes(p.file_a) && fileIds.includes(p.file_b));
+            if (pair) decisions.set(c.id, local[pair.decision]);
+            else decisions.delete(c.id);
+          }
+        });
         out = "review decisions restored";
         break;
       }

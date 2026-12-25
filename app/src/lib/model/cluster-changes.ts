@@ -45,22 +45,31 @@ export async function readClusterPrefix(
 export function applyClusterChanges(
   previous: ClusterWindow,
   change: ClusterChanges,
+  limit?: number,
 ): ClusterWindow | null {
   const { view, rows } = previous;
-  if (!view || view.total !== rows.length || change.kind === "reset" || change.base !== view.token) return null;
+  if (!view || change.kind === "reset" || change.base !== view.token) return null;
+  if (limit === undefined) {
+    if (view.total !== rows.length) return null;
+  } else if (!Number.isSafeInteger(limit) || limit < 1 || rows.length !== Math.min(limit, view.total)) {
+    return null;
+  }
   if (change.kind === "unchanged") return previous;
   const { revision, token, total, upserts, removed } = change;
-  if (revision !== view.revision + 1 || token === view.token || total > rows.length + upserts.length) return null;
+  const expectedLength = limit === undefined ? total : Math.min(limit, total);
+  if (revision !== view.revision + 1 || token === view.token || expectedLength > rows.length + upserts.length) {
+    return null;
+  }
   const skip = new Set(removed);
   if (skip.size !== removed.length) return null;
   let last = -1;
   for (const { index, summary } of upserts) {
-    if (index <= last || index >= total || skip.has(summary.clusterId)) return null;
+    if (index <= last || index >= expectedLength || skip.has(summary.clusterId)) return null;
     skip.add(summary.clusterId);
     last = index;
   }
   const retained = rows.filter((row) => !skip.has(row.clusterId));
-  if (retained.length + upserts.length !== total) return null;
+  if (retained.length + upserts.length !== expectedLength) return null;
   const known = new Set(rows.map((row) => row.clusterId));
   if (known.size !== rows.length || removed.some((id) => !known.has(id))) return null;
   const next: ContentCluster[] = [];

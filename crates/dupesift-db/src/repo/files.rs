@@ -143,6 +143,19 @@ impl<'a> FilesRepo<'a> {
         self.redownloads(None)
     }
 
+    /// `list_redownloads().len()` without reading the rows.
+    pub fn count_redownloads(&self) -> Result<u64> {
+        let count: i64 = self
+            .conn
+            .query_row(
+                &format!("SELECT COUNT(*) FROM ({})", redownloads_sql("")),
+                [],
+                |row| row.get(0),
+            )
+            .map_err(map_err)?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
     pub fn list_redownloads_for_ids(&self, ids: &[FileId]) -> Result<Vec<RedownloadRecord>> {
         let mut records = Vec::new();
         for chunk in ids.chunks(250) {

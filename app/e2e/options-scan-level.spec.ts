@@ -94,6 +94,9 @@ test("learned analysis toggle, pause/resume, cleanup gating, and dashboard learn
       case "clear_learned_embeddings":
         await route.fulfill({ json: 6 });
         return;
+      case "count_redownloads":
+        await route.fulfill({ json: 0 });
+        return;
       default:
         await route.fulfill({ json: [] });
     }

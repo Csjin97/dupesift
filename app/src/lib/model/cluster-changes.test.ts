@@ -52,7 +52,7 @@ describe("cluster changes", () => {
       .toEqual([moved, row(1), row(2)]);
   });
 
-  it("rejects partial windows, reset, token loss, reversed replies, impossible ranks and totals", () => {
+  it("rejects partial windows without limit, reset, token loss, reversed replies, impossible ranks and totals", () => {
     expect(applyClusterChanges({ rows: [] }, delta)).toBeNull();
     expect(applyClusterChanges({ ...previous, rows: [row(1)] }, delta)).toBeNull();
     expect(applyClusterChanges(previous, { kind: "reset" })).toBeNull();
@@ -65,6 +65,53 @@ describe("cluster changes", () => {
       { upserts: [...delta.upserts, ...delta.upserts] },
     ]) expect(applyClusterChanges(previous, { ...delta, ...invalid })).toBeNull();
     expect(previous.rows.map((r) => r.clusterId)).toEqual([1, 2, 3]);
+  });
+
+  it("applies partial-window prefix deltas (upsert into prefix, removal, reorder, shrink) and rejects bad tokens/limits", () => {
+    const partial = {
+      view: { token: a, revision: 4, total: 10 },
+      rows: [row(1), row(2), row(3)],
+    };
+    // Unchanged partial window keeps rows and full total.
+    expect(applyClusterChanges(partial, { kind: "unchanged", base: a }, 3)).toBe(partial);
+
+    // Upsert into prefix + removal pushing old tail out: keeps length capped at 3 and updates full total to 11.
+    const entered = applyClusterChanges(
+      partial,
+      { ...delta, total: 11, removed: [3], upserts: [{ index: 0, summary: row(99) }] },
+      3,
+    );
+    expect(entered?.rows.map((r) => r.clusterId)).toEqual([99, 1, 2]);
+    expect(entered?.view).toEqual({ token: b, revision: 5, total: 11 });
+
+    // Reorder inside prefix: modified row 2 moves to index 0 while row 1 and 99 stay.
+    const moved = { ...row(2), introOutro: true };
+    const reordered = applyClusterChanges(
+      entered!,
+      { ...delta, base: b, token: a, revision: 6, total: 11, removed: [], upserts: [{ index: 0, summary: moved }] },
+      3,
+    );
+    expect(reordered?.rows).toEqual([moved, row(99), row(1)]);
+    expect(reordered?.view?.total).toBe(11);
+
+    // Total shrinks below held prefix limit: rows shrink to new total.
+    const shrunk = applyClusterChanges(
+      reordered!,
+      { ...delta, base: a, token: b, revision: 7, total: 2, removed: [1], upserts: [] },
+      3,
+    );
+    expect(shrunk?.rows).toEqual([moved, row(99)]);
+    expect(shrunk?.view?.total).toBe(2);
+
+    // Rejects mismatched token, reset, out-of-prefix index, and invalid limits.
+    expect(applyClusterChanges(partial, { ...delta, base: b, total: 10 }, 3)).toBeNull();
+    expect(applyClusterChanges(partial, { kind: "reset" }, 3)).toBeNull();
+    expect(
+      applyClusterChanges(partial, { ...delta, total: 10, removed: [3], upserts: [{ index: 3, summary: row(4) }] }, 3),
+    ).toBeNull();
+    expect(applyClusterChanges(partial, { ...delta, total: 10 }, 0)).toBeNull();
+    expect(applyClusterChanges(partial, { ...delta, total: 10 }, 4)).toBeNull();
+    expect(applyClusterChanges(partial, { ...delta, total: 10 }, 1.5)).toBeNull();
   });
 
   it("retries a torn 10,001 row prefix and fails closed on repeated expiry", async () => {

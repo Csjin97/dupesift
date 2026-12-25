@@ -234,6 +234,7 @@ async function mockResponsiveRpc(page: Page): Promise<void> {
           },
         ];
         break;
+      case "count_redownloads": body = 1; break;
       case "list_directories":
         body = {
           base_path: "/synthetic",

@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import ModalDialog from "#lib/components/ModalDialog.svelte";
   import Thumbnail from "#lib/components/Thumbnail.svelte";
+  import VirtualList from "#lib/components/VirtualList.svelte";
   import { dataSource } from "#lib/app-data.ts";
   import { undoOutcomeEndsBatch, undoableBatchId } from "#lib/data/delete-execution.ts";
   import { normalizeError } from "#lib/errors/normalizeError.ts";
@@ -38,6 +39,90 @@
   let acknowledged = $state(false);
   let selected = $state.raw<ReadonlySet<number>>(new Set());
   const pathCopy = createCopyFeedback();
+
+  const BASE_ROW_HEIGHT_WIDE = 208;
+  const BASE_ROW_HEIGHT_NARROW = 276;
+  const NARROW_LIST_BREAKPOINT_PX = 760;
+  let listWrapEl = $state<HTMLDivElement | null>(null);
+  let remProbeEl = $state<HTMLSpanElement | null>(null);
+  let listWidth = $state(900);
+  let rootFontPx = $state(16);
+  let coarsePointer = $state(false);
+  let measuredRowHeight = $state(0);
+  const estimatedRowHeight = $derived.by(() => {
+    const isNarrow = listWidth < NARROW_LIST_BREAKPOINT_PX;
+    const base = isNarrow
+      ? BASE_ROW_HEIGHT_NARROW
+      : coarsePointer
+        ? BASE_ROW_HEIGHT_WIDE + 24
+        : BASE_ROW_HEIGHT_WIDE;
+    return Math.max(base, Math.round(base * (rootFontPx / 16)));
+  });
+  const rowHeight = $derived(Math.max(estimatedRowHeight, measuredRowHeight));
+
+  $effect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(pointer: coarse)");
+    coarsePointer = mq.matches;
+    const onChange = (event: MediaQueryListEvent): void => {
+      coarsePointer = event.matches;
+    };
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  });
+
+  $effect(() => {
+    listWidth;
+    rootFontPx;
+    coarsePointer;
+    measuredRowHeight = 0;
+  });
+
+  function measureRow(node: HTMLElement): { destroy: () => void } {
+    const sync = (): void => {
+      const pad = node.parentElement;
+      const gap = pad ? parseFloat(getComputedStyle(pad).paddingBottom) || 12 : 12;
+      const needed = Math.ceil(node.offsetHeight + gap);
+      if (needed > rowHeight) {
+        measuredRowHeight = needed;
+      }
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return { destroy: () => {} };
+    const observer = new ResizeObserver(() => sync());
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
+  }
+
+  $effect(() => {
+    const probe = remProbeEl;
+    const syncRootFont = (): void => {
+      if (typeof window === "undefined") return;
+      const measured =
+        probe?.getBoundingClientRect().width ||
+        parseFloat(getComputedStyle(document.documentElement).fontSize);
+      if (Number.isFinite(measured) && measured > 0) rootFontPx = measured;
+    };
+    syncRootFont();
+    if (!probe || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => syncRootFont());
+    observer.observe(probe);
+    return () => observer.disconnect();
+  });
+
+  $effect(() => {
+    const el = listWrapEl;
+    if (!el) return;
+    const initialWidth = el.clientWidth || el.getBoundingClientRect().width;
+    if (initialWidth > 0) listWidth = initialWidth;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      const nextWidth = entries[0]?.contentRect.width ?? el.clientWidth;
+      if (nextWidth > 0) listWidth = nextWidth;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
 
   const resolveThumbnailUrl = dataSource.thumbnailUrl
     ? (fileId: number, revision?: string, timestampMs?: number): string | null =>
@@ -269,7 +354,8 @@
 
 <svelte:head><title>{t("redownloads.title")}</title></svelte:head>
 
-<section class="page">
+<section class="page" class:page--virtual={items.length > 0}>
+  <span class="rem-probe" bind:this={remProbeEl} aria-hidden="true"></span>
   <header>
     <a href="/dashboard">{t("redownloads.back_to_dashboard")}</a>
     <h1 class="page-title">{t("redownloads.heading")}</h1>
@@ -361,76 +447,84 @@
         </button>
       </div>
     </div>
-    <ul>
-      {#each items as item (item.fileId)}
-        <li class:checked={selected.has(item.fileId)}>
-          <label class="pick-label">
-            <input
-              class="pick"
-              type="checkbox"
-              checked={selected.has(item.fileId)}
-              disabled={busy}
-              aria-label={t("redownloads.select_item", { name: fileName(item.path) })}
-              onchange={(event) => toggle(item.fileId, event.currentTarget.checked)}
-            />
-          </label>
-          <div class="thumb-slot">
-            <Thumbnail
-              src={null}
-              fileId={item.fileId}
-              {resolveThumbnailUrl}
-              fetchThumbnail={loadThumbnail}
-              alt={fileName(item.path)}
-            />
-          </div>
-          <div class="details">
-            <strong translate="no" title={item.path}>{fileName(item.path)}</strong>
-            <span class="path" translate="no" title={item.path}>{parentDir(item.path)}</span>
-            <div class="meta-line">
-              <span class="size num-unit">{formatBytes(item.sizeBytes)}</span>
-              {#if item.deletedAt > 0}
-                <span class="deleted-at" data-testid="redownload-deleted-at">
-                  {t("redownloads.deleted_at", { time: formatDeletedAt(item.deletedAt) })}
-                </span>
-              {/if}
+    <div class="list-wrap" bind:this={listWrapEl}>
+      <VirtualList
+        {items}
+        {rowHeight}
+        key={(item) => item.fileId}
+      >
+        {#snippet row(item: Redownload)}
+          <div class="row-pad">
+            <div class="row-card" class:checked={selected.has(item.fileId)} use:measureRow>
+              <label class="pick-label">
+                <input
+                  class="pick"
+                  type="checkbox"
+                  checked={selected.has(item.fileId)}
+                  disabled={busy}
+                  aria-label={t("redownloads.select_item", { name: fileName(item.path) })}
+                  onchange={(event) => toggle(item.fileId, event.currentTarget.checked)}
+                />
+              </label>
+              <div class="thumb-slot">
+                <Thumbnail
+                  src={null}
+                  fileId={item.fileId}
+                  {resolveThumbnailUrl}
+                  fetchThumbnail={loadThumbnail}
+                  alt={fileName(item.path)}
+                />
+              </div>
+              <div class="details">
+                <strong translate="no" title={item.path}>{fileName(item.path)}</strong>
+                <span class="path" translate="no" title={item.path}>{parentDir(item.path)}</span>
+                <div class="meta-line">
+                  <span class="size num-unit">{formatBytes(item.sizeBytes)}</span>
+                  {#if item.deletedAt > 0}
+                    <span class="deleted-at" data-testid="redownload-deleted-at">
+                      {t("redownloads.deleted_at", { time: formatDeletedAt(item.deletedAt) })}
+                    </span>
+                  {/if}
+                </div>
+                <span class="previous" translate="no" title={item.deletedPath}>{t("redownloads.previous_path", { path: item.deletedPath })}</span>
+              </div>
+              <div class="row-actions">
+                <button
+                  type="button"
+                  class="btn btn--ghost"
+                  class:chip-btn--success={pathCopy.copiedId === item.fileId}
+                  data-testid="redownload-copy-path"
+                  onclick={() => pathCopy.copy(item.fileId, item.path)}
+                >
+                  {pathCopy.copiedId === item.fileId ? t("compare.path_copied_text") : t("compare.copy_path")}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn--ghost"
+                  data-testid="redownload-open-folder"
+                  onclick={() => void openItemFolder(item.path)}
+                >
+                  {t("compare.open_folder")}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn--outline"
+                  data-testid="redownload-keep-row"
+                  disabled={busy}
+                  aria-busy={keeping.has(item.fileId)}
+                  onclick={() => void keepItems([item])}
+                >
+                  {t("redownloads.keep_btn")}
+                </button>
+                <button type="button" class="btn btn--caution" disabled={busy} onclick={() => ask([item])}>
+                  {t("redownloads.delete_btn")}
+                </button>
+              </div>
             </div>
-            <span class="previous" translate="no">{t("redownloads.previous_path", { path: item.deletedPath })}</span>
           </div>
-          <div class="row-actions">
-            <button
-              type="button"
-              class="btn btn--ghost"
-              class:chip-btn--success={pathCopy.copiedId === item.fileId}
-              data-testid="redownload-copy-path"
-              onclick={() => pathCopy.copy(item.fileId, item.path)}
-            >
-              {pathCopy.copiedId === item.fileId ? t("compare.path_copied_text") : t("compare.copy_path")}
-            </button>
-            <button
-              type="button"
-              class="btn btn--ghost"
-              data-testid="redownload-open-folder"
-              onclick={() => void openItemFolder(item.path)}
-            >
-              {t("compare.open_folder")}
-            </button>
-            <button
-              type="button"
-              class="btn btn--outline"
-              data-testid="redownload-keep-row"
-              disabled={busy}
-              aria-busy={keeping.has(item.fileId)}
-              onclick={() => void keepItems([item])}
-            >
-              {t("redownloads.keep_btn")}
-            </button>
-            <button type="button" class="btn btn--caution" disabled={busy} onclick={() => ask([item])}>
-              {t("redownloads.delete_btn")}
-            </button>
-          </div>
-        </li>
-      {/each}
-    </ul>
+        {/snippet}
+      </VirtualList>
+    </div>
   {/if}
 
   <ModalDialog
@@ -478,38 +572,39 @@
 </section>
 
 <style>
-  .page { height: 100%; overflow: auto; padding: clamp(var(--space-xs), 3.5vw, var(--space-lg)); padding-bottom: max(clamp(var(--space-xs), 3.5vw, var(--space-lg)), env(safe-area-inset-bottom, 0px)); color: var(--color-body); }
-  header { max-width: 900px; margin: 0 auto var(--space-lg); }
+  .page { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; overflow-y: auto; padding: clamp(var(--space-xs), 3.5vw, var(--space-lg)); padding-bottom: max(clamp(var(--space-xs), 3.5vw, var(--space-lg)), env(safe-area-inset-bottom, 0px)); color: var(--color-body); }
+  .page--virtual { overflow: hidden; padding-bottom: 0; }
+  .rem-probe { position: absolute; width: 1rem; height: 0; visibility: hidden; pointer-events: none; }
+  header { flex-shrink: 0; width: 100%; max-width: 900px; margin: 0 auto var(--space-lg); }
   header a { display: inline-flex; align-items: center; min-height: 28px; color: var(--color-info-text); font-size: var(--type-body-sm-size); font-weight: var(--font-weight-display); transition: color 150ms ease-out; }
   header a:hover { color: var(--color-ink); text-decoration: underline; }
   h1 { margin: var(--space-sm) 0; color: var(--color-body-strong); }
   .keep-hint { margin: var(--space-xxs) 0 0; font-size: var(--type-body-sm-size); color: var(--color-muted); }
-  .toolbar { max-width: 900px; margin: 0 auto var(--space-sm); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); padding: var(--space-xs) var(--space-sm); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); background: var(--color-canvas-soft); }
+  .toolbar { flex-shrink: 0; width: 100%; max-width: 900px; margin: 0 auto var(--space-sm); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs) var(--space-md); padding: var(--space-xs) var(--space-sm); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); background: var(--color-canvas-soft); }
   .toolbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xxs) var(--space-xs); }
   .select-all { display: flex; align-items: center; gap: var(--space-xs); color: var(--color-body-strong); }
   .selection { flex: 1 1 120px; min-width: 0; font-family: var(--font-sans); color: var(--color-muted); font-variant-numeric: tabular-nums; }
-  ul:not(.dlg__list) { max-width: 900px; margin: 0 auto; padding: 0; list-style: none; container-type: inline-size; }
-  li:not(.dlg__row) { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-xs) var(--space-md); padding: clamp(var(--space-xs), 3vw, var(--space-md)); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); background: var(--color-surface-card); margin-bottom: var(--space-sm); }
-  li:nth-child(n + 12) {
-    content-visibility: auto;
-    contain-intrinsic-size: auto none auto 96px;
-  }
-  li.checked { box-shadow: inset 0 0 0 2px var(--color-selection-ring); }
+  .list-wrap { flex: 1 1 0%; min-height: 0; width: 100%; max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; container-type: inline-size; }
+  .list-wrap > :global(.vlist) { flex: 1 1 0%; height: 100%; min-height: 0; }
+  .row-pad { height: 100%; padding-bottom: var(--space-sm); box-sizing: border-box; }
+  .row-card { min-height: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-xs) var(--space-md); padding: clamp(var(--space-xs), 3vw, var(--space-md)); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); background: var(--color-surface-card); box-sizing: border-box; }
+  .row-card.checked { box-shadow: inset 0 0 0 2px var(--color-selection-ring); }
   .pick-label { display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
   .pick { flex: none; }
   .thumb-slot { flex: none; width: clamp(80px, 16cqi, 112px); }
   .details { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 280px; min-width: 0; gap: var(--space-xxxs); }
-  .details strong { overflow-wrap: anywhere; line-height: 1.35; color: var(--color-ink); }
-  .meta-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-xxs) var(--space-sm); }
+  .details strong { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.35; color: var(--color-ink); }
+  .meta-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-xxs) var(--space-sm); min-width: 0; }
   .deleted-at { font-family: var(--font-sans); font-variant-numeric: tabular-nums; font-size: var(--type-caption-size); color: var(--color-muted-soft); }
   .row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-xxs); flex-shrink: 0; margin-left: auto; max-width: 100%; }
   @container (max-width: 760px) {
+    .row-card { align-content: space-between; }
     .row-actions { flex-basis: 100%; }
   }
-  .path { font-family: var(--font-mono); overflow-wrap: anywhere; color: var(--color-muted); font-size: var(--type-caption-size); }
-  .previous { overflow-wrap: anywhere; color: var(--color-muted-soft); font-size: var(--type-caption-size); }
+  .path { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); color: var(--color-muted); font-size: var(--type-caption-size); }
+  .previous { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-muted-soft); font-size: var(--type-caption-size); }
   .size { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-  .empty, .message { max-width: 900px; margin: 0 auto var(--space-sm); padding: var(--space-md); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); background: var(--color-surface-card); }
+  .empty, .message { flex-shrink: 0; width: 100%; max-width: 900px; margin: 0 auto var(--space-sm); padding: var(--space-md); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); background: var(--color-surface-card); }
   .empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-xs); }
   .empty__text { margin: 0; color: var(--color-body); }
   .empty__actions { display: flex; flex-wrap: wrap; gap: var(--space-xxs); }
@@ -521,14 +616,18 @@
   .ack { color: var(--color-warning-text); }
   .dialog__error { margin: var(--space-md) 0 0; min-width: 0; overflow-wrap: anywhere; color: var(--color-warning-text); }
   @media (max-width: 720px) {
-    .page { padding-bottom: var(--space-sm); }
+    .page:not(.page--virtual) { padding-bottom: var(--space-sm); }
     header a { min-block-size: 44px; }
     .toolbar { padding: var(--space-xs); }
     .toolbar-actions { flex-basis: 100%; gap: var(--space-xxs); }
     .toolbar-actions button { flex: 1 1 auto; white-space: normal; text-align: center; padding-inline: 12px; }
-    li:not(.dlg__row) { align-items: start; flex-wrap: wrap; gap: var(--space-xs); }
-    .details { flex: 1 1 160px; }
+    .row-card { align-items: start; flex-wrap: wrap; gap: var(--space-xs); }
+    .details { flex: 1 1 140px; }
     .row-actions { flex-basis: 100%; justify-content: flex-end; }
+  }
+  @media (max-height: 460px) {
+    .page--virtual { overflow-y: auto; }
+    .list-wrap { min-height: 220px; }
   }
   @media (pointer: coarse) {
     header a { min-block-size: 44px; }

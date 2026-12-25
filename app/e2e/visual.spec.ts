@@ -55,6 +55,7 @@ for (const viewport of VIEWPORTS) {
               deleted_at: 1700000000, deleted_path: `/synthetic/old/again-${id}.mp4`,
             }));
             break;
+          case "count_redownloads": body = 2; break;
         }
         await r.fulfill({ json: body });
       });

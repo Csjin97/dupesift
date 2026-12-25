@@ -766,8 +766,44 @@ impl DaemonRequestHandler {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(super) fn undo_last_delete(&self, expected_batch_id: Option<i64>) -> Reply {
+        self.undo_last_delete_with(expected_batch_id, &mut SharedRestore::default())
+    }
+
+    /// Undoes `batch_ids` newest first (the slice ends with the newest), stopping at the first
+    /// reply that is not a successful undo. Each batch takes the same work barrier, journal lock
+    /// and newest-batch check as a single undo; the native trash listing is read once and shared.
+    pub(super) fn undo_batches(&self, batch_ids: &[i64]) -> Vec<Reply> {
+        let mut shared = SharedRestore::default();
+        let mut replies = Vec::new();
+        for &batch_id in batch_ids.iter().rev() {
+            let reply = {
+                let Some(_work) = self.throttle_control.work_barrier.enter() else {
+                    replies.push(super::reset_in_progress_reply());
+                    break;
+                };
+                let mut journal = self
+                    .journal_ops
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                *journal = None;
+                self.undo_last_delete_with(Some(batch_id), &mut shared)
+            };
+            let restored = matches!(&reply.0, Response::Undo(result) if result.ok);
+            replies.push(reply);
+            if !restored {
+                break;
+            }
+        }
+        replies
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn undo_last_delete_with<'a>(
+        &'a self,
+        expected_batch_id: Option<i64>,
+        shared: &mut SharedRestore<'a>,
+    ) -> Reply {
         let now = unix_now();
         let batch = match self.with_db(|db| DeleteJournalRepo::new(db.conn()).last()) {
             // Undo is LIFO over one shared journal. A screen that names its batch must not
@@ -812,15 +848,26 @@ impl DaemonRequestHandler {
             }));
         }
 
+        let list_started = std::time::Instant::now();
         let restore_batch = if batch.mode == DeleteBatchMode::Trash {
-            match self.remover.begin_restore_batch() {
-                Ok(remover) => remover,
-                Err(error) => return internal(&error.into()),
+            if !shared.opened {
+                match self.remover.begin_restore_batch() {
+                    Ok(remover) => shared.batch = remover,
+                    Err(error) => return internal(&error.into()),
+                }
+                shared.opened = true;
             }
+            shared.batch.as_deref()
         } else {
             None
         };
-        let file_ops: &dyn FileRemover = restore_batch.as_deref().unwrap_or(self.remover.as_ref());
+        let timing = UndoTiming {
+            batch_id: batch.id,
+            started: list_started,
+            list_ms: list_started.elapsed().as_secs_f64() * 1e3,
+            files_done_ms: std::cell::Cell::new(0.0),
+        };
+        let file_ops: &dyn FileRemover = restore_batch.unwrap_or(self.remover.as_ref());
         let restore_group = match self.with_db(|db| {
             Ok(batch.kind == dupesift_db::repo::DeleteBatchKind::Group
                 && !crate::rebuild_history::is_historic_group(db.conn(), batch.group_id)?)
@@ -944,6 +991,9 @@ impl DaemonRequestHandler {
             }
         }
 
+        timing
+            .files_done_ms
+            .set(list_started.elapsed().as_secs_f64() * 1e3);
         let undone = if restorable.is_empty() {
             Ok(Some((batch, Vec::new(), missing, restore_group)))
         } else {
@@ -1333,6 +1383,35 @@ pub(super) fn delete_failed_with_code(
         code,
         params,
     }))
+}
+
+/// The restore remover of one undo call, opened (and the native trash listed) on the first
+/// trash batch and reused by the later batches of the same call.
+#[derive(Default)]
+pub(super) struct SharedRestore<'a> {
+    opened: bool,
+    batch: Option<Box<dyn FileRemover + 'a>>,
+}
+
+/// Logs how one undo split between loading the native trash listing and the rest.
+struct UndoTiming {
+    batch_id: i64,
+    started: std::time::Instant,
+    list_ms: f64,
+    files_done_ms: std::cell::Cell<f64>,
+}
+
+impl Drop for UndoTiming {
+    fn drop(&mut self) {
+        tracing::info!(
+            stage = "undo_timing",
+            batch_id = self.batch_id,
+            list_ms = self.list_ms,
+            files_ms = self.files_done_ms.get() - self.list_ms,
+            total_ms = self.started.elapsed().as_secs_f64() * 1e3,
+            "undo timing"
+        );
+    }
 }
 
 /// Minimum time between two post-delete snapshot starts. One bulk delete of hundreds of groups

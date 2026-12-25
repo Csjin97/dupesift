@@ -307,6 +307,7 @@ async function mockOverflowStressRpc(page: Page): Promise<void> {
           deleted_path: `${LONG_DIR_NOSPACE}/deleted_old/${LONG_FILE_NOSPACE_B}`,
         }));
         break;
+      case "count_redownloads": body = 15; break;
       case "list_directories":
         body = {
           base_path: LONG_DIR_NOSPACE,

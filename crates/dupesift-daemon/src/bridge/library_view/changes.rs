@@ -1,7 +1,8 @@
 //! Changes are computed on immutable published views, outside the publisher locks.
 use super::{Arc, HashMap, LibraryViewSnapshot, PoisonError, PublishedView, SearchKey};
 use dupesift_ipc::protocol::{
-    ClusterChanges, ClusterPage, ClusterQuery, ClusterSummary, ClusterUpsert,
+    ClusterChanges, ClusterLocation, ClusterPage, ClusterQuery, ClusterSummary, ClusterUpsert,
+    ReviewStatus,
 };
 
 const HISTORY_BYTES: usize = 64 * 1024 * 1024;
@@ -63,14 +64,21 @@ impl LibraryViewSnapshot {
         old: &Self,
         key: &SearchKey,
         limit: usize,
+        prefix: Option<usize>,
     ) -> Option<(Vec<i64>, Vec<ClusterUpsert>)> {
         let before = old.search(key);
         let after = self.search(key);
-        if before.indices.len().abs_diff(after.indices.len()) > limit {
+        // A client holding only the first rows diffs those rows: every old row in its prefix is
+        // kept, moved or removed, and rows entering the prefix arrive as upserts.
+        let head =
+            |indices: &[usize]| -> usize { prefix.map_or(indices.len(), |n| n.min(indices.len())) };
+        let before_rows = &before.indices[..head(&before.indices)];
+        let after_rows = &after.indices[..head(&after.indices)];
+        if before_rows.len().abs_diff(after_rows.len()) > limit {
             return None;
         }
-        let mut ranks = HashMap::with_capacity(before.indices.len());
-        for (rank, &idx) in before.indices.iter().enumerate() {
+        let mut ranks = HashMap::with_capacity(before_rows.len());
+        for (rank, &idx) in before_rows.iter().enumerate() {
             if ranks
                 .insert(old.summaries[idx].cluster_id, (rank, idx))
                 .is_some()
@@ -80,7 +88,7 @@ impl LibraryViewSnapshot {
         }
         let mut upserts = Vec::new();
         let mut last = None;
-        for (rank, &idx) in after.indices.iter().enumerate() {
+        for (rank, &idx) in after_rows.iter().enumerate() {
             let row = &self.summaries[idx];
             if let Some((old_rank, old_idx)) = ranks.remove(&row.cluster_id) {
                 let previous = &old.summaries[old_idx];
@@ -125,6 +133,7 @@ impl PublishedView {
         current: &LibraryViewSnapshot,
         key: &SearchKey,
         base_token: String,
+        prefix: Option<usize>,
     ) -> dupesift_core::Result<ClusterChanges> {
         let next_token = current.token(key)?;
         if base_token == next_token {
@@ -142,7 +151,7 @@ impl PublishedView {
         if old.revision.checked_add(1) != Some(current.revision) || old.token(key)? != base_token {
             return Ok(ClusterChanges::Reset);
         }
-        let Some((removed_ids, upserts)) = current.diff(&old, key, MAX_CHANGES) else {
+        let Some((removed_ids, upserts)) = current.diff(&old, key, MAX_CHANGES, prefix) else {
             return Ok(ClusterChanges::Reset);
         };
         Ok(ClusterChanges::Delta {
@@ -197,9 +206,46 @@ impl super::super::DaemonRequestHandler {
         &self,
         query: &ClusterQuery,
         base_token: String,
+        limit: Option<u32>,
     ) -> dupesift_core::Result<ClusterChanges> {
         let (view, key) = self.token_view(query)?;
-        self.library_view.changes(&view, &key, base_token)
+        let prefix = limit.map(|n| usize::try_from(n).unwrap_or(usize::MAX));
+        self.library_view.changes(&view, &key, base_token, prefix)
+    }
+
+    /// The first of `reviews` whose default list (all trust levels, no search, default sort)
+    /// holds a cluster with a member of `group_id`, with that cluster's row index.
+    pub(in crate::bridge) fn cluster_locate(
+        &self,
+        group_id: i64,
+        reviews: &[ReviewStatus],
+    ) -> dupesift_core::Result<Option<ClusterLocation>> {
+        for &review in reviews {
+            let query = ClusterQuery {
+                trust: None,
+                review,
+                search: None,
+                sort: None,
+            };
+            let (view, key) = self.token_view(&query)?;
+            let result = view.search(&key);
+            let found = result.indices.iter().position(|&idx| {
+                view.summaries[idx]
+                    .members
+                    .iter()
+                    .any(|member| member.group_id == group_id)
+            });
+            if let Some(index) = found {
+                return Ok(Some(ClusterLocation {
+                    review,
+                    index: index as u64,
+                    total: result.indices.len() as u64,
+                    view_token: view.token(&key)?,
+                    revision: view.revision,
+                }));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -232,18 +278,24 @@ mod tests {
         new.summaries[4].members.pop();
         for sort in [None, Some(ClusterSort::Members), Some(ClusterSort::MaxSize)] {
             let key = SearchKey { sort, ..key() };
-            assert!(new.diff(&old, &key, 1).is_none());
-            let (removed, upserts) = new.diff(&old, &key, MAX_CHANGES).unwrap();
-            let mut rows = old.search_page(&key, 0, 100);
-            rows.retain(|r| {
-                !removed.contains(&r.cluster_id)
-                    && !upserts.iter().any(|u| u.summary.cluster_id == r.cluster_id)
-            });
-            for change in upserts {
-                rows.insert(usize::try_from(change.index).unwrap(), change.summary);
+            assert!(new.diff(&old, &key, 1, None).is_none());
+            // The whole list, and a client holding only the first rows (prefix delta).
+            for (prefix, rows_held) in [(None, 100), (Some(2), 2), (Some(5), 5), (Some(30), 30)] {
+                let (removed, upserts) = new.diff(&old, &key, MAX_CHANGES, prefix).unwrap();
+                let mut rows = old.search_page(&key, 0, rows_held);
+                rows.retain(|r| {
+                    !removed.contains(&r.cluster_id)
+                        && !upserts.iter().any(|u| u.summary.cluster_id == r.cluster_id)
+                });
+                for change in upserts {
+                    rows.insert(usize::try_from(change.index).unwrap(), change.summary);
+                }
+                assert_eq!(
+                    rows,
+                    new.search_page(&key, 0, rows_held),
+                    "{sort:?} {prefix:?}"
+                );
             }
-            assert_eq!(rows, new.search_page(&key, 0, 100));
-            assert_eq!(rows.len() as u64, new.search_stats(&key).cluster_count);
         }
     }
 
@@ -259,12 +311,12 @@ mod tests {
         let view = PublishedView::default();
         let current = synthetic_snapshot(3, 9);
         assert_eq!(
-            view.changes(&current, &key, token.clone()).unwrap(),
+            view.changes(&current, &key, token.clone(), None).unwrap(),
             ClusterChanges::Reset
         );
         *view.inner.previous.lock().unwrap() = Some(old.clone());
         assert!(matches!(
-            view.changes(&current, &key, token.clone()).unwrap(),
+            view.changes(&current, &key, token.clone(), None).unwrap(),
             ClusterChanges::Delta { .. }
         ));
         for changed in [
@@ -290,7 +342,8 @@ mod tests {
             },
         ] {
             assert_eq!(
-                view.changes(&current, &changed, token.clone()).unwrap(),
+                view.changes(&current, &changed, token.clone(), None)
+                    .unwrap(),
                 ClusterChanges::Reset
             );
         }
@@ -302,9 +355,9 @@ mod tests {
         let before = synthetic_snapshot(3, 1);
         let mut after = synthetic_snapshot(3, 2);
         after.summaries.swap(0, 1);
-        assert!(after.diff(&before, &key(), MAX_CHANGES).is_none());
+        assert!(after.diff(&before, &key(), MAX_CHANGES, None).is_none());
         let mut after = synthetic_snapshot(3, 2);
         after.summaries[0].members[0].file.file_id += 1;
-        assert!(after.diff(&before, &key(), MAX_CHANGES).is_none());
+        assert!(after.diff(&before, &key(), MAX_CHANGES, None).is_none());
     }
 }

@@ -102,6 +102,8 @@ pub enum Request {
         artifact_ids: Vec<String>,
     },
     ListRedownloads,
+    /// Number of entries `ListRedownloads` would return, for counters that need no rows.
+    CountRedownloads,
     /// Hardware decode devices for the Options screen. Enumerated once per daemon process.
     ListHwaccelDevices,
     /// Empty-directory holds waiting for the user (`docs/design/missing-hold.md`).
@@ -134,6 +136,17 @@ pub enum Request {
     ClusterChanges {
         query: ClusterQuery,
         base_token: String,
+        /// Rows the client holds from the start of the list. With a limit the delta turns the
+        /// first `limit` rows of the old result into the first `limit` rows of the new one;
+        /// `total` stays the full count.
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    /// Where `group_id` is in the default list (all trust levels, no search, default sort):
+    /// the first of `reviews` whose results contain it, and its row index there.
+    ClusterLocate {
+        group_id: i64,
+        reviews: Vec<ReviewStatus>,
     },
     /// `ClusterStats` of the clusters `ClusterSearch` with the same filters returns.
     ClusterSearchStats {
@@ -196,6 +209,17 @@ pub enum Response {
     ReviewPairDecisions(Vec<ReviewPairDecision>),
     ClusterPage(ClusterPage),
     ClusterChanges(ClusterChanges),
+    ClusterLocation(Option<ClusterLocation>),
+    RedownloadCount(u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClusterLocation {
+    pub review: ReviewStatus,
+    pub index: u64,
+    pub total: u64,
+    pub view_token: String,
+    pub revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

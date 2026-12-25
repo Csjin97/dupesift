@@ -838,6 +838,39 @@ export function validateClusterPage(raw: unknown) {
   };
 }
 
+export type WireLowerReviewStatus = "unreviewed" | "hold" | "done";
+
+const WIRE_LOWER_REVIEW_STATUSES: readonly WireLowerReviewStatus[] = [
+  "unreviewed",
+  "hold",
+  "done",
+];
+
+export interface WireClusterLocation {
+  review: WireLowerReviewStatus;
+  index: number;
+  total: number;
+  token: string;
+  revision: number;
+}
+
+export function validateClusterLocation(raw: unknown): WireClusterLocation | null {
+  if (raw === null) return null;
+  const cmd = "cluster_locate";
+  const o = expectObject(cmd, "(root)", raw);
+  const review = expectOneOf(cmd, "review", o.review, WIRE_LOWER_REVIEW_STATUSES);
+  const index = clusterInteger(cmd, "index", o.index);
+  const total = clusterInteger(cmd, "total", o.total);
+  if (index >= total) throw new IpcValidationError(cmd, "index", index);
+  return {
+    review,
+    index,
+    total,
+    token: viewToken(cmd, "view_token", o.view_token),
+    revision: clusterInteger(cmd, "revision", o.revision),
+  };
+}
+
 export function validateClusterChanges(raw: unknown) {
   const cmd = "cluster_changes";
   const o = expectObject(cmd, "(root)", raw);
@@ -979,6 +1012,10 @@ export interface WireRedownload {
   size_bytes: number;
   deleted_at: number;
   deleted_path: string;
+}
+
+export function validateRedownloadCount(cmd: string, raw: unknown): number {
+  return clusterInteger(cmd, "(root)", raw);
 }
 
 export function validateRedownloads(cmd: string, raw: unknown): WireRedownload[] {
@@ -1138,6 +1175,44 @@ export function validateUndoResult(cmd: string, raw: unknown): WireUndoResult {
     params: parseParamMap(cmd, "params", o.params),
     detail: expectString(cmd, "detail", o.detail),
   };
+}
+
+export function validateUndoResultArray(
+  cmd: string,
+  raw: unknown,
+): WireUndoResult[] {
+  return expectArray(cmd, "(root)", raw).map((item, i) =>
+    validateUndoResult(`${cmd}[${i}]`, item),
+  );
+}
+
+export interface WireActionResult {
+  accepted: boolean;
+  detail: string;
+  code: string | null;
+  params: Record<string, string>;
+}
+
+export function validateActionResult(cmd: string, raw: unknown): WireActionResult {
+  const o = expectObject(cmd, "(root)", raw);
+  return {
+    accepted: expectBoolean(cmd, "accepted", o.accepted),
+    detail: expectString(cmd, "detail", o.detail),
+    code:
+      o.code === undefined
+        ? null
+        : expectStringOrNull(cmd, "code", o.code),
+    params: parseParamMap(cmd, "params", o.params),
+  };
+}
+
+export function validateActionResultArray(
+  cmd: string,
+  raw: unknown,
+): WireActionResult[] {
+  return expectArray(cmd, "(root)", raw).map((item, i) =>
+    validateActionResult(`${cmd}[${i}]`, item),
+  );
 }
 
 export interface WireClipOverlap {
