@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import math
 import os
 from pathlib import Path
 import random
@@ -39,6 +40,48 @@ PRESETS = {
     "pilot": {"epochs": 5, "batch_size": 8, "max_images": 50_000},
     "full": {"epochs": 30, "batch_size": 64, "max_images": 1_000_000},
 }
+
+
+def scheduled_lr(
+    step: int,
+    total_steps: int,
+    warmup_steps: int,
+    base_lr: float,
+    min_lr: float,
+) -> float:
+    if warmup_steps > 0 and step < warmup_steps:
+        return base_lr * float(step + 1) / float(warmup_steps)
+    decay_steps = max(1, total_steps - warmup_steps)
+    progress = min(max(float(step - warmup_steps) / float(decay_steps), 0.0), 1.0)
+    return min_lr + 0.5 * (base_lr - min_lr) * (1.0 + math.cos(math.pi * progress))
+
+
+class ModelEma:
+    def __init__(self, model: nn.Module, decay: float):
+        self.decay = float(decay)
+        self.shadow = {
+            key: value.detach().clone() for key, value in model.state_dict().items()
+        }
+
+    @torch.no_grad()
+    def update(self, model: nn.Module, step: int) -> None:
+        decay = min(self.decay, (1.0 + float(step)) / (10.0 + float(step)))
+        for key, value in model.state_dict().items():
+            target = self.shadow[key]
+            if target.is_floating_point():
+                target.mul_(decay).add_(value.detach(), alpha=1.0 - decay)
+            else:
+                target.copy_(value.detach())
+
+    def state_dict(self) -> dict[str, torch.Tensor]:
+        return self.shadow
+
+    def load_state_dict(self, state: dict[str, torch.Tensor] | None) -> None:
+        if state is None:
+            return
+        for key, target in self.shadow.items():
+            if key in state:
+                target.copy_(state[key].to(device=target.device, dtype=target.dtype))
 
 
 def relational_loss(
@@ -232,6 +275,7 @@ def save_checkpoint(
     config: dict,
     last_metrics: dict[str, float],
     memory_bank: EmbeddingMemoryBank | None = None,
+    ema_state: dict[str, torch.Tensor] | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
@@ -246,6 +290,7 @@ def save_checkpoint(
             "config": config,
             "last_metrics": host_metrics(last_metrics),
             "memory_bank": memory_bank.state_dict() if memory_bank is not None else None,
+            "ema": to_cpu(ema_state) if ema_state is not None else None,
             "rng_python": random.getstate(),
             "rng_numpy": np.random.get_state(),
             "rng_torch": torch.get_rng_state(),
@@ -461,6 +506,7 @@ def train(args: argparse.Namespace) -> dict:
         prepare_qat(model, qat_config, sample)
         bn_folded = True
     model = model.to(device)
+    ema = ModelEma(model, args.ema_decay) if args.ema_decay > 0.0 else None
     memory_bank = EmbeddingMemoryBank(args.memory_bank_size, EMBEDDING_DIMS, device)
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -489,6 +535,11 @@ def train(args: argparse.Namespace) -> dict:
             "temporal_weight": args.temporal_weight,
             "memory_bank_size": args.memory_bank_size,
         },
+        "lr_schedule": args.lr_schedule,
+        "learning_rate": args.learning_rate,
+        "warmup_epochs": args.warmup_epochs if args.lr_schedule == "cosine" else 0.0,
+        "min_lr": args.min_lr if args.lr_schedule == "cosine" else args.learning_rate,
+        "ema_decay": args.ema_decay,
         "init_checkpoint": (
             checkpoint_name(args.init_checkpoint)
             if args.init_checkpoint
@@ -549,6 +600,8 @@ def train(args: argparse.Namespace) -> dict:
             )
         if memory_bank.enabled:
             memory_bank.load_state_dict(payload.get("memory_bank"))
+        if ema is not None:
+            ema.load_state_dict(payload.get("ema"))
         print(
             json.dumps(
                 {
@@ -607,6 +660,9 @@ def train(args: argparse.Namespace) -> dict:
             "global_step": global_step,
         }
     started = time.perf_counter()
+    steps_per_epoch = math.ceil(len(dataset) / args.batch_size)
+    total_steps = args.epochs * steps_per_epoch
+    warmup_steps = int(round(args.warmup_epochs * steps_per_epoch))
     if start_epoch >= args.epochs:
         save_checkpoint(
             args.output_dir / "checkpoint-latest.pt",
@@ -618,6 +674,7 @@ def train(args: argparse.Namespace) -> dict:
             config=config,
             last_metrics=last_metrics,
             memory_bank=memory_bank if memory_bank.enabled else None,
+            ema_state=ema.state_dict() if ema is not None else None,
         )
     observers_done = qat_config is None or observers_frozen(model)
     for epoch in range(start_epoch, args.epochs):
@@ -675,6 +732,13 @@ def train(args: argparse.Namespace) -> dict:
                     + args.hard_negative_point_weight * negative_point
                 )
                 metrics = {**metrics, **negative_metrics, "loss": loss.detach()}
+            current_lr = args.learning_rate
+            if args.lr_schedule == "cosine":
+                current_lr = scheduled_lr(
+                    global_step, total_steps, warmup_steps, args.learning_rate, args.min_lr
+                )
+                for group in optimizer.param_groups:
+                    group["lr"] = current_lr
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), args.max_grad_norm)
@@ -682,6 +746,8 @@ def train(args: argparse.Namespace) -> dict:
             if memory_bank.enabled:
                 memory_bank.update(teacher, student.detach())
             global_step += 1
+            if ema is not None:
+                ema.update(model, global_step)
             last_metrics = metrics  # may hold device tensors until logged or saved
             if (
                 not observers_done
@@ -696,6 +762,7 @@ def train(args: argparse.Namespace) -> dict:
                 )
             if global_step % args.log_every == 0:
                 metrics = last_metrics = host_metrics(metrics)
+                extra = {"lr": round(current_lr, 8)} if args.lr_schedule == "cosine" else {}
                 print(
                     json.dumps(
                         {
@@ -704,6 +771,7 @@ def train(args: argparse.Namespace) -> dict:
                             "batch": batch_index + 1,
                             "global_step": global_step,
                             "elapsed_sec": round(time.perf_counter() - started, 1),
+                            **extra,
                             **{key: round(value, 6) for key, value in metrics.items()},
                         }
                     ),
@@ -720,6 +788,7 @@ def train(args: argparse.Namespace) -> dict:
                     config=config,
                     last_metrics=metrics,
                     memory_bank=memory_bank if memory_bank.enabled else None,
+                    ema_state=ema.state_dict() if ema is not None else None,
                 )
         save_checkpoint(
             args.output_dir / f"checkpoint-epoch-{epoch + 1:03d}.pt",
@@ -731,6 +800,7 @@ def train(args: argparse.Namespace) -> dict:
             config=config,
             last_metrics=last_metrics,
             memory_bank=memory_bank if memory_bank.enabled else None,
+            ema_state=ema.state_dict() if ema is not None else None,
         )
         save_checkpoint(
             args.output_dir / "checkpoint-latest.pt",
@@ -742,7 +812,23 @@ def train(args: argparse.Namespace) -> dict:
             config=config,
             last_metrics=last_metrics,
             memory_bank=memory_bank if memory_bank.enabled else None,
+            ema_state=ema.state_dict() if ema is not None else None,
         )
+        if ema is not None:
+            ema_path = args.output_dir / "checkpoint-ema.pt"
+            ema_tmp = ema_path.with_suffix(".pt.tmp")
+            torch.save(
+                {
+                    "format_version": 1,
+                    "model": to_cpu(ema.state_dict()),
+                    "epoch": epoch + 1,
+                    "global_step": global_step,
+                    "config": {**config, "ema_exported": True},
+                    "last_metrics": host_metrics(last_metrics),
+                },
+                ema_tmp,
+            )
+            os.replace(ema_tmp, ema_path)
         start_batch = 0
     return {
         "checkpoint": str(args.output_dir / "checkpoint-latest.pt"),
@@ -826,6 +912,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int)
     parser.add_argument("--num-workers", type=int, default=2)
     parser.add_argument("--learning-rate", type=float, default=1e-3)
+    parser.add_argument("--lr-schedule", choices=("none", "cosine"), default="none")
+    parser.add_argument("--warmup-epochs", type=float, default=1.0)
+    parser.add_argument("--min-lr", type=float, default=1e-5)
+    parser.add_argument("--ema-decay", type=float, default=0.0)
     parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument("--cosine-weight", type=float, default=1.0)
     parser.add_argument("--mse-weight", type=float, default=0.1)
@@ -861,6 +951,12 @@ def parse_args() -> argparse.Namespace:
         parser.error("hard-negative-margin is a cosine in [-1, 1]")
     if args.hard_negative_weight < 0 or args.hard_negative_point_weight < 0:
         parser.error("hard-negative weights must be non-negative")
+    if args.warmup_epochs < 0:
+        parser.error("warmup-epochs must be non-negative")
+    if args.min_lr < 0 or args.min_lr > args.learning_rate:
+        parser.error("min-lr must be in [0, learning-rate]")
+    if not 0.0 <= args.ema_decay < 1.0:
+        parser.error("ema-decay must be in [0, 1)")
     return args
 
 

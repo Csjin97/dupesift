@@ -1,0 +1,16 @@
+{
+  "cosine": {
+    "images": 5000,
+    "input_size": 224,
+    "student_provider": "CUDAExecutionProvider",
+    "teacher_student_cosine": {
+      "count": 5000,
+      "min": 0.2028479427099228,
+      "p5": 0.502717912197113,
+      "median": 0.6506934762001038,
+      "mean": 0.636254072189331,
+      "p95": 0.7274140119552612,
+      "max": 0.7829118371009827
+    }
+  }
+}

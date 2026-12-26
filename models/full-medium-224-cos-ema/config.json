@@ -1,0 +1,31 @@
+{
+  "backbone": "medium",
+  "backbone_pretrained": true,
+  "input_size": 224,
+  "output_dims": 512,
+  "seed": 20261124,
+  "preset": "full",
+  "teacher_cache": "sscd-disc-mixup",
+  "manifest": "pilot-training.jsonl",
+  "manifest_sha256": "304C32C063BBB863FAC8E284BB282F828E607283348D59E0071FBC1CAF5D6E3C",
+  "max_images": 125000,
+  "attacks": true,
+  "memory_bank_size": 8192,
+  "loss": {
+    "cosine_weight": 1.0,
+    "mse_weight": 0.1,
+    "relational_weight": 0.5,
+    "temporal_weight": 0.25,
+    "memory_bank_size": 8192
+  },
+  "lr_schedule": "cosine",
+  "learning_rate": 0.001,
+  "warmup_epochs": 1.0,
+  "min_lr": 1e-05,
+  "ema_decay": 0.999,
+  "init_checkpoint": null,
+  "init_imported_from_onnx": null,
+  "bn_folded": false,
+  "qat": null,
+  "hard_negatives": null
+}
