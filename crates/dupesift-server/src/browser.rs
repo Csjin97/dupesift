@@ -1,7 +1,8 @@
 /// 플랫폼 기본 브라우저에서 지정된 URL을 백그라운드로 엽니다.
 pub fn spawn_browser(url: String) {
-    tokio::spawn(async move {
-        tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+    // The listener is already bound, so the browser's first request waits in the backlog; the
+    // shell call blocks, so it runs off the async workers.
+    tokio::task::spawn_blocking(move || {
         if let Err(error) = open_url(&url) {
             tracing::warn!(error = %error, "failed to open the system browser");
         }

@@ -475,7 +475,7 @@ describe("validateClusterMemberDetailArray", () => {
 describe("validateDeleteResult", () => {
   it("accepts a valid result without reject_code (pre-v12 daemon)", () => {
     expect(
-      validateDeleteResult("delete_files", {
+      validateDeleteResult("delete_redownloaded", {
         ok: true,
         removed_file_ids: [1, 2],
         reclaimed_bytes: 500,
@@ -495,13 +495,13 @@ describe("validateDeleteResult", () => {
 
   it("carries the journal batch_id and rejects non-safe-integer values (v68)", () => {
     const base = { ok: true, removed_file_ids: [1], reclaimed_bytes: 1, detail: "" };
-    expect(validateDeleteResult("delete_files", { ...base, batch_id: 41 }).batch_id).toBe(41);
-    expect(validateDeleteResult("delete_files", { ...base, batch_id: 0 }).batch_id).toBe(0);
+    expect(validateDeleteResult("delete_redownloaded", { ...base, batch_id: 41 }).batch_id).toBe(41);
+    expect(validateDeleteResult("delete_redownloaded", { ...base, batch_id: 0 }).batch_id).toBe(0);
     expect(
-      validateDeleteResult("delete_files", { ...base, batch_id: Number.MAX_SAFE_INTEGER }).batch_id,
+      validateDeleteResult("delete_redownloaded", { ...base, batch_id: Number.MAX_SAFE_INTEGER }).batch_id,
     ).toBe(Number.MAX_SAFE_INTEGER);
-    expect(validateDeleteResult("delete_files", { ...base, batch_id: null }).batch_id).toBeNull();
-    expect(validateDeleteResult("delete_files", base).batch_id).toBeNull();
+    expect(validateDeleteResult("delete_redownloaded", { ...base, batch_id: null }).batch_id).toBeNull();
+    expect(validateDeleteResult("delete_redownloaded", base).batch_id).toBeNull();
 
     for (const bad of [
       "41",
@@ -512,11 +512,11 @@ describe("validateDeleteResult", () => {
       Number.MAX_SAFE_INTEGER + 1,
       -(Number.MAX_SAFE_INTEGER + 1),
     ]) {
-      expect(() => validateDeleteResult("delete_files", { ...base, batch_id: bad })).toThrow(
+      expect(() => validateDeleteResult("delete_redownloaded", { ...base, batch_id: bad })).toThrow(
         IpcValidationError,
       );
       try {
-        validateDeleteResult("delete_files", { ...base, batch_id: bad });
+        validateDeleteResult("delete_redownloaded", { ...base, batch_id: bad });
       } catch (error) {
         expect((error as IpcValidationError).field).toBe("batch_id");
       }
@@ -525,7 +525,7 @@ describe("validateDeleteResult", () => {
 
   it("accepts a guard rejection with reject_code (v12+ daemon)", () => {
     expect(
-      validateDeleteResult("delete_files", {
+      validateDeleteResult("delete_redownloaded", {
         ok: false,
         removed_file_ids: [],
         reclaimed_bytes: 0,
@@ -548,7 +548,7 @@ describe("validateDeleteResult", () => {
 
   it("throws when ok is not a boolean", () => {
     expect(() =>
-      validateDeleteResult("delete_files", {
+      validateDeleteResult("delete_redownloaded", {
         ok: "yes",
         removed_file_ids: [],
         reclaimed_bytes: 0,

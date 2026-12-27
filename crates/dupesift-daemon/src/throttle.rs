@@ -24,6 +24,7 @@ pub struct MatchingSettings {
 #[derive(Debug)]
 pub struct ThrottleControl {
     pub(crate) coordinator_wake: Arc<crate::coordinator_wake::CoordinatorWake>,
+    pub(crate) watch_wake: crate::watch_inbox::WatchWake,
     pub(crate) matching_active: AtomicBool,
     pub(crate) active_analysis: Mutex<crate::AnalysisRequirements>,
     pub(crate) pending_analysis: Mutex<Option<crate::AnalysisRequirements>>,
@@ -76,12 +77,14 @@ impl RemovedFolders {
 impl Default for ThrottleControl {
     fn default() -> Self {
         let level = CpuThrottle::Balanced;
+        let work_barrier = Arc::new(crate::work_barrier::WorkBarrier::default());
         Self {
-            coordinator_wake: Arc::default(),
+            coordinator_wake: Arc::clone(&work_barrier.wake),
+            watch_wake: crate::watch_inbox::WatchWake::default(),
             matching_active: AtomicBool::new(false),
             active_analysis: Mutex::new(crate::AnalysisRequirements::default()),
             pending_analysis: Mutex::new(None),
-            work_barrier: Arc::default(),
+            work_barrier,
             cooldown_floor_ns: AtomicU64::new(0),
             max_performance: AtomicBool::new(false),
             level: AtomicU8::new(cpu_throttle_to_u8(level)),
@@ -175,6 +178,7 @@ impl ThrottleControl {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((generation, settings));
         self.coordinator_wake.notify();
+        self.watch_wake.notify();
         generation
     }
 

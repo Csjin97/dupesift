@@ -37,14 +37,7 @@ export const BENCH_BINARIES = [
   "stage1_rematch",
   "near_verify_probe",
   "precise_incr_bench",
-  "precise_pass_replay",
   "precise_regrade",
-  "recall_diag",
-  "grid_motion_eval",
-  "region_gate_probe",
-  "region_probe",
-  "pair_contrast_probe",
-  "rhash_probe",
 ];
 const BENCH_NAMES = `(?:${BENCH_BINARIES.join("|")})`;
 // 평가·측정·릴리스 스크립트는 명령 위치에서 직접 부르거나 `powershell -File`로 넘길 때만 실행이다. 예전에는 이름이 어디에

@@ -59,23 +59,8 @@ path = "src/bin/eval_real.rs"
 test = false
 
 [[bin]]
-name = "recall_diag"
-path = "src/bin/recall_diag.rs"
-test = false
-
-[[bin]]
 name = "near_verify_probe"
 path = "src/bin/near_verify_probe.rs"
-test = false
-
-[[bin]]
-name = "rhash_probe"
-path = "src/bin/rhash_probe.rs"
-test = false
-
-[[bin]]
-name = "pair_contrast_probe"
-path = "src/bin/pair_contrast_probe.rs"
 test = false
 
 [[bin]]
@@ -99,26 +84,7 @@ path = "src/bin/precise_regrade.rs"
 test = false
 
 [[bin]]
-name = "precise_pass_replay"
-path = "src/bin/precise_pass_replay.rs"
-test = false
-
-[[bin]]
 name = "precise_incr_bench"
 path = "src/bin/precise_incr_bench.rs"
 test = false
 
-[[bin]]
-name = "grid_motion_eval"
-path = "src/bin/grid_motion_eval.rs"
-test = false
-
-[[bin]]
-name = "region_probe"
-path = "src/bin/region_probe.rs"
-test = false
-
-[[bin]]
-name = "region_gate_probe"
-path = "src/bin/region_gate_probe.rs"
-test = false

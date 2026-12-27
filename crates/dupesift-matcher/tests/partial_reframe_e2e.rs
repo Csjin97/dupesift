@@ -81,12 +81,12 @@ fn fingerprint(bins: &FfmpegBinaries, path: &Path, trim: bool) -> Option<Vec<u8>
     )
     .unwrap_or_else(|e| panic!("decode {} failed: {e}", path.display()));
 
+    let mut borders = BorderTracker::new();
     let prepared: Vec<(u64, u32, u32, Vec<u8>)> = frames
         .iter()
         .map(|f| {
             if trim {
-                let (w, h, px) =
-                    BorderTracker::new().trim(f.width, f.height, &f.pixels, DEFAULT_BAR_LIMIT);
+                let (w, h, px) = borders.trim(f.width, f.height, &f.pixels, DEFAULT_BAR_LIMIT);
                 (f.timestamp_ms, w, h, px)
             } else {
                 (f.timestamp_ms, f.width, f.height, f.pixels.clone())
@@ -124,6 +124,7 @@ fn partial_fp_streaming(bins: &FfmpegBinaries, path: &Path) -> Option<Vec<u8>> {
         .unwrap_or(0)
         .max(1);
     let mut builder = Tier2Builder::new();
+    let mut borders = BorderTracker::new();
     decode_sparse_budgets_streaming_preprobed_with_hwaccel(
         bins,
         path,
@@ -133,12 +134,8 @@ fn partial_fp_streaming(bins: &FfmpegBinaries, path: &Path) -> Option<Vec<u8>> {
         Cancel::default(),
         false,
         |frame| {
-            let (w, h, px) = BorderTracker::new().trim(
-                frame.width,
-                frame.height,
-                &frame.pixels,
-                DEFAULT_BAR_LIMIT,
-            );
+            let (w, h, px) =
+                borders.trim(frame.width, frame.height, &frame.pixels, DEFAULT_BAR_LIMIT);
             builder.push(&TimedFrame {
                 timestamp_ms: frame.timestamp_ms,
                 frame: GrayFrame {

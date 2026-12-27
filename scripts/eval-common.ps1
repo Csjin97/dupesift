@@ -1,5 +1,44 @@
 ﻿# Shared helper functions for eval-index.ps1, eval-real-index.ps1, and measure_g1_grid.ps1
-# Contains: Wait-EvalReady, Test-EvalMemory, Invoke-Rpc
+# Contains: Wait-EvalReady, Test-EvalMemory, Invoke-Rpc, Initialize-EvalRunDir
+
+# One run-folder guard for both evaluation runners: the folder must sit under test-results/ or
+# data/eval/, must not overlap the input folder, has no links on its path or inside, and is only
+# deleted when it is empty or carries the ownership marker this function writes. Messages start
+# with "RunDir" so callers and tests can tell a refusal from other failures.
+function Initialize-EvalRunDir([string]$RunDir, [string]$InputFolder, [string]$RepoRoot) {
+    $RunDir = [IO.Path]::GetFullPath($RunDir)
+    $safe = $false
+    foreach ($root in @((Join-Path $RepoRoot 'test-results'), (Join-Path $RepoRoot 'data/eval'))) {
+        $prefix = [IO.Path]::GetFullPath($root).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+        if ($RunDir.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $safe = $true }
+    }
+    if (-not $safe) { throw "RunDir must be a dedicated folder under RepoRoot test-results/ or data/eval/: $RunDir" }
+    $inputPrefix = [IO.Path]::GetFullPath($InputFolder).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    $runPrefix = $RunDir.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    if ($inputPrefix.StartsWith($runPrefix, [StringComparison]::OrdinalIgnoreCase) -or $runPrefix.StartsWith($inputPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "RunDir: Folder and RunDir must not overlap: Folder=$InputFolder, RunDir=$RunDir"
+    }
+    $ancestor = $RunDir
+    while ($ancestor) {
+        if ((Test-Path -LiteralPath $ancestor) -and ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "RunDir and ancestors must not be junctions or symlinks: $ancestor"
+        }
+        $ancestor = Split-Path -Parent $ancestor
+    }
+    $marker = Join-Path $RunDir '.dupesift-eval-rundir'
+    if (Test-Path -LiteralPath $RunDir) {
+        if (Get-ChildItem -LiteralPath $RunDir -Force -Recurse -Attributes ReparsePoint) {
+            throw 'RunDir internal links must be cleaned by user'
+        }
+        if (@(Get-ChildItem -LiteralPath $RunDir -Force).Count -gt 0 -and -not (Test-Path -LiteralPath $marker)) {
+            throw "RunDir '$RunDir' exists and is not empty, but lacks ownership marker '.dupesift-eval-rundir'. Refusing to delete."
+        }
+        Remove-Item -LiteralPath $RunDir -Recurse -Force
+    }
+    New-Item -ItemType Directory -Force $RunDir | Out-Null
+    Set-Content -LiteralPath $marker -Value 'dupesift-eval-rundir' -Encoding UTF8
+    return $RunDir
+}
 
 function Enter-EvalPrecise(
     [switch]$Precise,
@@ -239,6 +278,7 @@ function Invoke-EvalIndexing {
     $preciseState = Enter-EvalPrecise -Precise:$Precise -PreciseBackend $PreciseBackend -PreciseSessions $PreciseSessions -RunDir $RunDir -RepoRoot $RepoRoot
     $observedPrivateBytes = 0L
     $indexStartedAt = $null
+    $firstIdleAt = $null
     $preciseSummary = $null
 
     $session = Start-EvalServer $server $RepoRoot $RunDir $Port $MemoryLimitMB $MemoryWarningPercent -RecordSamples
@@ -265,11 +305,17 @@ function Invoke-EvalIndexing {
         $indexStartedAt = [DateTime]::UtcNow
         $session.MemoryPhase = 'indexing'
 
+        # Idle must hold for $idleConfirmSeconds of 1 s polls before the run ends; the run's wall time is
+        # the first idle poll of that streak (elapsed_to_idle_seconds), so the confirmation tail is
+        # not measured. Before: 5 s polls x 3 stable checks, a 10-15 s tail folded into the wall time.
+        $idleConfirmSeconds = 5
         $stable = 0
+        $firstIdleAt = $null
         $deadline = (Get-Date).AddMinutes($TimeoutMinutes)
-        while ($stable -lt 3) {
+        while ($stable -lt $idleConfirmSeconds) {
             if ((Get-Date) -gt $deadline) { throw "Indexing timed out after $TimeoutMinutes minutes" }
-            1..5 | ForEach-Object { Start-Sleep -Seconds 1; Test-EvalMemory $session }
+            Start-Sleep -Seconds 1
+            Test-EvalMemory $session
             $p = Invoke-Rpc $session 'daemon_progress'
             $e = Invoke-Rpc $session 'engine_status'
             $session.MemoryPhase = if ($e.matching) { 'matching' } elseif ($p.partial_running -gt 0) { 'partial-indexing' } else { 'indexing-or-idle' }
@@ -286,10 +332,13 @@ function Invoke-EvalIndexing {
                 $busy = $busy -or ($p.precise_phase -ne 'idle')
             }
             if ($p.done -gt 0 -and -not $busy -and (Test-EvalPreciseIdleProgress $p $preciseState)) {
+                if ($stable -eq 0) { $firstIdleAt = [DateTime]::UtcNow }
                 $stable++
             } else {
                 $stable = 0
+                $firstIdleAt = $null
             }
+            if ($stable -gt 1) { continue }
             Write-Host ("Queued {0} Running {1} Done {2} Failed {3} Partial {4}/{5} Precise(pending/done/phase/time) {6}/{7}/{8}/{9} Matching {10}" -f `
                 $p.pending, $p.running, $p.done, $p.failed, $p.partial_pending, $p.partial_running, $p.precise_pending, $p.precise_done, $p.precise_phase, $p.precise_last_pass_finished_at, $e.matching)
         }
@@ -314,6 +363,7 @@ function Invoke-EvalIndexing {
                 job_peak_committed_bytes = $(if ($priorityJob) { [dupesiftEvalPriority]::PeakCommitted($priorityJob) } else { $null })
                 job_io_counters = $(if ($priorityJob) { $io = [dupesiftEvalPriority]::JobIoCounters($priorityJob); [ordered]@{ read_ops = $io.Reads; write_ops = $io.Writes; other_ops = $io.Others; read_bytes = $io.ReadBytes; write_bytes = $io.WriteBytes; other_bytes = $io.OtherBytes } } else { $null })
                 elapsed_to_observed_idle_seconds = $(if ($indexStartedAt) { ([DateTime]::UtcNow - $indexStartedAt).TotalSeconds } else { $null })
+                elapsed_to_idle_seconds = $(if ($indexStartedAt -and $firstIdleAt) { ($firstIdleAt - $indexStartedAt).TotalSeconds } else { $null })
                 server_observed_private_bytes = $observedPrivateBytes
                 memory_sample_interval_seconds = 1
                 rpc_samples = @($session.RpcSamples.ToArray())

@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   countClusters: vi.fn(),
   listClusters: vi.fn(),
   partialOverlaps: vi.fn(),
-  deleteFiles: vi.fn(),
   bulkDeleteFiles: vi.fn(),
   setReviewDecision: vi.fn(),
   clearReviewDecision: vi.fn(),
@@ -322,9 +321,8 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     // Delete 키 입력
     await fireEvent.keyDown(window, { key: "Delete" });
 
-    // 삭제 API(bulkDeleteFiles / deleteFiles)는 아직 호출되지 않아야 함
+    // 삭제 API(bulkDeleteFiles)는 아직 호출되지 않아야 함
     expect(mocks.bulkDeleteFiles).not.toHaveBeenCalled();
-    expect(mocks.deleteFiles).not.toHaveBeenCalled();
 
     // 대신 확인 대화상자가 열려 있어야 함
     await waitFor(() => {
@@ -393,7 +391,6 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     );
 
     await waitFor(() => expect(mocks.bulkDeleteFiles).toHaveBeenCalledTimes(1));
-    expect(mocks.deleteFiles).not.toHaveBeenCalled();
     expect(mocks.bulkDeleteFiles.mock.calls[0][0]).toHaveLength(2);
     expect(mocks.bulkDeleteFiles.mock.calls[0][1]).toBe("trash");
     expect(conflictsCache.clearCrossGroupConflictsCache).toHaveBeenCalled();

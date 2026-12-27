@@ -12,6 +12,12 @@ fn active_interval(len: usize, is_bar: impl Fn(usize) -> bool) -> (usize, usize)
     (start, end)
 }
 
+fn centered_narrow(w: usize, h: usize, left: usize, right: usize) -> bool {
+    left < right
+        && left.abs_diff(w - right) <= 1
+        && (right - left).saturating_mul(3) <= h.saturating_mul(4)
+}
+
 fn active_bounds(
     width: usize,
     height: usize,
@@ -35,19 +41,34 @@ fn active_bounds(
         })
     };
     let (y0, y1) = rows(0, width);
-    if y0 == y1 {
-        // A dark pillarbox can dilute every row. Try the transposed anchor before
-        // treating the frame as black; never infer content if both axes are dark.
-        let (x0, x1) = cols(0, height);
-        if x0 == x1 {
-            return (0, 0, width, height);
-        }
-        let (y0, y1) = rows(x0, x1);
-        return if y0 == y1 {
-            (0, 0, width, height)
-        } else {
-            (x0, y0, x1, y1)
+    // Dark content can lose just its top or bottom rows when side bars
+    // dilute row means. Require the center alone to fill the entire height.
+    if y0 != 0 || y1 != height {
+        let (left, right) = cols(0, height);
+        // Compare RMS brightness without a square root. A textured row can
+        // have a low mean even within the center, unlike a flat black bar.
+        let active_edge = |y| {
+            (left..right).map(|x| px(x, y).pow(2)).sum::<u64>() > lim * lim * (right - left) as u64
         };
+        if left > 0
+            && right < width
+            && centered_narrow(width, height, left, right)
+            && active_edge(0)
+            && active_edge(height - 1)
+        {
+            return (left, 0, right, height);
+        }
+        if y0 == y1 {
+            if left == right {
+                return (0, 0, width, height);
+            }
+            let (top, bottom) = rows(left, right);
+            return if top == bottom {
+                (0, 0, width, height)
+            } else {
+                (left, top, right, bottom)
+            };
+        }
     }
     // Exclude detected horizontal bars from column means: the bars must not
     // turn dark but valid content into an all-bar/empty-width result.
@@ -55,7 +76,7 @@ fn active_bounds(
     (x0, y0, x1, y1)
 }
 
-/// 한 파일 안에서 막대(레터박스·필러박스) 범위를 프레임마다 따로 정하지 않고, 지금까지 본 프레임의 활성
+/// 부분 지문의 막대 범위는 안정된 좌우 여백으로 구간이 바뀔 때까지 프레임의 활성
 /// 영역 합집합으로 정한다. 어두운 장면은 가장자리 행·열의 평균이 낮아 프레임 단위 판정이 실제 화면을 막대로
 /// 잘라 냈다(합성 코퍼스의 어두운 영화에서 프레임 62%가 잘리고 10%는 화면 16%만 남음). 막대는 파일 내내
 /// 밝아지지 않으므로 합집합에서도 계속 잘린다. 전부 막대인(완전히 어두운) 프레임은 합집합에 넣지 않는다.
@@ -63,6 +84,8 @@ fn active_bounds(
 pub struct BorderTracker {
     /// (너비, 높이, x0, y0, x1, y1)
     active: Option<(usize, usize, usize, usize, usize, usize)>,
+    // 연속해서 관측된 더 좁은 좌우 경계와 표본 수.
+    pending: Option<(usize, usize, u8)>,
 }
 
 impl BorderTracker {
@@ -102,10 +125,31 @@ impl BorderTracker {
         // dark scene as the bar box and crop the whole clip (synthetic `black_pad_ED_1024`: 28 missed
         // Clip pairs that `bars_pad_ED_1024` found).
         let no_evidence = all_bar || !is_bar_shaped(w, h, bounds);
+        if self.active.is_some_and(|(aw, ah, ..)| (aw, ah) != (w, h)) {
+            self.active = None;
+            self.pending = None;
+        }
+        let previous = self.pending.take();
+        // 구간 전환은 높이를 채운 4:3 이하 영상만 대상으로 한다. 사방 여백 중
+        // 좌우만 자르면 같은 영상의 다른 배치와 화면 비율이 달라진다.
+        let pillarbox = bounds.1 == 0 && bounds.3 == h && centered_narrow(w, h, bounds.0, bounds.2);
         let (x0, y0, x1, y1) = match self.active {
-            Some((aw, ah, ax0, ay0, ax1, ay1)) if aw == w && ah == h => {
+            Some((_, _, ax0, ay0, ax1, ay1)) => {
                 if no_evidence {
                     (ax0, ay0, ax1, ay1)
+                } else if pillarbox && bounds.0 > ax0 && bounds.2 < ax1 {
+                    // 한두 프레임의 페이드로는 자르지 않는다. 위아래는 기존 합집합을 유지한다.
+                    let count = match previous {
+                        Some((left, right, n)) if (left, right) == (bounds.0, bounds.2) => n + 1,
+                        _ => 1,
+                    };
+                    let (left, right) = if count == 3 {
+                        (bounds.0, bounds.2)
+                    } else {
+                        self.pending = Some((bounds.0, bounds.2, count));
+                        (ax0, ax1)
+                    };
+                    (left, ay0.min(bounds.1), right, ay1.max(bounds.3))
                 } else {
                     (
                         ax0.min(bounds.0),
@@ -190,6 +234,104 @@ mod tests {
             }
         }
         v
+    }
+
+    #[test]
+    fn textured_dim_edge_confirms_height_but_a_flat_bar_does_not() {
+        for (bright, expected) in [(80, 18), (0, 32)] {
+            let mut tracker = BorderTracker::new();
+            tracker.bounds(32, 18, &[150; 576], DEFAULT_BAR_LIMIT);
+            let px = frame(32, 18, |x, y| {
+                if !(7..25).contains(&x) {
+                    0
+                } else if y == 0 {
+                    if x < 11 { bright } else { 0 }
+                } else {
+                    60
+                }
+            });
+            for _ in 0..2 {
+                assert_eq!(tracker.trim(32, 18, &px, DEFAULT_BAR_LIMIT).0, 32);
+            }
+            assert_eq!(tracker.trim(32, 18, &px, DEFAULT_BAR_LIMIT).0, expected);
+        }
+    }
+
+    #[test]
+    fn dark_pillarbox_rechecks_height_inside_the_side_bars() {
+        for (left, right, top, expected) in
+            [(7, 7, 0, 18), (7, 7, 1, 32), (3, 3, 0, 32), (4, 10, 0, 32)]
+        {
+            let mut tracker = BorderTracker::new();
+            let px = frame(32, 18, |x, y| {
+                if x < left || x >= 32 - right || y < top || y >= 18 - top {
+                    0
+                } else if (6..12).contains(&y) {
+                    100
+                } else {
+                    28
+                }
+            });
+            tracker.bounds(32, 18, &[150; 576], DEFAULT_BAR_LIMIT);
+            for _ in 0..2 {
+                assert_eq!(tracker.trim(32, 18, &px, DEFAULT_BAR_LIMIT).0, 32);
+            }
+            assert_eq!(tracker.trim(32, 18, &px, DEFAULT_BAR_LIMIT).0, expected);
+        }
+    }
+
+    #[test]
+    fn partial_switch_only_trims_pillarboxed_four_three_or_narrower_content() {
+        for (left, top, expected) in [(1, 0, 32), (4, 2, 32), (4, 0, 24)] {
+            let mut tracker = BorderTracker::new();
+            tracker.bounds(32, 18, &[150; 576], DEFAULT_BAR_LIMIT);
+            let px = frame(32, 18, |x, y| {
+                if (left..32 - left).contains(&x) && (top..18 - top).contains(&y) {
+                    150
+                } else {
+                    0
+                }
+            });
+            for _ in 0..3 {
+                tracker.bounds(32, 18, &px, DEFAULT_BAR_LIMIT);
+            }
+            assert_eq!(tracker.trim(32, 18, &px, DEFAULT_BAR_LIMIT).0, expected);
+        }
+    }
+
+    #[test]
+    fn stable_off_center_dark_edges_do_not_start_a_segment() {
+        let wide = [150; 6400];
+        let off_center = frame(640, 10, |x, _| if (46..582).contains(&x) { 150 } else { 0 });
+        let mut tracker = BorderTracker::new();
+        tracker.bounds(640, 10, &wide, DEFAULT_BAR_LIMIT);
+        for _ in 0..5 {
+            assert_eq!(
+                tracker.bounds(640, 10, &off_center, DEFAULT_BAR_LIMIT),
+                (0, 0, 640, 10)
+            );
+        }
+    }
+
+    #[test]
+    fn partial_side_bars_need_consecutive_evidence_and_reset_on_resize() {
+        let wide = [150; 200];
+        let bars = frame(20, 10, |x, _| if (5..15).contains(&x) { 150 } else { 0 });
+        let mut tracker = BorderTracker::new();
+        let mut width = |w, p: &[u8]| tracker.bounds(w, 10, p, DEFAULT_BAR_LIMIT).2;
+        assert_eq!(width(20, &wide), 20);
+        assert_eq!(width(20, &bars), 20);
+        assert_eq!(width(20, &[0; 200]), 20);
+        assert_eq!(width(20, &bars), 20);
+        assert_eq!(width(20, &bars), 20);
+        assert_eq!(width(20, &bars), 15);
+        assert_eq!(width(20, &[0; 200]), 15);
+        assert_eq!(width(20, &wide), 20);
+        assert_eq!(width(20, &bars), 20);
+        assert_eq!(width(10, &[0; 100]), 10);
+        assert_eq!(width(20, &wide), 20);
+        assert_eq!(width(20, &bars), 20);
+        assert_eq!(width(20, &bars), 20);
     }
 
     #[test]

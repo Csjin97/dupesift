@@ -9,6 +9,8 @@ use dupesift_core::types::FileId;
 
 type Track<'a> = (FileId, &'a LearnedSequence);
 
+pub mod changes;
+
 fn ordered(a: Track<'_>, b: Track<'_>) -> bool {
     crate::learned_verify::clip_first(a.1, b.1)
 }
@@ -234,6 +236,164 @@ pub fn speed(a: Track<'_>, b: Track<'_>) -> Option<LearnedMatch> {
     relation(clip, source, &pairs)
 }
 
+/// Prefer a full, synchronized insert over a possible shared opening or
+/// closing. Keep a veto when the retry only reproduces the same offset.
+pub fn refine_leader(
+    a: Track<'_>,
+    b: Track<'_>,
+    decision: &mut crate::learned_verify::LearnedDecision,
+) {
+    if let Some(old) = decision.matched.as_ref().filter(|_| !decision.vetoed) {
+        let (clip, source) = if old.clip == a.0 { (a, b) } else { (b, a) };
+        // The opening check uses the stored alignment, not the union of
+        // sample positions from multiple competing offsets.
+        let (Ok(first), Ok(last)) = (
+            usize::try_from(old.alignment.clip_start_ms / 1000),
+            usize::try_from(old.alignment.clip_end_ms / 1000),
+        ) else {
+            return;
+        };
+        if source.1.static_leader_len().is_none()
+            || crate::learned_opening::opening_anchor(clip.1, first, last).is_none()
+        {
+            return;
+        }
+    }
+    if let Some(hit) = leader_recovery(a, b, decision.matched.as_ref()) {
+        if decision.accepted() {
+            let clip = if hit.clip == a.0 { a.1 } else { b.1 };
+            if clip.static_leader_len() != hit.clip_positions.first().copied()
+                || hit.clip_positions.last().copied() != clip.len().checked_sub(1)
+            {
+                return;
+            }
+        }
+        decision.matched = Some(hit);
+        decision.vetoed = false;
+    }
+}
+
+#[must_use]
+fn leader_recovery(
+    a: Track<'_>,
+    b: Track<'_>,
+    previous: Option<&LearnedMatch>,
+) -> Option<LearnedMatch> {
+    let hit = leader(a, b)?;
+    if let Some(old) = previous {
+        let offset = if old.clip == hit.clip {
+            old.alignment.source_offset
+        } else {
+            old.alignment.source_offset.saturating_neg()
+        };
+        if offset.abs_diff(hit.alignment.source_offset) <= 2_000 {
+            return None;
+        }
+    }
+    Some(hit)
+}
+
+/// A static leader can make an insert longer than its source. Search only the
+/// changing body, using synchronized changes to distinguish repeated backgrounds.
+/// Bound the extra comparison to short candidate pairs and keep original times.
+#[must_use]
+fn leader(a: Track<'_>, b: Track<'_>) -> Option<LearnedMatch> {
+    use crate::learned_verify::{DIFF_THRESHOLD, SAMPLE_THRESHOLD, VETO_MIN_VOTES};
+    if a.1.dims() != b.1.dims() || a.1.len().max(b.1.len()) > 120 {
+        return None;
+    }
+    let (clip, source, start) = match (a.1.static_leader_len(), b.1.static_leader_len()) {
+        (Some(n), None) => (a, b, n),
+        (None, Some(n)) => (b, a, n),
+        _ => return None,
+    };
+    if source.1.len() < 11 {
+        return None;
+    }
+    let x = clip.1.differences();
+    let y = source.1.differences();
+    let mut best = None;
+    let mut tied = false;
+    let mut peak = None;
+    let mut runner_up = 0.0_f32;
+    // Each diagonal begins on the first body row or the first source column.
+    for (i, j) in (0..y.len())
+        .map(|j| (start, j))
+        .chain((start + 1..x.len()).map(|i| (i, 0)))
+    {
+        let span = (x.len() - i).min(y.len() - j);
+        if span < 10 {
+            continue;
+        }
+        let mut votes = 0;
+        let mut sum = 0.0;
+        for k in 0..span {
+            let similarity = x.cosine(i + k, &y, j + k);
+            votes += usize::from(similarity >= DIFF_THRESHOLD);
+            sum += similarity;
+        }
+        // Normalize by the noise scale of a sum of independent differences.
+        // Overlaps are bounded above by 120 one-second samples.
+        let score = sum / f32::from(u16::try_from(span).ok()?).sqrt();
+        let prev = peak.map_or(0.0, |(s, _, _, _)| s);
+        if score > prev {
+            runner_up = prev;
+            peak = Some((score, i, j, span));
+        } else {
+            runner_up = runner_up.max(score);
+        }
+        if votes < VETO_MIN_VOTES {
+            continue;
+        }
+        let previous = best.map_or(0, |(n, _, _, _)| n);
+        if votes > previous {
+            best = Some((votes, i, j, span));
+            tied = false;
+        } else if votes == previous {
+            tied = true;
+        }
+    }
+    if tied {
+        return None;
+    }
+    let (i, j, span) = if let Some((_, i, j, span)) = best {
+        (i, j, span)
+    } else {
+        // Gradual changes can be smaller than frame noise. Require both a
+        // distinct one-second peak and corroborating longer-baseline votes.
+        let (score, i, j, span) = peak?;
+        if score - runner_up < DIFF_THRESHOLD {
+            return None;
+        }
+        let dx = clip.1.differences_at(3);
+        let dy = source.1.differences_at(3);
+        if (0..span - 2)
+            .filter(|&k| dx.cosine(i + k, &dy, j + k) >= DIFF_THRESHOLD)
+            .count()
+            < VETO_MIN_VOTES
+        {
+            return None;
+        }
+        (i, j, span)
+    };
+    let pairs: Vec<_> = (0..=span)
+        .map(|k| (i + k, j + k))
+        .filter(|&(p, q)| {
+            clip.1.is_informative_at(p)
+                && source.1.is_informative_at(q)
+                && clip.1.cosine(p, source.1, q) >= SAMPLE_THRESHOLD
+        })
+        .collect();
+    if pairs.len() < 11 {
+        return None;
+    }
+    if source.1.len() < clip.1.len() - start {
+        let reversed: Vec<_> = pairs.into_iter().map(|(p, q)| (q, p)).collect();
+        return relation(source, clip, &reversed);
+    }
+    relation(clip, source, &pairs)
+}
+
 // Reject flat changes and require positive cosine >= 0.55. The quantizer
 // stores half the luma difference biased by 128. No float rounding in votes.
 fn motion_vote(x: &[u8], y: &[u8]) -> bool {
@@ -454,6 +614,74 @@ pub fn inset(a: Track<'_>, b: Track<'_>, left: &[u8], right: &[u8]) -> Option<Le
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gradual_changes_survive_independent_frame_noise() {
+        let track = |pad: usize, noise: usize| {
+            let mut bytes = vec![0; pad * 64];
+            for t in 0..15 {
+                let mut row = [0; 64];
+                row[0] = 96;
+                row[1..=t].fill(5);
+                row[noise + t] = 6;
+                bytes.extend(row);
+            }
+            let mut hashes = vec![0; pad];
+            hashes.extend(1..=15);
+            LearnedSequence::from_int8(&bytes, 64, 0.01, Some(hashes))
+        };
+        let a = track(37, 16);
+        let b = track(0, 32);
+        assert!(
+            a.differences().cosine(37, &b.differences(), 0) < crate::learned_verify::DIFF_THRESHOLD
+        );
+        let hit = leader((FileId(1), &a), (FileId(2), &b)).unwrap();
+        assert_eq!(hit.alignment.source_offset, -37_000);
+    }
+
+    #[test]
+    fn leader_requires_synchronized_motion_and_preserves_offset() {
+        let sequence = |from: usize, len: usize, pad: usize| {
+            let mut bytes = vec![0; pad * 64];
+            for i in from..from + len {
+                let mut row = [0; 64];
+                row[i] = 100;
+                bytes.extend(row);
+            }
+            let mut hashes = vec![7; pad];
+            hashes.extend((from..from + len).map(|i| i as u64 + 10));
+            LearnedSequence::from_int8(&bytes, 64, 0.01, Some(hashes))
+        };
+        let full = sequence(0, 60, 0);
+        let padded = sequence(33, 20, 60);
+        let a = (FileId(1), &full);
+        let b = (FileId(2), &padded);
+        let hit = leader(a, b).unwrap();
+        let mut decision = crate::learned_verify::LearnedDecision {
+            matched: relation(a, b, &(0..20).map(|k| (40 + k, 60 + k)).collect::<Vec<_>>()),
+            vetoed: false,
+        };
+        decision
+            .matched
+            .as_mut()
+            .unwrap()
+            .clip_positions
+            .insert(0, 0);
+        refine_leader(a, b, &mut decision);
+        assert_eq!(decision.matched, Some(hit.clone()));
+        assert!(leader_recovery(a, b, Some(&hit)).is_none());
+        let mut wrong = hit.clone();
+        wrong.alignment.source_offset += 7000;
+        assert_eq!(leader_recovery(a, b, Some(&wrong)), Some(hit.clone()));
+        assert!(crate::learned_opening::opening_anchor(&padded, 60, 79).is_none());
+        assert!(crate::learned_opening::opening_anchor(&padded, 68, 79).is_some());
+        assert_eq!(leader(b, a), Some(hit.clone()));
+        assert_eq!(hit.alignment.source_offset, -27_000);
+        assert_eq!((hit.clip_positions[0], hit.source_positions[0]), (60, 33));
+        assert!(leader(a, (FileId(3), &sequence(33, 20, 29))).is_none());
+        assert!(leader((FileId(4), &sequence(0, 25, 0)), b).is_none());
+        assert!(leader(a, (FileId(5), &sequence(0, 0, 80))).is_none());
+    }
+
     #[test]
     fn still_excerpt_needs_unique_audio_and_the_same_picture_at_that_offset() {
         let still = |n, pixels: &[u8]| {

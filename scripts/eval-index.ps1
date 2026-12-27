@@ -63,32 +63,7 @@ if ($ArtifactId -and [IO.Path]::GetFullPath($manifest) -ne [IO.Path]::GetFullPat
 if (-not (Test-Path $server)) { throw "서버 바이너리 없음: scripts/windows/build-server.bat을 먼저 실행" }
 if (-not (Test-Path $manifest)) { throw "manifest 없음: eval_corpus를 먼저 실행 ($manifest)" }
 if (-not (Test-Path $scorer)) { throw 'eval_precision 바이너리 없음: cargo build -p dupesift-membench --release --bin eval_precision을 먼저 실행' }
-$RunDir = [IO.Path]::GetFullPath($RunDir)
-$allowedRoots = @((Join-Path $repoRoot 'test-results'), (Join-Path $repoRoot 'data/eval'))
-$safeRunDir = $false
-foreach ($allowedRoot in $allowedRoots) {
-    $prefix = [IO.Path]::GetFullPath($allowedRoot).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-    if ($RunDir.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $safeRunDir = $true }
-}
-$corpusPrefix = [IO.Path]::GetFullPath($Corpus).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-$runPrefix = $RunDir.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
-if (-not $safeRunDir -or $corpusPrefix.StartsWith($runPrefix, [StringComparison]::OrdinalIgnoreCase) -or $runPrefix.StartsWith($corpusPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'RunDir는 저장소 test-results/ 또는 data/eval/ 아래의 코퍼스와 분리된 전용 하위 폴더여야 함'
-}
-$ancestor = $RunDir
-while ($ancestor) {
-    if ((Test-Path -LiteralPath $ancestor) -and ((Get-Item -LiteralPath $ancestor -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'RunDir와 상위 경로에 junction 또는 심볼릭 링크를 사용할 수 없음'
-    }
-    $ancestor = Split-Path -Parent $ancestor
-}
-if (Test-Path -LiteralPath $RunDir) {
-    if (Get-ChildItem -LiteralPath $RunDir -Force -Recurse -Attributes ReparsePoint) {
-        throw 'RunDir 내부 링크를 확인한 뒤 사용자가 정리해야 함'
-    }
-    Remove-Item -LiteralPath $RunDir -Recurse -Force
-}
-New-Item -ItemType Directory -Force $RunDir | Out-Null
+$RunDir = Initialize-EvalRunDir -RunDir $RunDir -InputFolder $Corpus -RepoRoot $repoRoot
 if ($ArtifactId) { Write-DevJson (Join-Path $RunDir 'input-manifest.json') @{artifactId=$ArtifactId;artifactManifestSHA256=(Get-DevHash (Join-Path $BinaryDir 'manifest.json'));sourceSHA=$resolved.Artifact.Manifest.source.sha;scorerId=$resolved.Scorer.Manifest.id;scorerManifestSHA256=(Get-DevHash (Join-Path $resolved.Scorer.Directory 'manifest.json'));corpus=$CorpusName;labelsSHA256=(Get-DevHash $manifest)} }
 
 Invoke-EvalIndexing -Server $server -RepoRoot $repoRoot -Folder $Corpus -RunDir $RunDir -Port $Port `

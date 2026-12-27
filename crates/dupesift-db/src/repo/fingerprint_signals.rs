@@ -144,18 +144,6 @@ impl<'a> FingerprintSignalsRepo<'a> {
             .map_err(map_err)
     }
 
-    pub fn clear_legacy_audio(&self) -> Result<usize> {
-        self.conn
-            .execute(
-                "UPDATE fingerprint_signals SET audio_fingerprint = NULL \
-                 WHERE audio_fingerprint IS NOT NULL \
-                   AND (length(audio_fingerprint) < 4 \
-                        OR substr(audio_fingerprint, 1, 4) <> x'41554432')",
-                [],
-            )
-            .map_err(map_err)
-    }
-
     pub fn pending_audio(&self, limit: usize) -> Result<Vec<PendingAudioFile>> {
         self.pending_audio_after(FileId(0), limit)
     }
@@ -343,12 +331,5 @@ mod tests {
                 .as_deref(),
             Some(&b"AUD2"[..])
         );
-        assert_eq!(repo.clear_legacy_audio().unwrap(), 0);
-        conn.execute(
-            "UPDATE fingerprint_signals SET audio_fingerprint = x'01020304' WHERE file_id = ?1",
-            [file_id.0],
-        )
-        .unwrap();
-        assert_eq!(repo.clear_legacy_audio().unwrap(), 1);
     }
 }

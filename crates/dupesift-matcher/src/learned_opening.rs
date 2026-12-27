@@ -38,7 +38,7 @@ pub const OPENING_BOUNDARY_SLACK_SAMPLES: usize = 2;
 /// Files examined per segment (best anchor matches first).
 const OPENING_MAX_HITS: usize = 64;
 /// Version of the rule; part of the learned relation version.
-pub const OPENING_LAYOUT: &str = "open3-80-65-edge2-short4x4-span16-v4";
+pub const OPENING_LAYOUT: &str = "open3-80-65-edge2-short4x4-span16-v5";
 const SHORT_SAMPLES: usize = 4;
 const SHORT_FAMILIES: usize = 4;
 
@@ -119,6 +119,11 @@ pub fn is_shared_opening(
 #[must_use]
 pub fn opening_anchor(clip: &LearnedSequence, first: usize, last: usize) -> Option<OpeningAnchor> {
     if last < first || last - first + 1 < WINDOW_SAMPLES || last >= clip.len() {
+        return None;
+    }
+    // A matched body preceded only by a static leader has no separate
+    // episode before it. A shorter match still needs the usual family check.
+    if last + 1 == clip.len() && clip.static_leader_len() == Some(first) {
         return None;
     }
     // Only segments anchored to the informative start (opening) or end (closing) qualify; a

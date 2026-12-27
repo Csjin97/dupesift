@@ -72,7 +72,6 @@ describe("SAFE_READ_COMMANDS", () => {
 
   it("상태를 바꾸는 명령을 담지 않는다", () => {
     const mutating = [
-      "delete_files",
       "bulk_delete_files",
       "undo_last_delete",
       "undo_delete_batches",
@@ -156,7 +155,7 @@ describe("invokeSafe authentication recovery", () => {
     let rpcCalls = 0;
     let reauthenticated: Promise<boolean> | undefined;
     fetchMock.mockImplementation(async (url: string) => {
-      if (url === "/api/rpc/delete_files") {
+      if (url === "/api/rpc/bulk_delete_files") {
         rpcCalls++;
         return new Response("", { status: 401 });
       }
@@ -167,7 +166,7 @@ describe("invokeSafe authentication recovery", () => {
       reauthenticated = login("fresh-token");
     });
 
-    await expect(invokeSafe("delete_files", { file_ids: [7] })).rejects.toThrow("인증");
+    await expect(invokeSafe("bulk_delete_files", { groupRequests: [], mode: "trash" })).rejects.toThrow("인증");
     await reauthenticated;
 
     expect(rpcCalls).toBe(1);

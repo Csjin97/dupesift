@@ -1305,6 +1305,12 @@ where
     let mut debouncer = Debouncer::new(config.quiet_period);
     let mut stats = WatchStats::default();
 
+    if let Some(sink) = &config.recovery_sink {
+        shutdown.inner.watch_wake.register(sink);
+        if let Some(control) = &config.throttle_control {
+            control.watch_wake.register(sink);
+        }
+    }
     let mut last_settings_check = monotonic_ns();
     let settings_generation = || {
         config
@@ -1412,6 +1418,7 @@ where
             WATCH_QUIESCENT_WAIT.max(config.poll_interval)
         };
         match rx.recv_timeout(wait) {
+            Ok(Ok(event)) if event.info() == Some(crate::watch_inbox::WAKE_INFO) => continue,
             Ok(first) => {
                 let now = monotonic_ns();
                 let auto_index = current_settings.auto_index;
@@ -1664,6 +1671,7 @@ fn record_event(
     options: &ScanOptions,
 ) {
     match item {
+        Ok(event) if event.info() == Some(crate::watch_inbox::WAKE_INFO) => {}
         Ok(event) => {
             stats.events_seen += 1;
             if auto_index {
@@ -1854,6 +1862,50 @@ impl FileWatcher {
             crate::unix_now,
         )
     }
+}
+
+#[test]
+fn quiescent_watcher_wakes_for_settings_and_shutdown() {
+    let control = std::sync::Arc::new(crate::ThrottleControl::default());
+    let shutdown = ShutdownToken::new();
+    let token = shutdown.clone();
+    let (sink, rx) = crate::EventSink::channel(4);
+    let config = WatchConfig {
+        recovery_sink: Some(std::sync::Arc::new(sink)),
+        throttle_control: Some(control.clone()),
+        ..WatchConfig::default()
+    };
+    let (tx, ticks) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let mut db = dupesift_db::open_in_memory().unwrap();
+        run_event_loop(
+            &rx,
+            &config,
+            &mut db,
+            &token,
+            None,
+            &[],
+            || {
+                tx.send(()).unwrap();
+                0
+            },
+            crate::unix_now,
+        )
+        .unwrap()
+    });
+    // Initial timestamp and first generation check, immediately before recv_timeout.
+    ticks.recv().unwrap();
+    ticks.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    let start = Instant::now();
+    control.queue_settings(dupesift_ipc::DaemonSettings::default());
+    ticks.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(start.elapsed() < Duration::from_secs(1), "settings wake");
+    std::thread::sleep(Duration::from_millis(20));
+    let start = Instant::now();
+    shutdown.trigger();
+    assert_eq!(worker.join().unwrap().events_seen, 0);
+    assert!(start.elapsed() < Duration::from_secs(1), "shutdown wake");
 }
 
 fn notify_err(err: &notify::Error) -> Error {

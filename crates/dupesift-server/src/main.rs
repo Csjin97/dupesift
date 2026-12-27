@@ -201,6 +201,13 @@ async fn main() -> Result<()> {
     let startup_db_path = server_cfg.db_path.clone();
 
     let startup_task = tokio::spawn(async move {
+        // The Chromaprint muxer probe spawns FFmpeg (160-380 ms measured): run it beside the
+        // database open instead of on the engine-ready path.
+        let runtime_probe = ffmpeg.as_ref().ok().cloned().map(|bins| {
+            tokio::task::spawn_blocking(move || {
+                dupesift_daemon::precise::probe_runtime_metadata(&bins)
+            })
+        });
         let (db, settings) =
             match startup::wait_for_database(&startup_db_path, &startup_bootstrap).await {
                 Ok(Some(pair)) => pair,
@@ -290,8 +297,11 @@ async fn main() -> Result<()> {
         // Probe FFmpeg Chromaprint support and model manifest once at startup.
         throttle_control.set_precise_scan(settings.learned_analysis_enabled);
         throttle_control.apply_acceleration_settings(&settings);
-        if let Ok(bins) = ffmpeg.as_ref() {
-            dupesift_daemon::precise::init_runtime_metadata(bins, &throttle_control);
+        if let Some(probe) = runtime_probe {
+            match probe.await {
+                Ok(metadata) => metadata.apply(&throttle_control),
+                Err(error) => tracing::warn!(%error, "learned analysis runtime probe failed"),
+            }
         }
 
         let daemon_handle = spawn_background_daemon(

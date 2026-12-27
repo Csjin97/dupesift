@@ -1,6 +1,6 @@
 use crate::unix_now;
 use dupesift_core::Result;
-use dupesift_db::{Database, repo::FingerprintSignalsRepo};
+use dupesift_db::Database;
 use dupesift_ipc::DaemonSettings;
 
 pub fn prepare_database(db: &mut Database) -> Result<DaemonSettings> {
@@ -35,11 +35,6 @@ pub fn prepare_database(db: &mut Database) -> Result<DaemonSettings> {
     })?;
     if crate::settings::ensure_system_excludes(&mut settings.exclude_rules) {
         crate::settings::save(db, &settings)?;
-    }
-    if let Ok(cleared) = FingerprintSignalsRepo::new(db.conn()).clear_legacy_audio()
-        && cleared > 0
-    {
-        tracing::info!(cleared, "cleared legacy audio fingerprints at startup");
     }
     Ok(settings)
 }

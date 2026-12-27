@@ -762,11 +762,18 @@ mod tests {
         repo.upsert(&relation(a, b, true, false), 1).unwrap();
         let metadata = SystemMetadataRepo::new(conn);
 
+        let partial = crate::repo::PartialMihRepo::new(conn);
+        partial.mark_results_current().unwrap();
         assert!(repo.reconcile(2).unwrap().rewritten);
+        assert!(!partial.results_current().unwrap());
         assert_eq!(metadata.groups_revision().unwrap(), 1);
 
+        partial.mark_results_current().unwrap();
         assert!(!repo.reconcile(3).unwrap().rewritten);
+        assert!(partial.results_current().unwrap());
         assert_eq!(metadata.groups_revision().unwrap(), 1);
+        repo.clear_all().unwrap();
+        assert!(!partial.results_current().unwrap());
     }
 
     #[test]

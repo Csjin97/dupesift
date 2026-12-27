@@ -54,7 +54,9 @@ impl MatchingExecutor {
                 // 매칭의 병렬 계산(near·whole·partial의 rayon)은 전역 풀이면 성능 모드와 무관하게 모든 코어를 쓴다.
                 // 성능 모드 예산 크기의 풀을 두고 그 안에서 실행한다. 크기가 바뀌면 다음 작업에서 다시 만든다.
                 let mut pool: Option<(usize, rayon::ThreadPool)> = None;
-                while let Ok(mut job) = jobs.recv() {
+                let mut next = jobs.recv().ok();
+                let mut startup = true;
+                while let Some(mut job) = next {
                     refresh_matching_pool(&mut pool, job.settings.threads);
                     let result = run_matching_job(
                         &mut *handler,
@@ -64,10 +66,23 @@ impl MatchingExecutor {
                         &shutdown,
                     );
                     state.matching_active.store(false, Ordering::Release);
+                    let idle = startup && result.is_ok() && job.drained && job.processed == 0;
+                    startup = false;
                     if done.send((result, handler.matching_cadence())).is_err() {
                         break;
                     }
                     state.coordinator_wake.notify();
+                    next = if idle {
+                        wait_with_preload(
+                            &jobs,
+                            &mut *handler,
+                            pool.as_ref().map(|(_, p)| p),
+                            &state,
+                            &shutdown,
+                        )
+                    } else {
+                        jobs.recv().ok()
+                    };
                 }
             })
             .map_err(Error::Io)?;
@@ -241,6 +256,54 @@ impl MatchingExecutor {
     }
 }
 
+fn wait_with_preload(
+    jobs: &mpsc::Receiver<Job>,
+    handler: &mut (dyn TaskHandler + Send),
+    pool: Option<&rayon::ThreadPool>,
+    control: &ThrottleControl,
+    shutdown: &ShutdownToken,
+) -> Option<Job> {
+    match jobs.recv_timeout(std::time::Duration::from_millis(750)) {
+        Ok(job) => return Some(job),
+        Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+        Err(mpsc::RecvTimeoutError::Timeout) => {}
+    }
+    let start = std::time::Instant::now();
+    let mut pages = 0;
+    // Not gated on the run state: always-on servers and a user who presses Start right away must
+    // warm too. The handler stops at its own gate (foreground queue drained, regroup queue empty),
+    // and a submitted job is taken between pages.
+    while !shutdown.is_triggered() {
+        match jobs.try_recv() {
+            Ok(job) => return Some(job),
+            Err(mpsc::TryRecvError::Disconnected) => return None,
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        let Some(_lease) = control.work_barrier.enter() else {
+            break;
+        };
+        let Some(pool) = pool else {
+            break;
+        };
+        match pool.install(|| handler.preload_partial_page()) {
+            Ok(true) => pages += 1,
+            Ok(false) => break,
+            Err(error) => {
+                tracing::warn!(%error, "partial preload stopped");
+                break;
+            }
+        }
+    }
+    if pages > 0 {
+        tracing::info!(
+            pages,
+            elapsed_ms = start.elapsed().as_millis(),
+            "partial preload finished"
+        );
+    }
+    jobs.recv().ok()
+}
+
 /// 매칭 한 작업을 실행하고 세대 충돌·DB 잠금 경합을 유한 횟수까지 재시도한다.
 fn run_matching_job(
     handler: &mut (dyn TaskHandler + Send),
@@ -372,6 +435,48 @@ impl Drop for MatchingExecutor {
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn preload_yields_to_submitted_change_and_shutdown_between_pages() {
+        struct Probe(mpsc::Sender<()>, mpsc::Receiver<()>);
+        impl TaskHandler for Probe {
+            fn handle(&mut self, _: &dupesift_db::repo::Task) -> Result<()> {
+                Ok(())
+            }
+            fn preload_partial_page(&mut self) -> Result<bool> {
+                self.0.send(()).unwrap();
+                self.1.recv_timeout(Duration::from_secs(5)).unwrap();
+                Ok(true)
+            }
+        }
+        for cancel in [false, true] {
+            let (tx, started) = mpsc::channel();
+            let (resume, rx) = mpsc::channel();
+            let control = Arc::new(ThrottleControl::default());
+            control.set_indexing_enabled(false);
+            let stop = ShutdownToken::new();
+            let mut executor =
+                MatchingExecutor::spawn(Box::new(Probe(tx, rx)), control.clone(), stop.clone())
+                    .unwrap();
+            executor
+                .submit(0, true, control.matching_settings())
+                .unwrap();
+            run_until_idle(&mut executor, Duration::from_secs(5));
+            started.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(!control.is_matching_active());
+            if cancel {
+                stop.trigger();
+            } else {
+                executor
+                    .submit(1, true, control.matching_settings())
+                    .unwrap();
+            }
+            resume.send(()).unwrap();
+            run_until_idle(&mut executor, Duration::from_secs(5));
+            drop(executor);
+            assert!(started.try_recv().is_err());
+        }
+    }
+
     #[test]
     fn matching_completion_wakes_the_coordinator() {
         let control = Arc::new(ThrottleControl::default());

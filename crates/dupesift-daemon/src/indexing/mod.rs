@@ -4,8 +4,9 @@ use dupesift_db::Database;
 use dupesift_db::repo::{
     AnalysisStateRepo, DuplicateGroupsRepo, FilePreviewRecord, FileRecord, FilesRepo, Fingerprint,
     FingerprintSignals, FingerprintSignalsRepo, FingerprintsRepo, LearnedEmbedding,
-    LearnedEmbeddingsRepo, NewFile, PartialSkipMarker, PeerHashUpdate, RegroupQueueRepo,
-    ReviewDecisionsRepo, SourceVersion, SystemMetadataRepo, Task, TaskQueueRepo, TrustLevel,
+    LearnedEmbeddingsRepo, NewFile, PartialMihRepo, PartialSkipMarker, PeerHashUpdate,
+    RegroupQueueRepo, ReviewDecisionsRepo, SourceVersion, SystemMetadataRepo, Task, TaskQueueRepo,
+    TrustLevel,
 };
 use dupesift_fingerprint::format::FORMAT_VERSION;
 #[cfg(test)]
@@ -1789,7 +1790,11 @@ impl IndexingHandler {
             // 이 패스에서 실제로 그룹 구성이 바뀌었는지는 따지지 않고 매번 올린다 —
             // 규모 있는 재매칭 경로 전부(add_member/remove_member/best 재선정 등)를
             // 감시하는 대신, "완료된 재매칭 패스마다 최소 1회"로 보수적으로 잡는다.
-            SystemMetadataRepo::new(conn).bump_groups_revision()
+            SystemMetadataRepo::new(conn).bump_groups_revision()?;
+            if self.worker.partial_clips_enabled {
+                PartialMihRepo::new(conn).mark_results_current()?;
+            }
+            Ok(())
         })?;
         self.last_foreground_delta_high_water = 0;
         self.last_partial_delta_high_water = 0;
@@ -1904,6 +1909,14 @@ impl IndexingHandler {
             let cleared = clear_partial_clip_state(&mut self.worker.db)?;
             self.partial_state_cleared = true;
             return Ok(cleared > 0);
+        }
+        // Leave a fresh index unbootstrapped. The first real delta still needs to
+        // restore the previous matches and rediscover suppressed credit pairs.
+        if changed.is_empty()
+            && self.partial_index.provenance_reconciled(&self.worker.db)?
+            && PartialMihRepo::new(self.worker.db.conn()).results_current()?
+        {
+            return Ok(false);
         }
         let outcome = rebuild_partial_clip_groups_durable(
             &mut self.partial_index,
@@ -2055,6 +2068,16 @@ impl TaskHandler for IndexingHandler {
     fn matching_cadence(&self) -> Option<RebuildCadence> {
         Some(self.cadence)
     }
+    fn preload_partial_page(&mut self) -> Result<bool> {
+        if !self.worker.partial_clips_enabled
+            || !self.foreground_drained_for_partial_phase()?
+            || !RegroupQueueRepo::new(self.worker.db.conn()).is_empty()?
+        {
+            return Ok(false);
+        }
+        self.partial_index.preload_page(&self.worker.db)
+    }
+
     fn matching_handler(&self) -> Result<Option<Box<dyn TaskHandler + Send>>> {
         let (Some(config), Some(control)) = (
             self.as_parallel_worker(),

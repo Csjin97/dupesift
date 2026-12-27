@@ -45,7 +45,7 @@ pub(crate) fn read(trailer: &[u8], version: u8, expand: bool) -> Option<Cow<'_, 
             && data.len().is_multiple_of(STRIDE))
         .then_some(Cow::Borrowed(data));
     }
-    if version != 6 {
+    if !matches!(version, 6..=8) {
         return None;
     }
     // Raw fallback uses a three-byte marker and one length byte, so even

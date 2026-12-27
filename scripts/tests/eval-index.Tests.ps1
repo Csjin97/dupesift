@@ -184,7 +184,23 @@ try {
         if (-not $rejected) { throw '보호해야 할 출력 경로를 허용함' }
         if (-not (Test-Path -LiteralPath (Join-Path $fixture 'keep.txt'))) { throw '입력 파일을 삭제함' }
     }
-    Write-Host 'PASS: precise setup/completion/PCA, readiness 503→200, priority enforcement, path refusal'
+    # A non-empty run folder without the ownership marker is refused, not deleted.
+    $unowned = Join-Path $repo ('test-results/eval-unowned-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $unowned | Out-Null
+    [IO.File]::WriteAllText((Join-Path $unowned 'keep.txt'), 'synthetic')
+    try {
+        $rejected = $false
+        try {
+            & (Join-Path $repo 'scripts/eval-index.ps1') -Corpus $fixture -BinaryDir $fixture -RunDir $unowned
+        } catch {
+            if ($_.Exception.Message -notmatch 'lacks ownership marker') { throw }
+            $rejected = $true
+        }
+        if (-not $rejected -or -not (Test-Path -LiteralPath (Join-Path $unowned 'keep.txt'))) { throw '소유 표시 없는 출력 폴더를 지움' }
+    } finally {
+        Remove-Item -LiteralPath $unowned -Recurse -Force
+    }
+    Write-Host 'PASS: precise setup/completion/PCA, readiness 503→200, priority enforcement, path refusal, ownership marker'
 } finally {
     foreach ($name in $files) { Remove-Item -LiteralPath (Join-Path $fixture $name) -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $fixture

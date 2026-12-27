@@ -47,6 +47,7 @@ use dupesift_matcher::learned_opening::{
 use dupesift_matcher::learned_verify::{
     DIFF_THRESHOLD, LearnedSequence, VERIFY_LAYOUT, decide_pair, decide_pair_with_thresholds,
 };
+use dupesift_matcher::recurrence;
 use rayon::prelude::*;
 
 use super::eval::EvalOverrides;
@@ -69,7 +70,7 @@ const OPENING_CHUNK: usize = VERIFY_CHUNK;
 pub fn relation_version(model_id: &str, projection: &Projection, threshold: f32) -> String {
     let audio_gate_version = dupesift_matcher::audio_gate::VERSION;
     format!(
-        "{}/l1t{threshold:.3}/{VERIFY_LAYOUT}/{OPENING_LAYOUT}/audio={AUDIO_PROFILE}/ag={audio_gate_version}/pip1/excerpt1/panels2",
+        "{}/l1t{threshold:.3}/{VERIFY_LAYOUT}/{OPENING_LAYOUT}/audio={AUDIO_PROFILE}/ag={audio_gate_version}/pip1/excerpt1/panels2/leader4/changes1",
         index_version(model_id, projection.id())
     )
 }
@@ -298,9 +299,7 @@ fn verify_pair_preloaded(
     hint: Option<i64>,
     alignment_nanos: &AtomicU64,
 ) -> Option<LearnedRelation> {
-    let (Some(sa), Some(sb)) = (sequences.get(&a), sequences.get(&b)) else {
-        return None;
-    };
+    let (sa, sb) = (sequences.get(&a)?, sequences.get(&b)?);
     let alignment_started = Instant::now();
     let audio_ev = audio_evidence_from_map(audio, a, b, hint);
     let mut decision = decide_pair(a, sa, b, sb, hint, false, audio_ev.as_ref());
@@ -378,12 +377,15 @@ fn verify_pair_preloaded(
         decision.vetoed = false;
     }
     if !decision.accepted()
-        && let Some(hit) = dupesift_matcher::recurrence::speed((a, sa), (b, sb)).or_else(|| {
-            dupesift_matcher::recurrence::layout((a, sa), (b, sb), audio.get(&a)?, audio.get(&b)?)
-        })
+        && let Some(hit) = recurrence::speed((a, sa), (b, sb))
+            .or_else(|| recurrence::layout((a, sa), (b, sb), audio.get(&a)?, audio.get(&b)?))
     {
         decision.matched = Some(hit);
         decision.vetoed = false;
+    }
+    recurrence::refine_leader((a, sa), (b, sb), &mut decision);
+    if decision.matched.is_none() && !decision.vetoed {
+        decision.matched = recurrence::changes::verify((a, sa), (b, sb), hint);
     }
     if decision.accepted()
         && let Some(hit) = &decision.matched
@@ -510,6 +512,7 @@ fn build_index(
     files: &[(FileId, i64)],
     cancelled: &(dyn Fn() -> bool + Sync),
     timing: &mut IndexBuildTiming,
+    tracks: &mut Vec<(FileId, Vec<f32>)>,
 ) -> Result<Box<dyn WindowSearch>> {
     let dims = cfg.projection.out_dims(cfg.embedding_dims);
     // Windows per file are known from the sample counts: pick the backend before loading.
@@ -532,7 +535,7 @@ fn build_index(
         // collect keeps row (file-id) order and the inserts stay sequential, so the index is the
         // same for any thread count.
         let project_started = Instant::now();
-        let projected: Vec<(FileId, Windows)> = rows
+        let projected: Vec<(FileId, Windows, Vec<f32>)> = rows
             .par_iter()
             .filter_map(|row| {
                 if row.dims as usize != cfg.embedding_dims {
@@ -547,13 +550,15 @@ fn build_index(
                 Some((
                     row.file_id,
                     window_vectors(&row.blob, cfg.embedding_dims, row.scale, cfg.projection),
+                    recurrence::changes::energy(&row.blob, cfg.embedding_dims, row.scale),
                 ))
             })
             .collect();
         timing.project += elapsed_nanos(project_started);
         let insert_started = Instant::now();
-        for (file, windows) in &projected {
-            index.insert(*file, windows);
+        for (file, windows, energy) in projected {
+            index.insert(file, &windows);
+            tracks.push((file, energy));
         }
         timing.insert += elapsed_nanos(insert_started);
     }
@@ -919,7 +924,8 @@ pub(super) fn run_pass_with_revision_bumps(
     if !dirty.is_empty() {
         let index_started = Instant::now();
         let mut timing = IndexBuildTiming::default();
-        let index = build_index(db, cfg, &markers, cancelled, &mut timing)?;
+        let mut tracks = Vec::new();
+        let index = build_index(db, cfg, &markers, cancelled, &mut timing, &mut tracks)?;
         outcome.index_build_ms =
             u64::try_from(index_started.elapsed().as_millis()).unwrap_or(u64::MAX);
         outcome.index_read_ms = nanos_to_ms(timing.read);
@@ -929,7 +935,7 @@ pub(super) fn run_pass_with_revision_bumps(
         outcome.backend = Some(index.backend());
         outcome.indexed_files = index.file_count();
         let candidate_started = Instant::now();
-        let learned: Vec<Candidate> = if cold {
+        let mut learned: Vec<Candidate> = if cold {
             index.all_candidates(&params, cancelled)
         } else {
             dirty
@@ -966,6 +972,8 @@ pub(super) fn run_pass_with_revision_bumps(
             .iter()
             .copied()
             .collect::<std::collections::BTreeSet<_>>();
+        learned.extend(recurrence::changes::candidates(&tracks, &dirty_set));
+        drop(tracks);
         // Incremental passes vote only the pairs of the dirty files (same candidates as filtering
         // the whole-library route).
         let audio = if cold {
@@ -2017,6 +2025,7 @@ mod tests {
                             &markers,
                             &|| false,
                             &mut IndexBuildTiming::default(),
+                            &mut Vec::new(),
                         )
                     })
                     .unwrap();

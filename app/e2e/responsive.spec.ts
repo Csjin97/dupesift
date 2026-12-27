@@ -399,19 +399,30 @@ test.describe("responsive regressions (2026-12-11 consensus)", () => {
 
     for (const width of [900, 861, 860]) {
       await page.setViewportSize({ width, height: 800 });
-      await page.waitForTimeout(100);
-      const metrics = await page.evaluate(() => {
-        const main = document.querySelector(".shell__main") as HTMLElement;
-        const closeBtn = document.querySelector(".compare__close") as HTMLElement;
-        return {
-          vw: window.innerWidth,
-          mainScrollW: main.scrollWidth,
-          mainClientW: main.clientWidth,
-          closeRight: closeBtn.getBoundingClientRect().right,
-        };
+      await expect.poll(
+        async () => {
+          const metrics = await page.evaluate(() => {
+            const main = document.querySelector(".shell__main") as HTMLElement;
+            const closeBtn = document.querySelector(".compare__close") as HTMLElement;
+            return {
+              vw: window.innerWidth,
+              mainScrollW: main.scrollWidth,
+              mainClientW: main.clientWidth,
+              closeRight: closeBtn.getBoundingClientRect().right,
+            };
+          });
+          return {
+            vwMatches: metrics.vw === width,
+            mainOverflow: Math.max(0, metrics.mainScrollW - (metrics.mainClientW + 1)),
+            closeOverflow: Math.max(0, metrics.closeRight - (metrics.vw + 1)),
+          };
+        },
+        { message: `width ${width}: splitter did not re-clamp without overflow` },
+      ).toEqual({
+        vwMatches: true,
+        mainOverflow: 0,
+        closeOverflow: 0,
       });
-      expect(metrics.mainScrollW, `width ${width}: .shell__main overflow`).toBeLessThanOrEqual(metrics.mainClientW + 1);
-      expect(metrics.closeRight, `width ${width}: .compare__close past viewport`).toBeLessThanOrEqual(metrics.vw + 1);
     }
   });
 
@@ -572,26 +583,34 @@ test.describe("responsive regressions (2026-12-11 consensus)", () => {
       await page.goto("/");
       await expect(page.locator(".card")).toHaveCount(2);
       await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
-      await page.waitForTimeout(150);
+      const readZoomMetrics = () =>
+        page.evaluate(() => {
+          const bodyFontPx = parseFloat(getComputedStyle(document.body).fontSize);
+          const cards = Array.from(document.querySelectorAll<HTMLElement>(".card"));
+          const card0 = cards[0].getBoundingClientRect();
+          const card1 = cards[1].getBoundingClientRect();
+          const meta0 = (cards[0].querySelector(".card__meta") as HTMLElement).getBoundingClientRect();
+          const brand = document.querySelector(".sidebar__brand") as HTMLElement | null;
+          return {
+            bodyFontPx,
+            docScrollW: document.documentElement.scrollWidth,
+            vw: window.innerWidth,
+            card0H: card0.height,
+            rowGap: card1.top - card0.bottom,
+            metaTopOverflow: card0.top - meta0.top,
+            metaBottomOverflow: meta0.bottom - card0.bottom,
+            brandClip: brand ? brand.scrollWidth - brand.clientWidth : 0,
+          };
+        });
+      await expect.poll(
+        async () => {
+          const m = await readZoomMetrics();
+          return m.bodyFontPx >= 26 && m.card0H >= 240 && m.rowGap >= 0;
+        },
+        { message: `${vp.width}px 200% zoom did not scale card rows without overlap` },
+      ).toBe(true);
 
-      const metrics = await page.evaluate(() => {
-        const bodyFontPx = parseFloat(getComputedStyle(document.body).fontSize);
-        const cards = Array.from(document.querySelectorAll<HTMLElement>(".card"));
-        const card0 = cards[0].getBoundingClientRect();
-        const card1 = cards[1].getBoundingClientRect();
-        const meta0 = (cards[0].querySelector(".card__meta") as HTMLElement).getBoundingClientRect();
-        const brand = document.querySelector(".sidebar__brand") as HTMLElement | null;
-        return {
-          bodyFontPx,
-          docScrollW: document.documentElement.scrollWidth,
-          vw: window.innerWidth,
-          card0H: card0.height,
-          rowGap: card1.top - card0.bottom,
-          metaTopOverflow: card0.top - meta0.top,
-          metaBottomOverflow: meta0.bottom - card0.bottom,
-          brandClip: brand ? brand.scrollWidth - brand.clientWidth : 0,
-        };
-      });
+      const metrics = await readZoomMetrics();
       expect(metrics.bodyFontPx, `${vp.width}px 200% body font-size`).toBeCloseTo(28, 0);
       expect(metrics.docScrollW, `${vp.width}px 200% doc overflow`).toBeLessThanOrEqual(metrics.vw);
       expect(metrics.card0H, `${vp.width}px 200% scaled card height`).toBeGreaterThanOrEqual(240);

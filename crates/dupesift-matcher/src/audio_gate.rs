@@ -403,9 +403,13 @@ impl PhashGateDecisionCache {
             );
         }
         for (file_id, state) in states {
-            if self.audio_states.get(&file_id) != Some(&state) {
+            // Decisions are only inserted after both endpoints have been refreshed.
+            if self
+                .audio_states
+                .insert(file_id, state)
+                .is_some_and(|old| old != state)
+            {
                 self.invalidate_file(file_id);
-                self.audio_states.insert(file_id, state);
             }
         }
         Ok(())

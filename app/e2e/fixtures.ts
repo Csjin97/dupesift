@@ -3,7 +3,7 @@ import { test as base, expect } from "@playwright/test";
 
 // Read from the source text: importing src/daemon.ts pulls in Svelte runes ($state), which do not
 // load in the Playwright runner. scripts/verify-doc-baseline.ps1 reads it the same way.
-export const EXPECTED_PROTOCOL_VERSION = Number(
+const EXPECTED_PROTOCOL_VERSION = Number(
   /EXPECTED_PROTOCOL_VERSION\s*=\s*(\d+)/.exec(
     readFileSync(new URL("../src/daemon.ts", import.meta.url), "utf8"),
   )![1],

@@ -181,6 +181,9 @@ pub struct ParallelWorkerConfig {
 }
 
 pub trait TaskHandler {
+    fn preload_partial_page(&mut self) -> Result<bool> {
+        Ok(false)
+    }
     fn record_indexed_completion(&mut self, _at: std::time::Instant) {}
     fn matching_cadence(&self) -> Option<indexing::RebuildCadence> {
         None
@@ -470,6 +473,7 @@ struct Shared {
     notify: tokio::sync::Notify,
     flag: Arc<std::sync::atomic::AtomicBool>,
     coordinator: Mutex<Option<Arc<coordinator_wake::CoordinatorWake>>>,
+    watch_wake: watch_inbox::WatchWake,
 }
 
 impl ShutdownToken {
@@ -482,6 +486,7 @@ impl ShutdownToken {
                 notify: tokio::sync::Notify::new(),
                 flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 coordinator: Mutex::new(None),
+                watch_wake: watch_inbox::WatchWake::default(),
             }),
         }
     }
@@ -500,6 +505,7 @@ impl ShutdownToken {
         }
         self.inner.condvar.notify_all();
         self.inner.notify.notify_waiters();
+        self.inner.watch_wake.notify();
         self.wake_coordinator();
     }
 
@@ -1314,7 +1320,6 @@ impl Daemon {
                 continue;
             }
             handler.apply_matching_settings(self.config.throttle_control.matching_settings());
-            let is_full = self.config.throttle_control.is_max_performance();
             let current_activity = activity();
             let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
             let budget = cpu_throttle_worker_budget(
@@ -1342,7 +1347,7 @@ impl Daemon {
 
             if let Some(pool) = &mut pipeline {
                 let budget = budget.max(hdd_decode_slots);
-                let budget = if should_spawn_parallel_workers(is_full, current_activity, budget) {
+                let budget = if should_spawn_parallel_workers(budget) {
                     budget
                 } else {
                     1
@@ -1660,12 +1665,11 @@ impl ForegroundDrain {
     }
 }
 
-fn should_spawn_parallel_workers(is_full: bool, activity: Activity, budget: usize) -> bool {
-    if budget <= 1 {
-        return false;
-    }
-    // 사용자가 쓰는 중에는 Full 모드에서만 병렬로 돌고, 유휴 때는 항상 병렬로 돈다.
-    is_full || activity == Activity::Idle
+/// The activity-aware worker budget (`cpu_throttle_worker_budget`: balanced keeps two workers while
+/// the user is active, eco one) already decides parallelism; this gate used to drop balanced to one
+/// worker whenever the user was active, overriding that budget.
+fn should_spawn_parallel_workers(budget: usize) -> bool {
+    budget > 1
 }
 
 #[cfg(test)]
@@ -2256,15 +2260,26 @@ mod tests {
     }
 
     #[test]
-    fn parallel_worker_gate_holds_89_invariants() {
-        use super::Activity::{Idle, UserActive};
+    fn parallel_workers_follow_the_activity_aware_budget() {
+        use crate::throttle::{Activity::UserActive, cpu_throttle_worker_budget};
+        use dupesift_ipc::protocol::CpuThrottle;
         let spawn = super::should_spawn_parallel_workers;
-        assert!(!spawn(false, UserActive, 8));
-        assert!(spawn(false, Idle, 4));
-        assert!(!spawn(false, Idle, 1));
-        assert!(spawn(true, UserActive, 2));
-        assert!(spawn(true, Idle, 2));
-        assert!(!spawn(true, Idle, 1));
+        // Balanced while the user is active keeps the two workers its budget computes.
+        assert!(spawn(cpu_throttle_worker_budget(
+            CpuThrottle::Balanced,
+            None,
+            8,
+            UserActive
+        )));
+        // Eco while active stays serial.
+        assert!(!spawn(cpu_throttle_worker_budget(
+            CpuThrottle::Eco,
+            None,
+            8,
+            UserActive
+        )));
+        assert!(spawn(4));
+        assert!(!spawn(1));
     }
 
     #[test]

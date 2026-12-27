@@ -61,8 +61,7 @@ function Get-ProcessCpuMs($p) {
 
 function Run-GridPoint([int]$budget, [int]$runIdx) {
     $runDir = Join-Path $repoRoot "test-results/first-scan/g1_run_${Label}_b${budget}_r${runIdx}"
-    if (Test-Path $runDir) { Remove-Item -Recurse -Force $runDir }
-    New-Item -ItemType Directory -Force $runDir | Out-Null
+    $runDir = Initialize-EvalRunDir -RunDir $runDir -InputFolder $corpusDir -RepoRoot $repoRoot
 
     $env:DUPESIFT_DATA_DIR = $runDir
     $env:DUPESIFT_HOST = '127.0.0.1'
@@ -127,6 +126,8 @@ function Run-GridPoint([int]$budget, [int]$runIdx) {
             $queued = $p.pending + $p.running + $p.partial_pending + $p.partial_running
             $busy = $p.folder_scanning -or $queued -gt 0 -or $e.matching
             if ($p.done -ge 140 -and -not $busy) {
+                # The wall time ends at the first idle check, not after the confirmation polls.
+                if ($stable -eq 0) { $idleMs = $sw.ElapsedMilliseconds }
                 $stable++
             } else {
                 $stable = 0
@@ -136,7 +137,7 @@ function Run-GridPoint([int]$budget, [int]$runIdx) {
         }
         $sw.Stop()
 
-        $wallSec = [math]::Round($sw.ElapsedMilliseconds / 1000.0, 2)
+        $wallSec = [math]::Round($idleMs / 1000.0, 2)
         $filesPerSec = [math]::Round(140.0 / $wallSec, 2)
         $parentCpuMs = [math]::Round((Get-ProcessCpuMs $proc) - $parentCpuStart, 1)
         Stop-Job $cpuSampler

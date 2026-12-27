@@ -23,8 +23,6 @@
 use dupesift_core::types::FileId;
 use dupesift_fingerprint::hamming_distance;
 use dupesift_fingerprint::tier2::SceneHash;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 
 use crate::audio::AudioEvidence;
 use crate::learned::dot_i8;
@@ -76,42 +74,6 @@ const MIN_BUCKET_VOTES: usize = 3;
 /// Vote tolerance in buckets (`MATCH_TOLERANCE_MS` / 1 s), as the research and the partial path.
 const VOTE_SPREAD: i64 = 2;
 const BUCKET_MS: i64 = 1_000;
-static ALIGN_VOTING_COSINE_NS: AtomicU64 = AtomicU64::new(0);
-static ALIGN_VOTE_MAP_NS: AtomicU64 = AtomicU64::new(0);
-static ALIGN_MATCHED_PAIRS_NS: AtomicU64 = AtomicU64::new(0);
-
-/// Cumulative sub-spans measured inside learned temporal alignment.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct AlignTiming {
-    pub voting_cosine_ns: u64,
-    pub vote_map_ns: u64,
-    pub matched_pairs_ns: u64,
-}
-
-fn add_elapsed(total: &AtomicU64, started: Instant) {
-    total.fetch_add(
-        u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),
-        Ordering::Relaxed,
-    );
-}
-
-/// Resets process-wide learned alignment timing counters.
-pub fn reset_align_timing() {
-    ALIGN_VOTING_COSINE_NS.store(0, Ordering::Relaxed);
-    ALIGN_VOTE_MAP_NS.store(0, Ordering::Relaxed);
-    ALIGN_MATCHED_PAIRS_NS.store(0, Ordering::Relaxed);
-}
-
-/// Reads cumulative process-wide learned alignment timing counters.
-#[must_use]
-pub fn align_timing() -> AlignTiming {
-    AlignTiming {
-        voting_cosine_ns: ALIGN_VOTING_COSINE_NS.load(Ordering::Relaxed),
-        vote_map_ns: ALIGN_VOTE_MAP_NS.load(Ordering::Relaxed),
-        matched_pairs_ns: ALIGN_MATCHED_PAIRS_NS.load(Ordering::Relaxed),
-    }
-}
-
 /// One file's learned samples: `dims` int8 values per sample, value = int8 * the sample's scale.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LearnedSequence {
@@ -217,9 +179,13 @@ impl LearnedSequence {
     /// Identical neighbours give a zero row, which never matches.
     #[must_use]
     pub fn differences(&self) -> Self {
-        let rows: Vec<Vec<f32>> = (1..self.len())
+        self.differences_at(1)
+    }
+
+    pub(crate) fn differences_at(&self, step: usize) -> Self {
+        let rows: Vec<Vec<f32>> = (step..self.len())
             .map(|t| {
-                let (prev, next) = (self.row_f32(t - 1), self.row_f32(t));
+                let (prev, next) = (self.row_f32(t - step), self.row_f32(t));
                 let diff: Vec<f32> = next.iter().zip(&prev).map(|(n, p)| n - p).collect();
                 let norm = diff.iter().map(|x| x * x).sum::<f32>().sqrt() + 1e-7;
                 diff.into_iter().map(|x| x / norm).collect()
@@ -299,6 +265,18 @@ impl LearnedSequence {
         let first = phashes.iter().position(|&h| !is_uninformative_phash(h))?;
         let last = phashes.iter().rposition(|&h| !is_uninformative_phash(h))?;
         Some((first, last))
+    }
+
+    /// A long, unchanged lead-in that dominates a short clip, followed by
+    /// at least ten seconds of body (eleven samples at one-second spacing).
+    pub(crate) fn static_leader_len(&self) -> Option<usize> {
+        if self.len() > 120 {
+            return None;
+        }
+        let hashes = self.phashes.as_ref()?;
+        let first = hashes.first()?;
+        let n = hashes.iter().take_while(|h| *h == first).count();
+        (n >= 30 && n > self.len() / 2 && self.len() - n >= 11).then_some(n)
     }
 
     fn duration_ms(&self) -> u64 {
@@ -543,7 +521,6 @@ fn offset_votes(table: &SimilarityTable, clip_grid: &[SceneHash]) -> (i64, Vec<u
     let max_bucket = i64::try_from(table.source_len).unwrap_or(i64::MAX) - 1 + VOTE_SPREAD;
     let count = usize::try_from(max_bucket - min_bucket + 1).unwrap_or(usize::MAX);
     let mut votes = vec![0; count];
-    let vote_started = Instant::now();
     for (i, clip_sample) in clip_grid.iter().enumerate() {
         if clip_sample.phash == 0 {
             continue;
@@ -559,7 +536,6 @@ fn offset_votes(table: &SimilarityTable, clip_grid: &[SceneHash]) -> (i64, Vec<u
             }
         }
     }
-    add_elapsed(&ALIGN_VOTE_MAP_NS, vote_started);
     (min_bucket, votes)
 }
 
@@ -604,9 +580,7 @@ fn align(
     };
     let clip_grid = clip.grid();
     let source_grid = source.grid();
-    let cosine_started = Instant::now();
     let similarity = SimilarityTable::build(&matcher, &clip_grid, &source_grid, offset_hint_ms);
-    add_elapsed(&ALIGN_VOTING_COSINE_NS, cosine_started);
     let cached_matcher = CachedMatcher {
         matcher: &matcher,
         table: &similarity,
@@ -660,7 +634,6 @@ fn align(
         return None;
     }
     let matched_pairs = |offset: i64| -> Vec<(usize, usize)> {
-        let started = Instant::now();
         let mut pairs = Vec::new();
         verify_alignment_with(
             &clip_grid,
@@ -671,7 +644,6 @@ fn align(
             &cached_matcher,
             |p, j| pairs.push((p, j)),
         );
-        add_elapsed(&ALIGN_MATCHED_PAIRS_NS, started);
         pairs
     };
     let best = accept_pair_on_grid(&clip_grid, &verified, params, true, |offset| {

@@ -171,13 +171,6 @@ export interface DataSource {
 
   clusterReclaimableBytes(): Promise<number>;
 
-  deleteFiles(
-    groupId: number,
-    fileIds: readonly number[],
-    mode: DeleteMode,
-    confirmBest?: boolean,
-  ): Promise<DeleteOutcome>;
-
   bulkDeleteFiles(
     requests: readonly DeleteBatchRequest[],
     mode: DeleteMode,

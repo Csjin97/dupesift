@@ -541,21 +541,6 @@ export class RpcDataSource implements DataSource {
     return stats.reclaimable_bytes;
   }
 
-  async deleteFiles(
-    groupId: number,
-    fileIds: readonly number[],
-    mode: DeleteMode,
-    confirmBest = false,
-  ): Promise<DeleteOutcome> {
-    const raw = await invokeSafe("delete_files", {
-      groupId,
-      fileIds: [...fileIds],
-      mode,
-      confirmBest,
-    });
-    return toDeleteOutcome(validateDeleteResult("delete_files", raw));
-  }
-
   async bulkDeleteFiles(
     requests: readonly DeleteBatchRequest[],
     mode: DeleteMode,

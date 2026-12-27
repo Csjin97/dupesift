@@ -108,6 +108,34 @@ pub struct EventSink {
     pub loss: Arc<WatchLoss>,
 }
 
+pub(crate) const WAKE_INFO: &str = "dupesift-wake";
+
+#[derive(Debug, Default)]
+pub(crate) struct WatchWake(Mutex<std::sync::Weak<EventSink>>);
+
+impl WatchWake {
+    pub(crate) fn register(&self, sink: &Arc<EventSink>) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::downgrade(sink);
+    }
+
+    pub(crate) fn notify(&self) {
+        if let Some(sink) = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .upgrade()
+        {
+            // A full inbox already wakes the receiver. Control signals never imply file loss.
+            let _ = sink
+                .tx
+                .try_send(Ok(Event::new(notify::EventKind::Other).set_info(WAKE_INFO)));
+        }
+    }
+}
+
 impl EventSink {
     #[must_use]
     pub fn channel(capacity: usize) -> (Self, Receiver<notify::Result<Event>>) {

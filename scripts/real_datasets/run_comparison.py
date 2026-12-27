@@ -55,7 +55,9 @@ def load_run(run_dir, expected_videos):
         raise ValueError('Product run file set differs from requested dataset')
     if any(count for status, count in statuses.items() if status not in ('DONE', 'COMPLETED')):
         raise ValueError(f'Product run has unfinished/failed tasks: {statuses}')
-    wall = metrics['elapsed_to_observed_idle_seconds']
+    # Runs since 2026-12-26 record the first idle poll (no confirmation tail); older runs only
+    # have the observed-idle time, which includes a 10-15 s tail.
+    wall = metrics.get('elapsed_to_idle_seconds') or metrics['elapsed_to_observed_idle_seconds']
     if wall <= 0:
         raise ValueError('Missing positive cold-scan wall time')
     wal = Path(str(db) + '-wal')

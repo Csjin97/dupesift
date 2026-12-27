@@ -500,6 +500,47 @@ fn v003_database_promotes_to_v004_with_empty_redownload_keeps() {
     assert_eq!(count("SELECT COUNT(*) FROM pragma_foreign_key_check"), 0);
 }
 
+/// A v004 database (released in v0.6.8) promotes to v005: audio fingerprints stored before the
+/// AUD2 tagged format are cleared once (they were cleared on every start before), AUD2 rows stay.
+#[test]
+fn v004_database_promotes_to_v005_clearing_untagged_audio() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("v004.db");
+    {
+        let mut conn = rusqlite::Connection::open(&path).expect("open raw");
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        dupesift_db::test_support::run_migrations_set(&mut conn, &MIGRATIONS[..4]).expect("v004");
+        conn.execute_batch(
+            "INSERT INTO files(path,path_key,size_bytes,mtime_ns,first_seen_at,last_seen_at,content_hash) \
+                VALUES('/synthetic/a.mp4','/synthetic/a.mp4',100,1,1,1,zeroblob(32)), \
+                      ('/synthetic/b.mp4','/synthetic/b.mp4',100,1,1,1,zeroblob(32)), \
+                      ('/synthetic/c.mp4','/synthetic/c.mp4',100,1,1,1,zeroblob(32)); \
+             INSERT INTO fingerprint_signals(file_id,edge_hash,center_crop_phash,audio_fingerprint) \
+                VALUES(1,0,0,x'4155443201'),(2,0,0,x'01020304'),(3,0,0,NULL);",
+        )
+        .expect("seed v004 rows");
+    }
+
+    let db = open_file(&path).expect("promote to latest");
+    assert_eq!(db.schema_version().unwrap(), LATEST_VERSION);
+    let audio = |id: i64| -> Option<Vec<u8>> {
+        db.conn()
+            .query_row(
+                "SELECT audio_fingerprint FROM fingerprint_signals WHERE file_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(
+        audio(1).as_deref(),
+        Some(&b"AUD2\x01"[..]),
+        "tagged audio kept"
+    );
+    assert_eq!(audio(2), None, "untagged audio cleared");
+    assert_eq!(audio(3), None);
+}
+
 #[test]
 fn migrations_apply_in_a_single_transaction() {
     use dupesift_db::test_support::run_failing_migration;

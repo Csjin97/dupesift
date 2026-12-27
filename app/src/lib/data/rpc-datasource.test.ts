@@ -359,82 +359,6 @@ describe("RpcDataSource.fetchThumbnail binary path (BND-01)", () => {
   });
 });
 
-describe("RpcDataSource.deleteFiles", () => {
-  it("maps the wire DeleteResult and forwards mode + confirmBest", async () => {
-    invokeSafe.mockResolvedValueOnce({
-      ok: true,
-      removed_file_ids: [2, 3],
-      reclaimed_bytes: 700,
-      detail: "2개 파일을 휴지통으로 이동했습니다.",
-    });
-    const ds = new RpcDataSource();
-    const out = await ds.deleteFiles(1, [2, 3], "trash", false);
-    expect(out).toEqual({
-      ok: true,
-      removedFileIds: [2, 3],
-      reclaimedBytes: 700,
-      detail: "2개 파일을 휴지통으로 이동했습니다.",
-      rejectCode: null,
-    });
-    expect(invokeSafe).toHaveBeenCalledWith("delete_files", {
-      groupId: 1,
-      fileIds: [2, 3],
-      mode: "trash",
-      confirmBest: false,
-    });
-  });
-
-  it("forwards reject_code from a guard rejection (v12+)", async () => {
-    invokeSafe.mockResolvedValueOnce({
-      ok: false,
-      removed_file_ids: [],
-      reclaimed_bytes: 0,
-      detail: "",
-      reject_code: "BEST_UNCONFIRMED",
-    });
-    const ds = new RpcDataSource();
-    const out = await ds.deleteFiles(1, [1], "trash", false);
-    expect(out.ok).toBe(false);
-    expect(out.rejectCode).toBe("BEST_UNCONFIRMED");
-  });
-
-  it("passes permanent mode and the best-copy acknowledgement through", async () => {
-    invokeSafe.mockResolvedValueOnce({
-      ok: false,
-      removed_file_ids: [],
-      reclaimed_bytes: 0,
-      detail: "거부됨",
-    });
-    const ds = new RpcDataSource();
-    const out = await ds.deleteFiles(9, [1], "permanent", true);
-    expect(out.ok).toBe(false);
-    expect(out.removedFileIds).toEqual([]);
-    expect(invokeSafe).toHaveBeenCalledWith("delete_files", {
-      groupId: 9,
-      fileIds: [1],
-      mode: "permanent",
-      confirmBest: true,
-    });
-  });
-
-  it("defaults confirmBest to false when omitted", async () => {
-    invokeSafe.mockResolvedValueOnce({
-      ok: true,
-      removed_file_ids: [2],
-      reclaimed_bytes: 10,
-      detail: "",
-    });
-    const ds = new RpcDataSource();
-    await ds.deleteFiles(1, [2], "trash");
-    expect(invokeSafe).toHaveBeenCalledWith("delete_files", {
-      groupId: 1,
-      fileIds: [2],
-      mode: "trash",
-      confirmBest: false,
-    });
-  });
-});
-
 describe("RpcDataSource.bulkDeleteFiles", () => {
   it("sends one bounded-worker command and maps every group result", async () => {
     invokeSafe.mockResolvedValueOnce([
@@ -728,14 +652,10 @@ describe("RpcDataSource.crossGroupConflicts", () => {
 });
 
 describe("RpcDataSource link replacement", () => {
-  it.each(["hard_link", "symbolic_link"] as const)("forwards %s in single and bulk requests", async (mode) => {
+  it.each(["hard_link", "symbolic_link"] as const)("forwards %s in bulk delete requests", async (mode) => {
     const result = { ok: true, removed_file_ids: [2], reclaimed_bytes: 0, detail: "" };
-    invokeSafe.mockResolvedValueOnce(result).mockResolvedValueOnce([result]);
+    invokeSafe.mockResolvedValueOnce([result]);
     const ds = new RpcDataSource();
-    await ds.deleteFiles(1, [2], mode, true);
-    expect(invokeSafe).toHaveBeenLastCalledWith("delete_files", {
-      groupId: 1, fileIds: [2], mode, confirmBest: true,
-    });
     await ds.bulkDeleteFiles([{ groupId: 1, fileIds: [2], confirmBest: true }], mode);
     expect(invokeSafe).toHaveBeenLastCalledWith("bulk_delete_files", {
       groupRequests: [{ group_id: 1, file_ids: [2], confirm_best: true }], mode,

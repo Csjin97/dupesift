@@ -136,7 +136,7 @@ pub fn open_runtime(path: &Path, role: ConnectionRole) -> Result<Database> {
     })
 }
 
-fn matching_revision(conn: &Connection) -> Result<i64> {
+pub(crate) fn matching_revision(conn: &Connection) -> Result<i64> {
     conn.query_row(
         "SELECT revision FROM matching_revision WHERE id=1",
         [],

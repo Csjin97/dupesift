@@ -12,7 +12,7 @@ pub(super) enum PartialBuildOutcome {
     Skipped(&'static str),
 }
 
-/// 부분 지문 builder. 막대 범위는 파일 단위로 정한다(`BorderTracker`).
+/// 부분 지문 builder. 단독·공유 디코드 모두 같은 구간별 좌우 여백 추적기를 쓴다.
 #[derive(Default)]
 pub(super) struct PartialBuilder {
     pub(super) builder: Tier2Builder,

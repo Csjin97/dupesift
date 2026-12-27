@@ -37,7 +37,9 @@ dupesift의 남은 작업만 둔다(2026-12-22 정리). 끝난 일과 수치는 
 
 ### 2. 혼합 화면비 모음집 recall
 
-[tech-debt](tech-debt.md) "혼합 화면비 모음집 속 필러박스 클립". 제품의 파일 단위 `BorderTracker`로는 `partial_reframe_e2e` 두 테스트가 실패했다. 합성 코퍼스에 혼합 화면비 모음집을 넣어 제품 경로의 놓침을 먼저 재고, 맞으면 구간별 막대 판정을 설계한다(지문 계산이 바뀌면 `FORMAT_VERSION` 상향 승인).
+2026-12-26 완료. 부분 지문은 화면 높이를 채우는 4:3 이하 영상의 중앙 좌우 여백이 세 표본 연속 일치하면 구간을 전환한다. 사방 여백이나 더 넓은 장면까지 전환하면 VCSL 한 쌍이 누락됐다(`2380583b`). 버전 7에서 Clip 14/16이었고, 버전 8은 어두운 영상의 중앙 폭에서 맨 위·아래 행의 밝기 실효값을 재검사한다. 이전 지문은 재구축이 필요하다.
+
+`dark-mixed-aspect-af9fb55f`(정밀 끔)에서 오탐 0, Dup 4/4, Clip 16/16(세로 8/8, 4:3 4/4, 16:9 4/4). 정밀 켠 normal·hard·VCSL·FIVR도 오탐 0이며 버전 7 기준 `rem-*-6743954b`의 기존 연결이 모두 유지됐다.
 
 측정(2026-12-24, `c2d2e45c`, `eval_corpus --mixed-aspect`, local map `mixed_aspect`, run `ma-base-c2d2e45c`, 정밀 끔): 오탐 0, Dup 4/4, Clip 9/16. 가운데 필러박스 세로 클립은 세로 원본·박스 사본 모두 6/8을 놓쳤다(4편 중 3편). 가운데 필러박스 4:3 클립은 1/4, 같은 모음집의 16:9 대조 구간은 4/4를 잡았다. 수정 채택 기준은 이 run 대비 Clip 증가와 오탐 0이다.
 
@@ -48,7 +50,10 @@ dupesift의 남은 작업만 둔다(2026-12-22 정리). 끝난 일과 수치는 
 Small 224 pilot 완료(2026-12-25, RTX 5070 Ti, `scripts/distill/run_training_pc.ps1`, 결과는 origin 브랜치 `pilot-small-224-20261225`):
 - 발산·메모리 문제 없음. batch 256까지 들어가고, 5 epoch 학습에 636초 걸렸다.
 - DISC21 교사 코사인 평균 0.460. 제품 Medium 256(30 epoch)은 0.613이다.
-- pilot 모델은 제품 평가에 쓰지 않는다. 다음은 `-Preset full` 본 학습이다.
+- pilot 모델은 제품 평가에 쓰지 않는다.
+- Small 224 본 학습(125k장·30 epoch, 2026-12-25)은 기각: 오탐 증가·같은 오탐에서 recall 손실([rejected-attempts](rejected-attempts.md)). 다음은 Medium 256 본 학습(`-Preset full -Backbone medium -InputSize 256`).
+- Medium 224 Cosine LR + EMA(2026-12-26)도 기각: hard 오탐 0 → 12, 같은 오탐에서 VCSL recall 손실. 1.5~1.9배 빠름. 다음은 같은 레시피(cosine·warmup·EMA 0.999)로 Medium 256 본 학습.
+- Medium 256 Cosine LR + EMA(2026-12-27)도 기각: 오탐 normal 0 → 3, hard 0 → 1, 같은 오탐에서 VCSL recall 139 → 130. DISC21 교사 코사인 +0.048이 제품 판정으로 이어지지 않으므로, 새 학습 전에 DISC21 대신 제품 판정과 맞는 학습 지표(예: VCSL·hard 쌍 판정)부터 정한다.
 
 - 1단계 CPU 실측(모델만, ms/frame): 제품 Medium 256 10.87, Medium 224 8.36, Small 256 2.69, **Small 224 1.92(5.66배)**. 처음 검사 절감 상한(추정): Small 224 8.9~19.7%.
 - 다음: Small 224 pilot(50k, 5 epoch)으로 발산·메모리 확인 → `train.py --preset full --max-images 125000 --epochs 30 --device cuda --batch-size 64 --seed 20261124 --backbone <후보> --input-size <후보>`와 Medium 256 대조군. 학습 데이터·교사 캐시·누출 필터는 [scripts/distill/README.md](../scripts/distill/README.md).

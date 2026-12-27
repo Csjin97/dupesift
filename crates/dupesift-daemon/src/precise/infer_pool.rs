@@ -666,14 +666,30 @@ enum GpuProbe {
     Running {
         path: PathBuf,
         slot: GpuProbeSlot,
-        is_retry: bool,
+        retry_delay: Duration,
     },
     Done {
         path: PathBuf,
         result: std::result::Result<(), String>,
         /// Set for a check that never reached a verdict; the check runs again after it.
-        retry_at: Option<Instant>,
+        retry: Option<(Instant, Duration)>,
     },
+}
+
+/// Retry schedule for a GPU check that never reached a verdict (timeout or failed start): the
+/// last step repeats, so a GPU that comes back is picked up within ten minutes.
+const PROBE_RETRY_SECS: [u64; 3] = [30, 120, 600];
+
+fn next_probe_delay(previous: Option<(Instant, Duration)>) -> Duration {
+    let next = previous.map_or(0, |(_, delay)| {
+        PROBE_RETRY_SECS
+            .iter()
+            .position(|&secs| secs == delay.as_secs())
+            .map_or(PROBE_RETRY_SECS.len() - 1, |i| {
+                (i + 1).min(PROBE_RETRY_SECS.len() - 1)
+            })
+    });
+    Duration::from_secs(PROBE_RETRY_SECS[next])
 }
 
 #[derive(Default)]
@@ -711,7 +727,7 @@ impl PoolState {
         self.gpu_probe = GpuProbe::Done {
             path: model.to_owned(),
             result: Err(reason.into()),
-            retry_at: None,
+            retry: None,
         };
         if let Some(ctrl) = throttle {
             ctrl.set_gpu_inference_fallback(Some(reason.into()));
@@ -1006,7 +1022,7 @@ impl LearnedInferencePool {
         if let GpuProbe::Running {
             path,
             slot,
-            is_retry,
+            retry_delay,
         } = &state.gpu_probe
         {
             let Some(result) = slot.lock().unwrap_or_else(PoisonError::into_inner).take() else {
@@ -1014,24 +1030,24 @@ impl LearnedInferencePool {
             };
             let path = path.clone();
             // The check thread already logged the verdict and published it to status.
-            let retry_at = match &result {
+            let retry = match &result {
                 Ok(()) => None,
-                Err(failure) => {
-                    (failure.transient && !is_retry).then(|| Instant::now() + UNAVAILABLE_RETRY)
-                }
+                Err(failure) => failure
+                    .transient
+                    .then(|| (Instant::now() + *retry_delay, *retry_delay)),
             };
             state.gpu_probe = GpuProbe::Done {
                 path,
                 result: result.map_err(|failure| failure.reason),
-                retry_at,
+                retry,
             };
         }
         match &state.gpu_probe {
             GpuProbe::Done {
                 path,
                 result,
-                retry_at,
-            } if path == model_path && retry_at.is_none_or(|at| Instant::now() < at) => {
+                retry,
+            } if path == model_path && retry.is_none_or(|(at, _)| Instant::now() < at) => {
                 if let Some(ctrl) = throttle {
                     ctrl.set_gpu_inference_fallback(result.as_ref().err().cloned());
                 }
@@ -1051,8 +1067,10 @@ impl LearnedInferencePool {
         throttle: Option<&ThrottleControl>,
     ) {
         let probe = Self::gpu_probe_runner(self);
-        let is_retry =
-            matches!(&state.gpu_probe, GpuProbe::Done { path, .. } if path == model_path);
+        let retry_delay = next_probe_delay(match &state.gpu_probe {
+            GpuProbe::Done { path, retry, .. } if path == model_path => *retry,
+            _ => None,
+        });
         let shutdown = self
             .shutdown
             .lock()
@@ -1097,7 +1115,7 @@ impl LearnedInferencePool {
                 GpuProbe::Running {
                     path,
                     slot,
-                    is_retry,
+                    retry_delay,
                 }
             }
             Err(error) => {
@@ -1108,7 +1126,7 @@ impl LearnedInferencePool {
                 GpuProbe::Done {
                     path,
                     result: Err(reason),
-                    retry_at: (!is_retry).then(|| Instant::now() + UNAVAILABLE_RETRY),
+                    retry: Some((Instant::now() + retry_delay, retry_delay)),
                 }
             }
         };
@@ -1137,7 +1155,7 @@ impl LearnedInferencePool {
             state.gpu_probe = GpuProbe::Done {
                 path,
                 result: Err(reason.clone()),
-                retry_at: None,
+                retry: None,
             };
             if already_on_cpu {
                 return;
@@ -3126,7 +3144,13 @@ mod tests {
 
         // Cooldown elapsed: the check runs again and its pass switches sessions to the GPU.
         match &mut pool.state.lock().unwrap().gpu_probe {
-            GpuProbe::Done { retry_at, .. } => *retry_at = Some(Instant::now()),
+            GpuProbe::Done {
+                retry: Some((at, delay)),
+                ..
+            } => {
+                assert_eq!(*delay, Duration::from_secs(30));
+                *at = Instant::now();
+            }
             _ => panic!("expected a finished GPU check"),
         }
         assert!(matches!(
@@ -3144,10 +3168,22 @@ mod tests {
             throttle.gpu_inference_fallback_reason().is_none(),
             retry_passes
         );
-        assert!(matches!(
-            pool.state.lock().unwrap().gpu_probe,
-            GpuProbe::Done { retry_at: None, .. }
-        ));
+        let state = pool.state.lock().unwrap();
+        let GpuProbe::Done { retry, .. } = &state.gpu_probe else {
+            panic!("expected a finished retry");
+        };
+        assert_eq!(
+            retry.map(|(_, delay)| delay.as_secs()),
+            (!retry_passes).then_some(120)
+        );
+        assert_eq!(
+            next_probe_delay(*retry).as_secs(),
+            if retry_passes { 30 } else { 600 }
+        );
+        assert_eq!(
+            next_probe_delay(Some((Instant::now(), Duration::from_secs(600)))).as_secs(),
+            600
+        );
     }
 
     #[test]

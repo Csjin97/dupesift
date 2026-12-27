@@ -1273,29 +1273,6 @@ impl ServerState {
                     self.dispatch(Request::Action(action)).await,
                 ))
             }
-            "delete_files" => {
-                let group_id: i64 = get_i64(payload, "group_id", "groupId").unwrap_or(0);
-                let file_ids: Vec<i64> =
-                    get_vec(payload, "file_ids", "fileIds").unwrap_or_default();
-                let mode = match parse_delete_mode(payload) {
-                    Ok(mode) => mode,
-                    Err(error) => return bad_request("INVALID_DELETE_MODE", error),
-                };
-                let confirm_best =
-                    get_bool(payload, "confirm_best", "confirmBest").unwrap_or(false);
-                let req = DeleteRequest {
-                    group_id,
-                    file_ids,
-                    confirm_best,
-                };
-                let action = match delete_action_for_mode(mode) {
-                    Ok(make_action) => make_action(req),
-                    Err(error) => return bad_request("INVALID_DELETE_MODE", error),
-                };
-                Some(
-                    handle_single!(self.dispatch(Request::Action(action)).await, IpcResponse::Delete(res) => res),
-                )
-            }
             "bulk_delete_files" => {
                 let group_requests: Vec<DeleteRequest> =
                     get_vec(payload, "group_requests", "groupRequests").unwrap_or_default();
@@ -2309,20 +2286,12 @@ mod tests {
             None,
             std::path::PathBuf::from("/synthetic"),
         );
-        for command in ["delete_files", "bulk_delete_files"] {
-            for mode in ["typo", ""] {
-                let response = state.handle_action(command, &serde_json::json!({
-                    "mode": mode,
-                    "groupId": 42,
-                    "fileIds": [7],
-                    "groupRequests": [{ "group_id": 42, "file_ids": [7], "confirm_best": false }]
-                })).await.unwrap();
-                assert_eq!(
-                    response.status(),
-                    StatusCode::BAD_REQUEST,
-                    "{command}: {mode}"
-                );
-            }
+        for mode in ["typo", ""] {
+            let response = state.handle_action("bulk_delete_files", &serde_json::json!({
+                "mode": mode,
+                "groupRequests": [{ "group_id": 42, "file_ids": [7], "confirm_best": false }]
+            })).await.unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{mode}");
         }
     }
 

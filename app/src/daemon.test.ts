@@ -60,7 +60,7 @@ describe("gateCommand — the protocol-version hard gate", () => {
 
   it("stays open for a compatible daemon", () => {
     expect(gateCommand("list_clusters", compatible)).toBeNull();
-    expect(gateCommand("delete_files", compatible)).toBeNull();
+    expect(gateCommand("bulk_delete_files", compatible)).toBeNull();
   });
 
   it("stays open while the daemon is offline or not yet pinged", () => {
@@ -74,7 +74,7 @@ describe("gateCommand — the protocol-version hard gate", () => {
       "cluster_stats",
       "partial_overlaps",
       "daemon_progress",
-      "delete_files",
+      "bulk_delete_files",
       "get_settings",
       "set_settings",
       "rescan_directory",

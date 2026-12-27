@@ -123,6 +123,42 @@ impl<'a> SimilarityEdgesRepo<'a> {
         Ok(rows)
     }
 
+    /// Visit at most one page of physical rows, including unrelated groups. No global sort.
+    pub fn partial_page(
+        &self,
+        after: i64,
+        limit: u32,
+        mut visit: impl FnMut(SimilarityEdge, usize, usize),
+    ) -> Result<Option<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT e.rowid, e.*, g.trust_level = 'POSSIBLE' AND g.origin = 'phash' AS wanted,
+                    a.scene_count AS ca, b.scene_count AS cb
+             FROM similarity_edges e CROSS JOIN duplicate_groups g
+             LEFT JOIN partial_index_files a ON a.file_id = e.file_a
+             LEFT JOIN partial_index_files b ON b.file_id = e.file_b
+             WHERE e.rowid > ?1 AND g.id = e.group_id ORDER BY e.rowid LIMIT ?2",
+            )
+            .map_err(map_err)?;
+        let mut rows = stmt.query(params![after, limit]).map_err(map_err)?;
+        let mut last = None;
+        while let Some(row) = rows.next().map_err(map_err)? {
+            last = Some(row.get(0).map_err(map_err)?);
+            if row.get::<_, bool>("wanted").map_err(map_err)?
+                && let Some(a) = row.get::<_, Option<i64>>("ca").map_err(map_err)?
+                && let Some(b) = row.get::<_, Option<i64>>("cb").map_err(map_err)?
+            {
+                visit(
+                    row_to_edge(row).map_err(map_err)?,
+                    i64_to_usize(a),
+                    i64_to_usize(b),
+                );
+            }
+        }
+        Ok(last)
+    }
+
     pub fn list_transitive_for_files(
         &self,
         trust: TrustLevel,

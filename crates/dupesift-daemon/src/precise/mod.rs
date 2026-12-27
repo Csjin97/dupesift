@@ -186,9 +186,27 @@ pub fn process_audio_file(
     )
 }
 
-/// Probes FFmpeg Chromaprint support and resolves the active `model_id` onto `throttle` at
-/// server startup.
-pub fn init_runtime_metadata(bins: &FfmpegBinaries, throttle: &ThrottleControl) {
+/// What startup learns about the learned-analysis runtime: blocking (an FFmpeg muxer probe and
+/// a manifest read), so the server runs it beside the database open and applies it afterwards.
+#[derive(Debug, Clone)]
+pub struct RuntimeMetadata {
+    audio_available: bool,
+    model_id: Option<String>,
+}
+
+impl RuntimeMetadata {
+    /// Publishes the probe result to the throttle control.
+    pub fn apply(self, throttle: &ThrottleControl) {
+        throttle.set_precise_audio_available(self.audio_available);
+        if let Some(model_id) = self.model_id {
+            throttle.set_precise_model_id(model_id);
+        }
+    }
+}
+
+/// Probes FFmpeg Chromaprint support and resolves the model manifest (blocking).
+#[must_use]
+pub fn probe_runtime_metadata(bins: &FfmpegBinaries) -> RuntimeMetadata {
     let audio_available = match audio::chromaprint_available(bins) {
         Ok(true) => {
             tracing::info!("learned analysis audio route available (FFmpeg Chromaprint)");
@@ -205,12 +223,16 @@ pub fn init_runtime_metadata(bins: &FfmpegBinaries, throttle: &ThrottleControl) 
             false
         }
     };
-    throttle.set_precise_audio_available(audio_available);
-    match ModelManifest::resolve() {
-        Ok(resolved) => throttle.set_precise_model_id(resolved.manifest.model_id),
+    let model_id = match ModelManifest::resolve() {
+        Ok(resolved) => Some(resolved.manifest.model_id),
         Err(error) => {
             tracing::warn!(%error, "learned analysis model manifest invalid at startup");
+            None
         }
+    };
+    RuntimeMetadata {
+        audio_available,
+        model_id,
     }
 }
 

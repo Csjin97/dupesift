@@ -24,9 +24,11 @@ pub const MAGIC: [u8; 4] = *b"DPSF";
 /// fractional-fps / B-frame-boundary Tier-2 timestamps reflect true decoded frame PTS.
 /// 5: optional PIP5 motion trailer after partial crop and mirror views.
 /// 6: lossless PIP6 variable-width blocks or a length-tagged raw fallback.
+/// 7: partial fingerprints track stable side bars within compilations. Same payload layout.
+/// 8: recheck dark pillarbox height inside the centered image. Same payload layout.
 /// Foreign magic and future versions are rejected. Older DPSF envelopes remain
 /// readable for tools; active libraries require the explicit profile rebuild gate.
-pub const FORMAT_VERSION: u8 = 6;
+pub const FORMAT_VERSION: u8 = 8;
 
 const CROP_BYTES: usize = std::mem::size_of::<CropHashes>();
 
