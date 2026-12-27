@@ -1,0 +1,911 @@
+[
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "-yLIpMzwawo",
+    "channel": "https://www.youtube.com/@aavofoss6441",
+    "name": "Aavo Foss",
+    "title": "Graphic Takfiri group claims beheading British national David Haines",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "0Yax5XiumjE",
+    "channel": "https://www.youtube.com/@theDoveTV",
+    "name": "theDoveTV",
+    "title": "News Update AM 11-13-15",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "0k8-k4MpWN4",
+    "channel": "https://www.youtube.com/@NewsOn8",
+    "name": "8-News",
+    "title": "Terrorist Video Claims Beheading of 2nd US Journalist",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "3ntL8NIBcL8",
+    "channel": "https://www.youtube.com/@VOADari",
+    "name": "VOA Dari",
+    "title": "Pakistan: 25 dead after attack on a University in northwest (VOA60)",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "4vzpZU6d8sc",
+    "channel": "https://www.youtube.com/@euronewsfr",
+    "name": "euronews (en français)",
+    "title": "Explosions visant le Borussia Dortmund : la piste terroriste écartée",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "53xZFETfN8U",
+    "channel": "https://www.youtube.com/@razyxm5674",
+    "name": "Razyx M",
+    "title": "Explosion in Dortmund! AS Monaco fans show their solidarity. [Razyx]",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "5HACQFjmZ_0",
+    "channel": "https://www.youtube.com/@VOANews",
+    "name": "Voice of America",
+    "title": "British Lawmakers Vote to Join US-led Airstrikes on Islamic State",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "5JiaahOAJj4",
+    "channel": "https://www.youtube.com/@breakingnews9756",
+    "name": "Breaking News",
+    "title": "Islamic State claims beheading of British hostage.",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "6Jvdfh21ayU",
+    "channel": "https://www.youtube.com/@IBTimesUK",
+    "name": "IBTimes UK",
+    "title": "Isis: The Islamic State's first year in 60 seconds",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "7_1FRlXG_bY",
+    "channel": "https://www.youtube.com/@CBSEveningNews",
+    "name": "CBS Evening News",
+    "title": "ISIS releases execution video of British aid worker",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "7jcOkaArQS0",
+    "channel": "https://www.youtube.com/@7NewsDC",
+    "name": "ABC 7 News - WJLA",
+    "title": "British aid worker David Haines beheaded by ISIL",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "81t4pDQwBRU",
+    "channel": "https://www.youtube.com/@Wrath0fKhan",
+    "name": "Wrath0fKhan",
+    "title": "ISLAMIC STATE Appears To EXECUTE British Aid Worker David Haines",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "EKD2v8eUw_A",
+    "channel": "https://www.youtube.com/@worldbreakingnewsify",
+    "name": "24Hrs BreakingNews",
+    "title": "ISIS Extremists Murder British Aid Worker, David Haines",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "G3PtyW8gDnw",
+    "channel": "https://www.youtube.com/@MediaoneTVLive",
+    "name": "MediaoneTV Live",
+    "title": "British aid worker reportedly beheaded by ISIS; video released",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "H8F81VNostM",
+    "channel": "https://www.youtube.com/@euronews",
+    "name": "euronews",
+    "title": "'Pure evil' British aid worker killed by ISIL as Australia deploys military to region",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "HeAgH1hqZMQ",
+    "channel": "https://www.youtube.com/@wsj",
+    "name": "The Wall Street Journal",
+    "title": "Islamic State Video Claims Beheading of British Citizen",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "IKHdoixbDhQ",
+    "channel": "https://www.youtube.com/@euronewshu",
+    "name": "euronews (magyarul)",
+    "title": "A Borussia csapata volt a dortmundi robbantások célpontja",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "ILGmEAR7Gfk",
+    "channel": "https://www.youtube.com/@juliettelambert1160",
+    "name": "Juliette Lambert",
+    "title": "Informations spécial sur l'attaque du bus des joueurs du borussia Dortmund",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "Ih3iClFdy5E",
+    "channel": "https://www.youtube.com/@kyroossm6578",
+    "name": "Kyroos SM",
+    "title": "Monaco fans chanting \"Dortmund\" In the support of the explosion",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "Je4KsB0iro4",
+    "channel": "https://www.youtube.com/@VOANews",
+    "name": "Voice of America",
+    "title": "US Touts Coalition to Fight Islamic State Group",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "Jq-urHODplw",
+    "channel": "https://www.youtube.com/@trtworld",
+    "name": "TRT World",
+    "title": "Dortmund Explosions: Three blasts hit Dortmund football team bus",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "KYThcNMPqtw",
+    "channel": "https://www.youtube.com/@VOAPashto",
+    "name": "VOA Pashto",
+    "title": "Pakistan: 25 dead after attack on a University in the northwest (VOA60)",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "LJtnGADQ9ek",
+    "channel": "https://www.youtube.com/@aajtak",
+    "name": "Aaj Tak",
+    "title": "Vaardat: ISIS plot to carry out random beheadings in Australia (PT-3)",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "NUaRDrYi1sw",
+    "channel": "https://www.youtube.com/@appleiphone3954",
+    "name": "Apple iPhone",
+    "title": "David Haines Islamic State releases new beheading video",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "RLKDEC5Ory0",
+    "channel": "https://www.youtube.com/@josecarrizo7420",
+    "name": "jose carrizo",
+    "title": "British aid worker David Haines beheaded in Islamic State video",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "RNUnUzQv9jI",
+    "channel": "https://www.youtube.com/@mohamednano4173",
+    "name": "Mohamed nano",
+    "title": "Monaco fans cheer  Dortmund!  in support of Borussia Dortmund after bus explosion incident",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "SUPNcAmVCho",
+    "channel": "https://www.youtube.com/@cgtnamerica",
+    "name": "CGTN America",
+    "title": "World reacts to execution of David Haines",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "SuhUqj_Fpy8",
+    "channel": "https://www.youtube.com/@worldbreakingnews200",
+    "name": "Global News Channel",
+    "title": "NEW Video of British hostage released",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "SxcVHjyPPXc",
+    "channel": "https://www.youtube.com/@u2bheavenbound",
+    "name": "u2bheavenbound",
+    "title": "15 September 2014 Breaking News ISIS ISIL surfaced video of British aid David Haines beheaded",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "TvauT_a3Nz4",
+    "channel": "https://www.youtube.com/@dailynews",
+    "name": "New York Daily News",
+    "title": "ISIS Confirms Death of \"Jihadi John\"",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "UN6Jgulj-5A",
+    "channel": "https://www.youtube.com/@wsj",
+    "name": "The Wall Street Journal",
+    "title": "26-Nation Talks Begin on Tackling Islamic State",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "V_QD1cKljf0",
+    "channel": "https://www.youtube.com/@ForYouVideo",
+    "name": "For You Video",
+    "title": "Monaco fans cheer \"Dortmund!\" in support of Borussia Dortmund after bus explosion incident",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "WUM099uqgdQ",
+    "channel": "https://www.youtube.com/@infernomodz1464",
+    "name": "Inferno MoDz",
+    "title": "Anschlag auf Borussia Dortmund Bus! MARC BARTA IM KRANKENHAUS",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "ZN0A_MUymms",
+    "channel": "https://www.youtube.com/@Vietweek",
+    "name": "Thanh Nien News NewsVietnam.org",
+    "title": "GRAPHIC CONTENT Islamic State video purports to show beheading of British hostage David Haines",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "ZOvPZwYz2KM",
+    "channel": "https://www.youtube.com/@arabyfitnessii8369",
+    "name": "Araby Fitness II عربي فتنس",
+    "title": "Explosion near Dortmund team bus ahead of Monaco clash",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "ZlK0GOp0WSY",
+    "channel": "https://www.youtube.com/@AssociatedPress",
+    "name": "Associated Press",
+    "title": "Third Westerner Slain by Islamic State Group",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "dN42Q3mO2JM",
+    "channel": "https://www.youtube.com/@amychannel4859",
+    "name": "Amy Channel",
+    "title": "David Cameron Condemns After David Haines Beheaded by  ISIS",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "dP-63FEm3O0",
+    "channel": "https://www.youtube.com/@ArirangCoKrArirangNEWS",
+    "name": "Arirang News",
+    "title": "U.S.-led coalition against Islamic State forces gaining momentum \n\nIS 격퇴를 위한 미국",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "g_bVKoC1pyc",
+    "channel": "https://www.youtube.com/@AudiovisualTelam",
+    "name": "Télam",
+    "title": "Atacan con explosivos colectivo del Borussia Dortmund en Alemania y hieren a jugador español",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "hO4KdXi1OO4",
+    "channel": "https://www.youtube.com/@wwlp",
+    "name": "WWLP-22News",
+    "title": "Video purports to show British aid worker slain",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "kDhqq5io9tU",
+    "channel": "https://www.youtube.com/@TifoHDTV",
+    "name": "TifoHDTV",
+    "title": "AS Monaco Fans chanting Dortmund after Bomb Attack! (BVB vs. Monaco)",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "lzchvG6fCCM",
+    "channel": "https://www.youtube.com/@U2BheavenboundWarrior",
+    "name": "U2Bheavenbound Warrior",
+    "title": "UK Jihadi John Beheader Islamic State ISIL DAESH Killed USA Drone strike Breaking News NOV 14 2015",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "mOoLY4xmnz8",
+    "channel": "https://www.youtube.com/@TomoNewsUS",
+    "name": "TomoNews US",
+    "title": "Islamic State kills Briton: David Cameron vows to hunt down jihadists after aid worker Haines killed",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "nkjQM4iv27Q",
+    "channel": "https://www.youtube.com/@telegraph",
+    "name": "The Telegraph",
+    "title": "David Haines' widow labels Islamic State militants 'cowards'",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "qTbri5USNLE",
+    "channel": "https://www.youtube.com/@RedCardFootball",
+    "name": "Red Card",
+    "title": "Monaco Fan Cheer Borussia Dortmund Players After Bus Explosion Event ● CL Cup ● 11.4.17 ● HD",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "tSLIqAKbQXg",
+    "channel": "https://www.youtube.com/@ChemsRec",
+    "name": "Chems Eddine REC",
+    "title": "Watch what Monaco fans did after the explosions ( AS Monaco VS Borussia Dortmund 2017)",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "u2lzqESQ5ok",
+    "channel": "https://www.youtube.com/@latestworldnews4682",
+    "name": "Latest World News",
+    "title": "David Haines Beheading: Family of British hostage appeal to ISIS to Stop David Haines Execution",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "uTlX93xJG0A",
+    "channel": "https://www.youtube.com/@LaNaci%C3%B3nParaguay-h1w",
+    "name": "La Nación Paraguay",
+    "title": "Atacan autobus del Borussia Dortmund y suspenden el partido ante el Mónaco.",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "vbd7CdNyOdc",
+    "channel": "https://www.youtube.com/@theworldsnews3839",
+    "name": "the world's news",
+    "title": "AS Monaco Fans Sign Dortmund Dortmund   Borussia Dortmund vs AS Monaco 11042017",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "xE5y8vnY4is",
+    "channel": "https://www.youtube.com/@euronews",
+    "name": "euronews",
+    "title": "British hostage David Haines executed by ISIL",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "xrNo4Rp7LO8",
+    "channel": "https://www.youtube.com/@worldbreakingnews200",
+    "name": "Global News Channel",
+    "title": "David Haines: PM says Britain will 'hunt down' IS killers",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "yiwyJUFKYck",
+    "channel": "https://www.youtube.com/@ameliajulie4755",
+    "name": "Amelia Julie",
+    "title": "Islamic State releases new beheading video",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "ylOJubtRju8",
+    "channel": "https://www.youtube.com/@nhatvan2112",
+    "name": "NHAT VAN",
+    "title": "ISIS claims execution of UK hostage David Haines   YouTube",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "zicwuw2Di3k",
+    "channel": "https://www.youtube.com/@GSKStarfighter",
+    "name": "GSKStarfighter",
+    "title": "AS Monaco Fans Chant \"Dortmund\" 11.04.2017",
+    "status": "exclude"
+  },
+  {
+    "corpus": "fivr",
+    "platform_or_kind": "youtube",
+    "source_id": "zjG2VnVQc58",
+    "channel": "https://www.youtube.com/@UltrasChannelWorld",
+    "name": "U.C.W.",
+    "title": "Monaco fans showing their support to dortmund",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "bilibili",
+    "source_id": "BV11t41177Ca",
+    "channel": "2218393",
+    "name": "短跑少年No1",
+    "title": "【排行榜】世界最快的200米国家记录排行，中国终于上榜！（截至2019）",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "bilibili",
+    "source_id": "BV1Ab411U7NV",
+    "channel": "397454697",
+    "name": "八卦娱乐日爆",
+    "title": "《流浪地球》被新闻联播点名表扬,郭帆：在孩子心中埋下科学种子",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "bilibili",
+    "source_id": "BV1E7411E7pG",
+    "channel": "484048582",
+    "name": "小良剪辑",
+    "title": "【麦迪时刻】谁还记得那个35秒13分的男人, 感动上帝的男人",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "bilibili",
+    "source_id": "BV1Q4411H7Sz",
+    "channel": "305904852",
+    "name": "太空超人你好",
+    "title": "上海迪士尼开园张靓颖献唱阿拉丁主题曲，超梦幻",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "bilibili",
+    "source_id": "BV1Tb41127Je",
+    "channel": "386150567",
+    "name": "相传叫作百草园",
+    "title": "《新闻联播》报道《流浪地球》33秒片段，小破球，超厉害！",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "bilibili",
+    "source_id": "BV1Tb411P7Pg",
+    "channel": "384373237",
+    "name": "很久以前的一小只",
+    "title": "【REACTION】欧美捧哏小哥~评价张靓颖在上海迪士尼唱的A Whole New World",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "bilibili",
+    "source_id": "BV1bb411U7Un",
+    "channel": "302302043",
+    "name": "蹦瞎咔啦咔卡",
+    "title": "流浪地球在新闻联播的片段",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "bilibili",
+    "source_id": "BV1fb411m7dZ",
+    "channel": "12419681",
+    "name": "吃吃吃吃我一头槌",
+    "title": "《流浪地球》上新闻联播啦！！超牛！ 2019年2月12日中央电视台新闻联播",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "bilibili",
+    "source_id": "BV1kb411m7tN",
+    "channel": "14884960",
+    "name": "残暴的恐龙",
+    "title": "流浪地球上新闻联播：幸福中国年 文化进万家",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "bilibili",
+    "source_id": "BV1qf4y1G7gM",
+    "channel": "1017531292",
+    "name": "最爱武打战争片",
+    "title": "《流浪地球》吴京成青少年偶像，新闻联播盛赞：中国人的浪漫科幻",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "bilibili",
+    "source_id": "BV1xb411U7uE",
+    "channel": "13398320",
+    "name": "HanzoGenji",
+    "title": "《流浪地球》上《新闻联播》排面鸭！CCTV央视给力！",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "--ZLSOOWCAU",
+    "channel": "https://www.youtube.com/@%E9%81%8A%E6%88%B2%E7%A8%AE%E5%AD%90",
+    "name": "遊戲種子",
+    "title": "《夢幻模擬戰》手遊OP-事前預約受付中",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "-CR0dKe4dyA",
+    "channel": "https://www.youtube.com/@theo205",
+    "name": "theo205",
+    "title": "Marshal arts DH Cyprus",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "0KulcsCyThM",
+    "channel": "https://www.youtube.com/@chinaculturalcenterinriga7956",
+    "name": "China Cultural Center in Riga",
+    "title": "泡菜什锦 Pickles",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "33p9i83G6Zg",
+    "channel": "https://www.youtube.com/@lamshushian",
+    "name": "苏森蓝",
+    "title": "16/4/2021 道德教育 - 吃东西前后，我会洗手",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "4A3B43zvbL8",
+    "channel": "https://www.youtube.com/@ccc-berlin4291",
+    "name": "ccc-Berlin 柏林中国文化中心 ",
+    "title": "泡菜什锦Ksenia und eingelegtes Gemüse aus Szechuan川菜 Szechuan-Küche 欢乐春节 Happy Chinese New Year 2021",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "4r7h9CKMCn4",
+    "channel": "https://www.youtube.com/@chinaculturalcentreinluxem4070",
+    "name": "China Cultural Centre in Luxembourg",
+    "title": "Spicy Sichuan - Assorted Pickles 泡菜什锦",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "5ZMiPqs6soM",
+    "channel": "https://www.youtube.com/@lawleeleemoe2951",
+    "name": "LAW LEE LEE moe",
+    "title": "Nilam BC 06 我不要洗手 1",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "7N1q_HyNlaU",
+    "channel": "https://www.youtube.com/@%E6%9D%B1%E6%96%B9%E6%99%82%E4%BB%A3%E5%AE%A2%E6%A3%A7",
+    "name": "東方時代客棧",
+    "title": "Langrisser M 《夢幻模擬戰》OP 利昂回來了",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "7fM2tKVz59g",
+    "channel": "https://www.youtube.com/@lee2562",
+    "name": "Lee利",
+    "title": "Nilam BC 2021 01我不要洗手 1",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "9-7Pm_Ef7FI",
+    "channel": "https://www.youtube.com/@CNTOToronto",
+    "name": "China National Tourist Office Toronto",
+    "title": "Ksenia&Sichuan pickles",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "9JZDXbRqWno",
+    "channel": "https://www.youtube.com/@%E6%98%AF%E8%90%8C%E5%A6%B9%E8%98%BF%E8%8E%89",
+    "name": "是萌妹蘿莉",
+    "title": "鐵道游擊隊彭亮追捕鐵牛，展示高超車技，堪比特技",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "AHHX_97ZMDg",
+    "channel": "https://www.youtube.com/@81235612",
+    "name": "清风漫馆",
+    "title": "刚结婚时的你vs结婚三年后的你…",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "EA4PmSWGr8o",
+    "channel": "https://www.youtube.com/@MoFu999",
+    "name": "Mo Fu",
+    "title": "LANGRISSER Mobile OP",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "FbwCSquBIJE",
+    "channel": "https://www.youtube.com/@chinaculturalcenterinbangk8794",
+    "name": "China Cultural Center in Bangkok",
+    "title": "วิดีทัศน์\"หลงรักอาหารเสฉวน\" Ep.4 ผักดองแห่งเสฉวน 爱上川菜系列短视频 Ep.4泡菜",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "GuqwA6ctBqk",
+    "channel": "https://www.youtube.com/@%E9%81%8A%E6%88%B2%E7%A8%AE%E5%AD%90",
+    "name": "遊戲種子",
+    "title": "夢幻模擬戰手遊OP",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "IojltdcBJHk",
+    "channel": "https://www.youtube.com/@%E9%81%8A%E6%88%B2%E7%A8%AE%E5%AD%90",
+    "name": "遊戲種子",
+    "title": "推薦 遊玩心得2m30s",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "JqSBkvPsYBw",
+    "channel": "https://www.youtube.com/@%E5%BE%9E%E5%89%8D%E6%9C%89%E5%80%8B%E5%B0%8F%E6%98%8E",
+    "name": "從前有個小明",
+    "title": "123",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "N6vX-3-LQck",
+    "channel": "https://www.youtube.com/@khooyong7378",
+    "name": "khoo yong",
+    "title": "道德教育我触摸宠物后会洗手",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "O4HeDzGYg-o",
+    "channel": "https://www.youtube.com/@%ED%9D%91%EB%A7%88%EB%B2%95%EC%82%AC%EB%A7%88%EC%8A%A4%ED%84%B0N",
+    "name": "흑마법사마스터 N",
+    "title": "랑그릿사 모바일 op 자막",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "RHytKCC6CWA",
+    "channel": "https://www.youtube.com/@%E9%81%8A%E6%88%B2%E7%A8%AE%E5%AD%90",
+    "name": "遊戲種子",
+    "title": "《夢幻模擬戰》手遊OP-事前預約受付中",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "TfpzhHusnLI",
+    "channel": "https://www.youtube.com/@chinaculturalcenterinphnom491",
+    "name": "金边中国文化中心 China Cultural Center in Phnom Penh",
+    "title": "“天涯共此时——中秋节”线上文化周系列活动之“月满四川”旅游推介会 ——爱上川菜 （第四集）Ksenia 泡菜什锦",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "TwxLWYBRDG4",
+    "channel": "https://www.youtube.com/@user-zt5cu7nt4h",
+    "name": "Σあいり",
+    "title": "エクストリーム　ラングリッサー",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "VQ4vA6ZyntI",
+    "channel": "https://www.youtube.com/@Mi_khan",
+    "name": "vesker777",
+    "title": "Велосипедное кунг фу в Тайваньском кино",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "W8BaAWE0Zvw",
+    "channel": "https://www.youtube.com/@%E5%8D%B0%E8%B1%A1%E4%B8%AD%E5%9B%BD",
+    "name": "印象中国",
+    "title": "No. 20 Ksenia&泡菜什锦【爱上川菜】",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "X3QW9sZcUW8",
+    "channel": "https://www.youtube.com/@yayachinese8191",
+    "name": "Yaya Chinese丫丫中文",
+    "title": "绘本故事《我不要洗手》|Chinese Picture Book|I don't want to wash my hands|Chinese|睡前故事|儿童有声绘本",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "airl4vln6rc",
+    "channel": "https://www.youtube.com/@isonxiang7146",
+    "name": "ison xiang",
+    "title": "Rich Men Drink More And Take Girls  To A Taxi",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "bsavysQkcSI",
+    "channel": "https://www.youtube.com/@YXLCN",
+    "name": "杨新亮",
+    "title": "爱上川菜021：Ksenia&泡菜什锦 超清",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "drQuS4tJmkU",
+    "channel": "https://www.youtube.com/@wheelzfestival1780",
+    "name": "Wheelz Festival",
+    "title": "Wheelz Festival",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "ekAH7AWOCKM",
+    "channel": "https://www.youtube.com/@MoFu999",
+    "name": "Mo Fu",
+    "title": "《梦幻模拟战》手游版OP",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "fBYvBTeJhpk",
+    "channel": "https://www.youtube.com/@cccrabat",
+    "name": "Centre Culturel de Chine à Rabat 拉巴特中国文化中心",
+    "title": "🍐 Kimchi Assorted  泡菜什锦'",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "gPVt2HQbHYA",
+    "channel": "https://www.youtube.com/@appleloo8268",
+    "name": "Apple Loo",
+    "title": "故事分享：《我不要洗手》(Storytelling : I don't want to wash my hands)",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "inEfJ87KmcY",
+    "channel": "https://www.youtube.com/@littletalentcc",
+    "name": "Little Talent Childcare",
+    "title": "04.06.2020 N2 CHINESE LESSON",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "lQbR2_4lbe8",
+    "channel": "https://www.youtube.com/@chinaculturecenterinulaanb9598",
+    "name": "China Culture Center in Ulaanbaatar 乌兰巴托中国文化中心",
+    "title": "《SPICY SICHUAN》04——Ksenia&Sichuan pickles Ksenia&泡菜什锦",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "oU70uJ85erg",
+    "channel": "https://www.youtube.com/@emaluisalei8217",
+    "name": "Ema Luisa Lei",
+    "title": "S4 Repaso. No me quiero lavar las manos",
+    "status": "exclude"
+  },
+  {
+    "corpus": "vcsl",
+    "platform_or_kind": "youtube",
+    "source_id": "y3qAPvWnL18",
+    "channel": "https://www.youtube.com/@xiaobus3786",
+    "name": "XiaoBus小巴應援站",
+    "title": "Langrisser M \"Dream Simulation\" OPレオンが戻ってきた",
+    "status": "exclude"
+  }
+]

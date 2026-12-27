@@ -1,0 +1,9 @@
+# iv-20261227-v1
+
+Use split.json for the frozen selection. candidates.csv is the preliminary inventory with source checksums. No training use. The evaluation inventory at 5c1c1662 contains 156 rows, 126 unique IDs. Exclude all 25 synthetic-source IDs, aliases, The Green Interview and Internet Hall of Fame channels and series, Blender films and generated scenes. channels.json records YouTube oEmbed author URLs and Bilibili view API owner IDs and titles for 101 excluded sources. Review event and series overlap by title as well as channel. No candidate matched the listed interviews, films, synthetic scenes or identified news, sports, entertainment, educational or cooking clusters. Title-based checks cannot rule out undisclosed reused footage.
+
+Commons page IDs in split.json identify the inputs. Check the original YouTube channels for reposts. The two Quebec videos share one source group. Council speakers share a room and some bystanders. City clips are consecutive edits. Multiple comparisons share clips. The sample covers three groups and cannot estimate population error rates.
+
+Run from this directory with Python 3.11, NumPy, Pillow, ONNX Runtime CPU and FFmpeg. Name each Commons original by page ID with .webm extension. Run `python -B measure.py PRODUCT SMALL224 MEDIUM224_EMA MEDIUM256_EMA` with model paths in models.sha256 order (P,S,B,A). The script verifies the four models and source hashes. Use results.json for per-pair counts and IDs in source-start[-start] format, times in seconds.
+
+RGB at 1 fps, shared 256 square decode, bilinear 224 where required, ImageNet normalization, L2 then dot product at 0.70. int8 simulates round(127x)/127 on the same outputs. No candidate filtering, audio, pHash or server grouping. Pair acceptance uses the split's diagnostic rule. Quantiles are nearest ranks across 15 GT intervals. Insertion reuses unchanged decoded frames and is a positive control. New and lost pairs are relative to P within each precision.

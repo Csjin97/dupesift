@@ -1,0 +1,5 @@
+draft_id,case,label,commons_page_id,source_sha1,license_metadata,selection_rule,status,training_allowed
+iv-20261227-draft1,fixed_background,negative,194067815,6a75f63e782b30d730b726e06945abb92268eac2,PDM-1.0,Verify two different speakers at the same lectern with no shared footage,pending_review,false
+iv-20261227-draft1,adjacent_edit,negative,202129679,1e35069c3fa64e198fb4c19f44defb06302a94c0,CC0-1.0,Select disjoint 6s clips either side of a hard cut without repeated frames,pending_review,false
+iv-20261227-draft1,partial_occlusion,positive,124725616,1bd8e187c76cc4f4a17f633248c2c905a0c922cf,CC0-1.0,Compare 12s to the same interval with the left quarter masked,pending_review,false
+iv-20261227-draft1,insertion,positive,124725764,ca6fce8487a9a5a24704ed94b10570c6a119a2b0,CC0-1.0,Insert 2s solid card at 6s in a 12s clip and align both retained spans excluding card,pending_review,false

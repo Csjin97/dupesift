@@ -1,0 +1,4 @@
+ba2f4cc45d90d4dbbb12a8f0bb164899c76413f15b1214123fdaa899ec4bf4a5  student_medium256_ep30_v1.onnx
+695f58c169f90d0fc0bd223fc07600e86b90d2cf9adeb1bfb2df58f2f106c31b  full-small-224.onnx
+53295f28d071b86c15e7a5856fc26afdfbc31be1b77a605bdf50f7636fb97f2d  full-medium-224-cos-ema-ema.onnx
+b9e8668f5aa59b255e77eff871de6ff438c06a9854b024766365e84436ccd1d8  full-medium-256-cos-ema-ema.onnx

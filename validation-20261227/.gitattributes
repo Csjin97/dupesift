@@ -1,0 +1,4 @@
+*.py text eol=lf
+*.json text eol=lf
+channels.json -text
+models.sha256 text eol=lf

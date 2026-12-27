@@ -1,0 +1,17 @@
+{
+  "id":"iv-20261227-v1",
+  "training_allowed":false,
+  "evaluation_ref":"5c1c16626cebd9dba111420063cdeb86f22c2e61",
+  "fps":1, "threshold":0.70, "min_aligned_hits":3,
+  "rule":"Frame diagnostic only. Max hits on one constant-offset diagonal. Use all diagonals for pair decisions and known GT offsets for interval rates. Repeated negative means >=2 distinct query times with any hit.",
+  "sources":{
+    "194067815":["Jao7RhfTWX8","@CityofSantaFeSprings1957","Council meeting June 16 2026","PDM"],
+    "202129679":["","Hatorcat","Cluj city tour","CC0"],
+    "124725616":["aZf7PYKTi64","@wilfredor","Invierno Quebec","CC0"],
+    "124725764":["cmVwcNW6wO4","@wilfredor","Invierno Quebec","CC0"]
+  },
+  "negative_6s_starts":{"194067815":[[1287,1407],[1287,3387],[1407,3387]],"202129679":[[0,6],[14,20],[25,31],[38,44]]},
+  "positive_12s_starts":[20,32,44,56,68],
+  "mask_left_quarter":"124725616",
+  "insert_black_2s_at_6s":"124725764"
+}

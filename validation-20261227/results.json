@@ -1,0 +1,1504 @@
+{
+  "split": "iv-20261227-v1",
+  "sha256": "14f5a5c54a9459a67b985c623d1298e4b604b193c9b0d502820000bce72bd54a",
+  "frames": "30238abb68adf91ea419d985c4a6f3447286c0d9e9190110e49f64bb101ef499",
+  "float": {
+    "P": {
+      "summary": {
+        "new": [],
+        "lost": [],
+        "negative_hits": [
+          3,
+          1,
+          6,
+          0,
+          0,
+          0,
+          0
+        ],
+        "repeated": 2,
+        "fp": 1,
+        "tp": 10,
+        "quantiles": [
+          0.5833333333333334,
+          0.8333333333333334
+        ]
+      },
+      "rows": {
+        "194067815-1287-1407": {
+          "positive": false,
+          "hits": 3,
+          "peak": 2,
+          "accepted": false,
+          "rates": [],
+          "max": 0.7219916582107544
+        },
+        "194067815-1287-3387": {
+          "positive": false,
+          "hits": 1,
+          "peak": 1,
+          "accepted": false,
+          "rates": [],
+          "max": 0.7021020650863647
+        },
+        "194067815-1407-3387": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7616004347801208
+        },
+        "202129679-0-6": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.18490003049373627
+        },
+        "202129679-14-20": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.23068419098854065
+        },
+        "202129679-25-31": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.16341206431388855
+        },
+        "202129679-38-44": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.11558163166046143
+        },
+        "124725616-20": {
+          "positive": true,
+          "hits": 11,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.9775438904762268
+        },
+        "124725616-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9580772519111633
+        },
+        "124725616-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9686503410339355
+        },
+        "124725616-56": {
+          "positive": true,
+          "hits": 9,
+          "peak": 7,
+          "accepted": true,
+          "rates": [
+            0.5833333333333334
+          ],
+          "max": 0.8889824748039246
+        },
+        "124725616-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.9615418314933777
+        },
+        "124725764-20": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 8,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-56": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.000000238418579
+        },
+        "124725764-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.000000238418579
+        }
+      },
+      "sha256": "ba2f4cc45d90d4dbbb12a8f0bb164899c76413f15b1214123fdaa899ec4bf4a5"
+    },
+    "S": {
+      "summary": {
+        "new": [
+          "194067815-1287-1407",
+          "194067815-1287-3387"
+        ],
+        "lost": [],
+        "negative_hits": [
+          6,
+          3,
+          6,
+          0,
+          0,
+          0,
+          0
+        ],
+        "repeated": 3,
+        "fp": 3,
+        "tp": 10,
+        "quantiles": [
+          0.6666666666666666,
+          0.6666666666666666
+        ]
+      },
+      "rows": {
+        "194067815-1287-1407": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7697180509567261
+        },
+        "194067815-1287-3387": {
+          "positive": false,
+          "hits": 3,
+          "peak": 3,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7258279323577881
+        },
+        "194067815-1407-3387": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7817931771278381
+        },
+        "202129679-0-6": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.2987581193447113
+        },
+        "202129679-14-20": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.14733171463012695
+        },
+        "202129679-25-31": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.20425333082675934
+        },
+        "202129679-38-44": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.12739798426628113
+        },
+        "124725616-20": {
+          "positive": true,
+          "hits": 10,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.8639270067214966
+        },
+        "124725616-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.822942852973938
+        },
+        "124725616-44": {
+          "positive": true,
+          "hits": 10,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.8261445164680481
+        },
+        "124725616-56": {
+          "positive": true,
+          "hits": 9,
+          "peak": 8,
+          "accepted": true,
+          "rates": [
+            0.6666666666666666
+          ],
+          "max": 0.807611346244812
+        },
+        "124725616-68": {
+          "positive": true,
+          "hits": 9,
+          "peak": 8,
+          "accepted": true,
+          "rates": [
+            0.6666666666666666
+          ],
+          "max": 0.857291579246521
+        },
+        "124725764-20": {
+          "positive": true,
+          "hits": 12,
+          "peak": 9,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 7,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.000000238418579
+        },
+        "124725764-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 8,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.000000238418579
+        },
+        "124725764-56": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.000000238418579
+        }
+      },
+      "sha256": "695f58c169f90d0fc0bd223fc07600e86b90d2cf9adeb1bfb2df58f2f106c31b"
+    },
+    "B": {
+      "summary": {
+        "new": [],
+        "lost": [],
+        "negative_hits": [
+          1,
+          0,
+          6,
+          0,
+          0,
+          0,
+          0
+        ],
+        "repeated": 1,
+        "fp": 1,
+        "tp": 10,
+        "quantiles": [
+          0.75,
+          0.8333333333333334
+        ]
+      },
+      "rows": {
+        "194067815-1287-1407": {
+          "positive": false,
+          "hits": 1,
+          "peak": 1,
+          "accepted": false,
+          "rates": [],
+          "max": 0.7086712718009949
+        },
+        "194067815-1287-3387": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.6749899983406067
+        },
+        "194067815-1407-3387": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7482646703720093
+        },
+        "202129679-0-6": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.12767401337623596
+        },
+        "202129679-14-20": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.20442718267440796
+        },
+        "202129679-25-31": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.15802043676376343
+        },
+        "202129679-38-44": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.10164471715688705
+        },
+        "124725616-20": {
+          "positive": true,
+          "hits": 11,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.9318269491195679
+        },
+        "124725616-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9505731463432312
+        },
+        "124725616-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9726975560188293
+        },
+        "124725616-56": {
+          "positive": true,
+          "hits": 12,
+          "peak": 9,
+          "accepted": true,
+          "rates": [
+            0.75
+          ],
+          "max": 0.9223631620407104
+        },
+        "124725616-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 11,
+          "accepted": true,
+          "rates": [
+            0.9166666666666666
+          ],
+          "max": 0.9367437362670898
+        },
+        "124725764-20": {
+          "positive": true,
+          "hits": 12,
+          "peak": 8,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.000000238418579
+        },
+        "124725764-56": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.000000238418579
+        }
+      },
+      "sha256": "53295f28d071b86c15e7a5856fc26afdfbc31be1b77a605bdf50f7636fb97f2d"
+    },
+    "A": {
+      "summary": {
+        "new": [
+          "194067815-1287-1407"
+        ],
+        "lost": [],
+        "negative_hits": [
+          6,
+          0,
+          6,
+          0,
+          0,
+          0,
+          0
+        ],
+        "repeated": 2,
+        "fp": 2,
+        "tp": 10,
+        "quantiles": [
+          0.8333333333333334,
+          0.9166666666666666
+        ]
+      },
+      "rows": {
+        "194067815-1287-1407": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7247064113616943
+        },
+        "194067815-1287-3387": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.6851298809051514
+        },
+        "194067815-1407-3387": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7466205358505249
+        },
+        "202129679-0-6": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.15533316135406494
+        },
+        "202129679-14-20": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.20758654177188873
+        },
+        "202129679-25-31": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.11067398637533188
+        },
+        "202129679-38-44": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.09134890884160995
+        },
+        "124725616-20": {
+          "positive": true,
+          "hits": 12,
+          "peak": 11,
+          "accepted": true,
+          "rates": [
+            0.9166666666666666
+          ],
+          "max": 0.9657689332962036
+        },
+        "124725616-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9618971943855286
+        },
+        "124725616-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9455179572105408
+        },
+        "124725616-56": {
+          "positive": true,
+          "hits": 11,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.9075432419776917
+        },
+        "124725616-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 11,
+          "accepted": true,
+          "rates": [
+            0.9166666666666666
+          ],
+          "max": 0.9407086372375488
+        },
+        "124725764-20": {
+          "positive": true,
+          "hits": 12,
+          "peak": 9,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 9,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-56": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0000001192092896
+        },
+        "124725764-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.000000238418579
+        }
+      },
+      "sha256": "b9e8668f5aa59b255e77eff871de6ff438c06a9854b024766365e84436ccd1d8"
+    }
+  },
+  "int8": {
+    "P": {
+      "summary": {
+        "new": [],
+        "lost": [],
+        "negative_hits": [
+          3,
+          1,
+          6,
+          0,
+          0,
+          0,
+          0
+        ],
+        "repeated": 2,
+        "fp": 2,
+        "tp": 10,
+        "quantiles": [
+          0.5833333333333334,
+          0.8333333333333334
+        ]
+      },
+      "rows": {
+        "194067815-1287-1407": {
+          "positive": false,
+          "hits": 3,
+          "peak": 3,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7209374904632568
+        },
+        "194067815-1287-3387": {
+          "positive": false,
+          "hits": 1,
+          "peak": 1,
+          "accepted": false,
+          "rates": [],
+          "max": 0.70494145154953
+        },
+        "194067815-1407-3387": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7582615613937378
+        },
+        "202129679-0-6": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.1832103729248047
+        },
+        "202129679-14-20": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.22909048199653625
+        },
+        "202129679-25-31": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.16659432649612427
+        },
+        "202129679-38-44": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.1168702244758606
+        },
+        "124725616-20": {
+          "positive": true,
+          "hits": 11,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.9813379645347595
+        },
+        "124725616-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9608778953552246
+        },
+        "124725616-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9649078845977783
+        },
+        "124725616-56": {
+          "positive": true,
+          "hits": 9,
+          "peak": 7,
+          "accepted": true,
+          "rates": [
+            0.5833333333333334
+          ],
+          "max": 0.8908178210258484
+        },
+        "124725616-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.9678839445114136
+        },
+        "124725764-20": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0052080154418945
+        },
+        "124725764-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0122140645980835
+        },
+        "124725764-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 8,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0076260566711426
+        },
+        "124725764-56": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0062000751495361
+        },
+        "124725764-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0101680755615234
+        }
+      },
+      "sha256": "ba2f4cc45d90d4dbbb12a8f0bb164899c76413f15b1214123fdaa899ec4bf4a5"
+    },
+    "S": {
+      "summary": {
+        "new": [
+          "194067815-1287-3387"
+        ],
+        "lost": [],
+        "negative_hits": [
+          6,
+          4,
+          6,
+          0,
+          0,
+          0,
+          0
+        ],
+        "repeated": 3,
+        "fp": 3,
+        "tp": 10,
+        "quantiles": [
+          0.6666666666666666,
+          0.75
+        ]
+      },
+      "rows": {
+        "194067815-1287-1407": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7697935700416565
+        },
+        "194067815-1287-3387": {
+          "positive": false,
+          "hits": 4,
+          "peak": 3,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7261454463005066
+        },
+        "194067815-1407-3387": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7830616235733032
+        },
+        "202129679-0-6": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.2966086268424988
+        },
+        "202129679-14-20": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.14514228701591492
+        },
+        "202129679-25-31": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.20143839716911316
+        },
+        "202129679-38-44": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.13342426717281342
+        },
+        "124725616-20": {
+          "positive": true,
+          "hits": 10,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.8688697814941406
+        },
+        "124725616-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.8263376951217651
+        },
+        "124725616-44": {
+          "positive": true,
+          "hits": 10,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.8221837282180786
+        },
+        "124725616-56": {
+          "positive": true,
+          "hits": 9,
+          "peak": 9,
+          "accepted": true,
+          "rates": [
+            0.75
+          ],
+          "max": 0.8057536482810974
+        },
+        "124725616-68": {
+          "positive": true,
+          "hits": 9,
+          "peak": 8,
+          "accepted": true,
+          "rates": [
+            0.6666666666666666
+          ],
+          "max": 0.8492157459259033
+        },
+        "124725764-20": {
+          "positive": true,
+          "hits": 12,
+          "peak": 9,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0128341913223267
+        },
+        "124725764-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 7,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0112841129302979
+        },
+        "124725764-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 9,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0079981088638306
+        },
+        "124725764-56": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0116561651229858
+        },
+        "124725764-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0119661092758179
+        }
+      },
+      "sha256": "695f58c169f90d0fc0bd223fc07600e86b90d2cf9adeb1bfb2df58f2f106c31b"
+    },
+    "B": {
+      "summary": {
+        "new": [],
+        "lost": [],
+        "negative_hits": [
+          1,
+          0,
+          6,
+          0,
+          0,
+          0,
+          0
+        ],
+        "repeated": 1,
+        "fp": 1,
+        "tp": 10,
+        "quantiles": [
+          0.75,
+          0.8333333333333334
+        ]
+      },
+      "rows": {
+        "194067815-1287-1407": {
+          "positive": false,
+          "hits": 1,
+          "peak": 1,
+          "accepted": false,
+          "rates": [],
+          "max": 0.7079174518585205
+        },
+        "194067815-1287-3387": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.6722673773765564
+        },
+        "194067815-1407-3387": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.749085545539856
+        },
+        "202129679-0-6": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.1296422779560089
+        },
+        "202129679-14-20": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.20658442378044128
+        },
+        "202129679-25-31": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.1564883291721344
+        },
+        "202129679-38-44": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.09969620406627655
+        },
+        "124725616-20": {
+          "positive": true,
+          "hits": 11,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.9320479035377502
+        },
+        "124725616-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9486638903617859
+        },
+        "124725616-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9724099636077881
+        },
+        "124725616-56": {
+          "positive": true,
+          "hits": 12,
+          "peak": 9,
+          "accepted": true,
+          "rates": [
+            0.75
+          ],
+          "max": 0.9240498542785645
+        },
+        "124725616-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 11,
+          "accepted": true,
+          "rates": [
+            0.9166666666666666
+          ],
+          "max": 0.9361398220062256
+        },
+        "124725764-20": {
+          "positive": true,
+          "hits": 12,
+          "peak": 8,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0102300643920898
+        },
+        "124725764-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0089281797409058
+        },
+        "124725764-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0075020790100098
+        },
+        "124725764-56": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.011904001235962
+        },
+        "124725764-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0104161500930786
+        }
+      },
+      "sha256": "53295f28d071b86c15e7a5856fc26afdfbc31be1b77a605bdf50f7636fb97f2d"
+    },
+    "A": {
+      "summary": {
+        "new": [],
+        "lost": [],
+        "negative_hits": [
+          6,
+          0,
+          6,
+          0,
+          0,
+          0,
+          0
+        ],
+        "repeated": 2,
+        "fp": 2,
+        "tp": 10,
+        "quantiles": [
+          0.8333333333333334,
+          0.9166666666666666
+        ]
+      },
+      "rows": {
+        "194067815-1287-1407": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7267035245895386
+        },
+        "194067815-1287-3387": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.687023401260376
+        },
+        "194067815-1407-3387": {
+          "positive": false,
+          "hits": 6,
+          "peak": 6,
+          "accepted": true,
+          "rates": [],
+          "max": 0.7501395344734192
+        },
+        "202129679-0-6": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.15171431005001068
+        },
+        "202129679-14-20": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.20900240540504456
+        },
+        "202129679-25-31": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.11234422028064728
+        },
+        "202129679-38-44": {
+          "positive": false,
+          "hits": 0,
+          "peak": 0,
+          "accepted": false,
+          "rates": [],
+          "max": 0.09107819199562073
+        },
+        "124725616-20": {
+          "positive": true,
+          "hits": 12,
+          "peak": 11,
+          "accepted": true,
+          "rates": [
+            0.9166666666666666
+          ],
+          "max": 0.9641640186309814
+        },
+        "124725616-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9605059623718262
+        },
+        "124725616-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 12,
+          "accepted": true,
+          "rates": [
+            1.0
+          ],
+          "max": 0.9464318752288818
+        },
+        "124725616-56": {
+          "positive": true,
+          "hits": 11,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            0.8333333333333334
+          ],
+          "max": 0.9074958562850952
+        },
+        "124725616-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 11,
+          "accepted": true,
+          "rates": [
+            0.9166666666666666
+          ],
+          "max": 0.9393638968467712
+        },
+        "124725764-20": {
+          "positive": true,
+          "hits": 12,
+          "peak": 9,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.005208134651184
+        },
+        "124725764-32": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.010478138923645
+        },
+        "124725764-44": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0102920532226562
+        },
+        "124725764-56": {
+          "positive": true,
+          "hits": 12,
+          "peak": 6,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0088040828704834
+        },
+        "124725764-68": {
+          "positive": true,
+          "hits": 12,
+          "peak": 10,
+          "accepted": true,
+          "rates": [
+            1.0,
+            1.0
+          ],
+          "max": 1.0110981464385986
+        }
+      },
+      "sha256": "b9e8668f5aa59b255e77eff871de6ff438c06a9854b024766365e84436ccd1d8"
+    }
+  }
+}

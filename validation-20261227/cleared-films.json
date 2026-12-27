@@ -1,0 +1,48 @@
+{
+ "61619609": {
+  "source": "wikimedia-commons",
+  "source_id": "commons:61619609",
+  "title": "File:Duck And Cover (1951) Bert The Turtle.webm",
+  "video_url": "https://upload.wikimedia.org/wikipedia/commons/d/d0/Duck_And_Cover_%281951%29_Bert_The_Turtle.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "landing_url": "https://commons.wikimedia.org/wiki/File:Duck_And_Cover_(1951)_Bert_The_Turtle.webm",
+  "author": "Archer Productions, Inc.",
+  "license": "PDM-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/mark/1.0/",
+  "bytes": 113040862,
+  "duration_sec": 553.326,
+  "checksum": "cda2f1290ae03ff7f0ca0df072e87eb9c167ff91",
+  "width": 640,
+  "height": 480,
+  "filename": "Duck_And_Cover_%281951%29_Bert_The_Turtle.webm"
+ },
+ "182127573": {
+  "author": "6D",
+  "title": "File:Hold 'Em Ozzie! (1929) (SILENT).webm",
+  "license": "Public domain",
+  "checksum": "d2ad1a7323f17259ab4148e0a33f956405f1c19b"
+ },
+ "182170199": {
+  "author": "6D",
+  "title": "File:Hot for Hollywood (1930) (SILENT).webm",
+  "license": "Public domain",
+  "checksum": "21e593c8ce74e85451aaec3d4bf218bb69ae49f4"
+ },
+ "71203486": {
+  "author": "Tyler de Noche",
+  "title": "File:Frankenstein1910ThomasEdisonEarlySilentFilm-j-at8oka va.ogv",
+  "license": "Public domain",
+  "checksum": "e85f175e0e84e78df2b6db884cf31b7155ac3304"
+ },
+ "71203456": {
+  "author": "Tyler de Noche",
+  "title": "File:BenHur1907EarlySilentFilmDirectedBySidneyOlcott-x0jrwydidwy.ogv",
+  "license": "Public domain",
+  "checksum": "a9a33e9b230afc308bfff889bae12ec6ecbd150b"
+ },
+ "8703611": {
+  "author": "84user",
+  "title": "File:Mud and Sand-silent 0to508.ogv",
+  "license": "Public domain",
+  "checksum": "b0b641b982313457eb088a79e33284f303676f0b"
+ }
+}
