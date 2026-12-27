@@ -1,0 +1,2405 @@
+{
+ "dev_id": "dev-20261227-speaker-01",
+ "train_id": "train-20261227-speaker-01",
+ "train": [
+  {
+   "venue": "TEDxAmsterdam 2014",
+   "channel": "veradekok",
+   "similarity": 0.4630851745605469,
+   "images": [
+    {
+     "id": "37512474",
+     "title": "File:Duncan Stutterheim - TEDxAMS 2014-1.jpg",
+     "user": "1Veertje",
+     "author": "Vera de Kok",
+     "sha1": "09921d13575b615441dbbf4609eb514b0ef04675",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c6/Duncan_Stutterheim_-_TEDxAMS_2014-1.jpg/330px-Duncan_Stutterheim_-_TEDxAMS_2014-1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+     "file": "pics/4-1.jpg",
+     "digest": "4cab8ceba558b65be880b2d0a294e6ae631decc66efc101983a6610bd9bacb27"
+    },
+    {
+     "id": "37528230",
+     "title": "File:George Vaillant - TEDxAMS 2014 -1.jpg",
+     "user": "1Veertje",
+     "author": "Vera de Kok",
+     "sha1": "effc6e4880f90c2f263772c735706dfa7294ea77",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/08/George_Vaillant_-_TEDxAMS_2014_-1.jpg/330px-George_Vaillant_-_TEDxAMS_2014_-1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+     "file": "pics/4-5.jpg",
+     "digest": "bd3e78a71c4ff4f933b20b81aa34823022a6f4579578dfc6983e82e80656b9e8"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxArendal 2024",
+   "channel": "birgitfostervold",
+   "similarity": 0.6247889995574951,
+   "images": [
+    {
+     "id": "166670665",
+     "title": "File:AlexanderRefsumJensenius.jpg",
+     "user": "Lensbirdie",
+     "author": "Birgit Fostervold",
+     "sha1": "218f09399c018cd366960dde63d295f677e9f99d",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a0/AlexanderRefsumJensenius.jpg/330px-AlexanderRefsumJensenius.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+     "file": "pics/6-0.jpg",
+     "digest": "300e6e01ad4902b7b49c589ff11712304525bc8ae35886e737a88210aa8e1533"
+    },
+    {
+     "id": "168218205",
+     "title": "File:TEDxArendal Norway 2024 130.jpg",
+     "user": "Lensbirdie",
+     "author": "Birgit Fostervold",
+     "sha1": "4720dd0c3fd712f88ac00ae2400593c41337dc2a",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/f/fb/TEDxArendal_Norway_2024_130.jpg/330px-TEDxArendal_Norway_2024_130.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "Own work",
+     "file": "pics/6-38.jpg",
+     "digest": "2dae8747069582860a26a3204503c8f7ecf66275e251281c78e1b1b0a501b78f"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxBYU 2018",
+   "channel": "88663091n04",
+   "similarity": 0.4185705780982971,
+   "images": [
+    {
+     "id": "68752244",
+     "title": "File:Alex Bernadotte (39788285420).jpg",
+     "user": "Ben P L",
+     "author": "Ben P L",
+     "sha1": "307fe0b3e59d50fab7f7aa268f75a7a0982013e7",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/45/Alex_Bernadotte_%2839788285420%29.jpg/330px-Alex_Bernadotte_%2839788285420%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/88663091@N04/39788285420/\">Alex Bernadotte</a>",
+     "file": "pics/8-0.jpg",
+     "digest": "c8769e122fa70a6d98cbc963b1e5e22151399587f03f74df673af3c643879214"
+    },
+    {
+     "id": "68752265",
+     "title": "File:Erica Orange (27727114398).jpg",
+     "user": "Ben P L",
+     "author": "Ben P L",
+     "sha1": "74898a0a64379d8da24b13ad194879656073da4d",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/91/Erica_Orange_%2827727114398%29.jpg/330px-Erica_Orange_%2827727114398%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/88663091@N04/27727114398/\">Erica Orange</a>",
+     "file": "pics/8-11.jpg",
+     "digest": "b7bf56f7ba917ce7c623603c0a89ead989db2fdd08c7023f350c5f591eee177e"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxEdmonton 2011",
+   "channel": "mastermaq",
+   "similarity": 0.5076372623443604,
+   "images": [
+    {
+     "id": "109528983",
+     "title": "File:Jessie Radies at TEDxEdmonton 2011 (5821604765).jpg",
+     "user": "Orizan",
+     "author": "Mack Male from Edmonton, AB, Canada",
+     "sha1": "578a06136f395eddc0bf4dd1c791afa043910e80",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/94/Jessie_Radies_at_TEDxEdmonton_2011_%285821604765%29.jpg/330px-Jessie_Radies_at_TEDxEdmonton_2011_%285821604765%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/mastermaq/5821604765/\">Jessie Radies at TEDxEdmonton 2011</a>",
+     "file": "pics/10-5.jpg",
+     "digest": "2e9f7261175c0a1e7969d9099972e91bb3365ce8c60165258680caf80ab15be7"
+    },
+    {
+     "id": "109528952",
+     "title": "File:Kari Skelton at TEDxEdmonton 2011 (5821319337).jpg",
+     "user": "Orizan",
+     "author": "Mack Male from Edmonton, AB, Canada",
+     "sha1": "6f9a58959739e2424cdb296e94ecdab31c70e30c",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0d/Kari_Skelton_at_TEDxEdmonton_2011_%285821319337%29.jpg/330px-Kari_Skelton_at_TEDxEdmonton_2011_%285821319337%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/mastermaq/5821319337/\">Kari Skelton at TEDxEdmonton 2011</a>",
+     "file": "pics/10-7.jpg",
+     "digest": "d229408014c7573f7b7f4d49bb890a6da3d90761db703d133e1cba005efce677"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxEsinoLario 2018",
+   "channel": "manuelamagni",
+   "similarity": 0.4171625077724457,
+   "images": [
+    {
+     "id": "71658359",
+     "title": "File:TEDxEsinoLario2018 Manuela Magni DSC0461.jpg",
+     "user": "Iopensa",
+     "author": "Manuela Magni",
+     "sha1": "577bc2ea481cc016327c846f801c9cb8050f75ff",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/92/TEDxEsinoLario2018_Manuela_Magni_DSC0461.jpg/330px-TEDxEsinoLario2018_Manuela_Magni_DSC0461.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "Associazione Amici del Museo delle Grigne Onlus",
+     "file": "pics/11-3.jpg",
+     "digest": "65a1bfffd82351533f5a724fa8ecc4550e64c680246bb348d459281efdc9664f"
+    },
+    {
+     "id": "71658351",
+     "title": "File:TEDxEsinoLario2018 Manuela Magni DSC0627.jpg",
+     "user": "Iopensa",
+     "author": "Manuela Magni",
+     "sha1": "f88c65ddc6cd0ede324da53f982ecf97554da70e",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/TEDxEsinoLario2018_Manuela_Magni_DSC0627.jpg/330px-TEDxEsinoLario2018_Manuela_Magni_DSC0627.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "Associazione Amici del Museo delle Grigne Onlus",
+     "file": "pics/11-9.jpg",
+     "digest": "e1784a835d215cc4699031a43e6e88e2bcfcbf96c40d4f23290c2c2e3b3ee037"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxGMU",
+   "channel": "joerenaud",
+   "similarity": 0.6376722455024719,
+   "images": [
+    {
+     "id": "59135490",
+     "title": "File:2nd Annual TEDx GMU Conference (8643315317).jpg",
+     "user": "Ser Amantio di Nicolao",
+     "author": "TEDx GeorgeMasonU",
+     "sha1": "82c4580ac21289009fd5cf2bfbdea9bb6a569b38",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d9/2nd_Annual_TEDx_GMU_Conference_%288643315317%29.jpg/330px-2nd_Annual_TEDx_GMU_Conference_%288643315317%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/joe_renaud/8643315317/\">2nd Annual TEDx GMU Conference</a>",
+     "file": "pics/15-0.jpg",
+     "digest": "fb0c9843689f3d9ff08afdc69c16102a31271c886e4e27d58cb26aad86b84f8b"
+    },
+    {
+     "id": "59135496",
+     "title": "File:2nd Annual TEDx GMU Conference (8644410522).jpg",
+     "user": "Ser Amantio di Nicolao",
+     "author": "TEDx GeorgeMasonU",
+     "sha1": "971a4634a43cae0dcb88c904d63bde2e052fd687",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2c/2nd_Annual_TEDx_GMU_Conference_%288644410522%29.jpg/330px-2nd_Annual_TEDx_GMU_Conference_%288644410522%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/joe_renaud/8644410522/\">2nd Annual TEDx GMU Conference</a>",
+     "file": "pics/15-35.jpg",
+     "digest": "56c5ac6a4d18ed3e033ef6349899d68e0d5cd6a3a7bd3cefa67c72476c05dfa9"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxGeneva",
+   "channel": "itupictures",
+   "similarity": 0.5288926362991333,
+   "images": [
+    {
+     "id": "61820753",
+     "title": "File:Kaspar Korjus (26807503555).jpg",
+     "user": "Titlutin",
+     "author": "ITU Pictures from Geneva, Switzerland",
+     "sha1": "aae50b5c0a59d020f8e785d70e5bf57c66853ba3",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ae/Kaspar_Korjus_%2826807503555%29.jpg/330px-Kaspar_Korjus_%2826807503555%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/itupictures/26807503555/\">WSIS 2016 - Day 2</a>",
+     "file": "pics/18-13.jpg",
+     "digest": "4ccf4151c321e4f2b18e388a90813ed3054d4c05eaab89a6dedcc6f8df52091b"
+    },
+    {
+     "id": "61820750",
+     "title": "File:Tawfik Jelassi (26807501965).jpg",
+     "user": "Titlutin",
+     "author": "ITU Pictures from Geneva, Switzerland",
+     "sha1": "a849d42c22af929269a38145f482a65c8f001058",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6c/Tawfik_Jelassi_%2826807501965%29.jpg/330px-Tawfik_Jelassi_%2826807501965%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/itupictures/26807501965/\">WSIS 2016 - Day 2</a>",
+     "file": "pics/18-16.jpg",
+     "digest": "bd97a9e6ba0dbae0198e8dd7672782cef8a3ef7ff6af44620bc1c7888ff5220c"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxLa\u00e7ador",
+   "channel": "122748615n06",
+   "similarity": 0.6005604863166809,
+   "images": [
+    {
+     "id": "127784938",
+     "title": "File:Tedx lacador-189 (15365882343).jpg",
+     "user": "Yac\u00e0wot\u00e7\u00e3",
+     "author": "TEDxLa\u00e7ador La\u00e7ador",
+     "sha1": "9f757bcaae32a8fda682a5aaea565fe6db6050eb",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e9/Tedx_lacador-189_%2815365882343%29.jpg/330px-Tedx_lacador-189_%2815365882343%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/122748615@N06/15365882343/\">tedx_lacador-189</a>",
+     "file": "pics/20-26.jpg",
+     "digest": "b7bf8058afbc3fd95d83f8707ba879274675634aa2dd303323e2b7f59d1df776"
+    },
+    {
+     "id": "127784925",
+     "title": "File:Tedx lacador-239 (15798218920).jpg",
+     "user": "Yac\u00e0wot\u00e7\u00e3",
+     "author": "TEDxLa\u00e7ador La\u00e7ador",
+     "sha1": "daec4bbeeed33817aa27ed94536abb98b9d4b9c1",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/94/Tedx_lacador-239_%2815798218920%29.jpg/330px-Tedx_lacador-239_%2815798218920%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/122748615@N06/15798218920/\">tedx_lacador-239</a>",
+     "file": "pics/20-37.jpg",
+     "digest": "77e1bd28e9ef442739a8c6dfbe52eda145b896092e6be9ad98569ded5ad78469"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxMIU",
+   "channel": "154780276n08",
+   "similarity": 0.5116010904312134,
+   "images": [
+    {
+     "id": "119498727",
+     "title": "File:DSC0379 (48925931061).jpg",
+     "user": "A1Cafel",
+     "author": "TEDxMIU",
+     "sha1": "ad0ddc6184f8fd931702d828425966128eed5a4d",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ae/DSC0379_%2848925931061%29.jpg/330px-DSC0379_%2848925931061%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/154780276@N08/48925931061/\">_DSC0379</a>",
+     "file": "pics/21-35.jpg",
+     "digest": "e14e91921e325b2b8fdb08115c371586c3e3d9448730364ee10576c317ad190a"
+    },
+    {
+     "id": "119498847",
+     "title": "File:TEDxMIU IMG 5095 (48925936541).jpg",
+     "user": "A1Cafel",
+     "author": "TEDxMIU",
+     "sha1": "679bf0e1e8c6ba21b660e9d288aa64ce084341c1",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4f/TEDxMIU_IMG_5095_%2848925936541%29.jpg/330px-TEDxMIU_IMG_5095_%2848925936541%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/154780276@N08/48925936541/\">IMG_5095</a>",
+     "file": "pics/21-44.jpg",
+     "digest": "cb4481a18583ac7e2919ad08d6006a8f2dce733d625733f9484a15446150bdf9"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxOslo 2012",
+   "channel": "eirikso",
+   "similarity": 0.3827885389328003,
+   "images": [
+    {
+     "id": "74895196",
+     "title": "File:Alastair Creamer - TEDxOslo (8119101550).jpg",
+     "user": "1Veertje",
+     "author": "Eirik Solheim from Oslo, Norway",
+     "sha1": "cf931cd4e7e6d6e3ce0e4e394a149350b79bebb7",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/4f/Alastair_Creamer_-_TEDxOslo_%288119101550%29.jpg/330px-Alastair_Creamer_-_TEDxOslo_%288119101550%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/eirikso/8119101550/\">Alastair Creamer - TEDxOslo</a>",
+     "file": "pics/23-0.jpg",
+     "digest": "6026b56c968c4f714cd74e8847adc7be0abcfe67dde1d4888a572b1cfd25eebf"
+    },
+    {
+     "id": "74895186",
+     "title": "File:Annicken R\u00f8d - TEDxOslo (8119183290).jpg",
+     "user": "1Veertje",
+     "author": "Eirik Solheim from Oslo, Norway",
+     "sha1": "f6e7ba7fbba6ff14779313de2f79be10a568afc4",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/45/Annicken_R%C3%B8d_-_TEDxOslo_%288119183290%29.jpg/330px-Annicken_R%C3%B8d_-_TEDxOslo_%288119183290%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/eirikso/8119183290/\">Annicken R\u00f8d - TEDxOslo</a>",
+     "file": "pics/23-9.jpg",
+     "digest": "7e442c8522521417d0bd59fa972202d779011232cb13b29e1e30db7d559e2cfc"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxParis 2015",
+   "channel": "tedxparis",
+   "similarity": 0.6777006387710571,
+   "images": [
+    {
+     "id": "44803916",
+     "title": "File:Olivier Jeannel (22054985164).jpg",
+     "user": "Paris 16",
+     "author": "TEDx Paris",
+     "sha1": "3d78574b38a990dff38241157d48a8e99daa7977",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/98/Olivier_Jeannel_%2822054985164%29.jpg/330px-Olivier_Jeannel_%2822054985164%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/tedxparis/22054985164/\">Olivier Jeannel</a>",
+     "file": "pics/27-18.jpg",
+     "digest": "cba0ad05a496b6c8e3b246426bff12759d1536aa2c823a3882ad94320eb861b0"
+    },
+    {
+     "id": "44803860",
+     "title": "File:R\u00e9volutions Fran\u00e7aises - Alain Bensoussan (22665802882).jpg",
+     "user": "Paris 16",
+     "author": "TEDx Paris",
+     "sha1": "4f63e231c0803cd8c867492f334a737c5737a91d",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/14/R%C3%A9volutions_Fran%C3%A7aises_-_Alain_Bensoussan_%2822665802882%29.jpg/330px-R%C3%A9volutions_Fran%C3%A7aises_-_Alain_Bensoussan_%2822665802882%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/tedxparis/22665802882/\">R\u00e9volutions Fran\u00e7aises\u00a0: Alain Bensoussan</a>",
+     "file": "pics/27-29.jpg",
+     "digest": "214c05b9a302f75f2a644547b2b856c30722313c83fcd449e929f6ed1e5c075a"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxParsUniversity",
+   "channel": "tedxparsuniversity",
+   "similarity": 0.5364559888839722,
+   "images": [
+    {
+     "id": "64814018",
+     "title": "File:Barzigardi ( Reyhaneh Tizmaghz) - TEDxParsUniversity Speakers 2017 (37700577385).jpg",
+     "user": "Sikander",
+     "author": "TEDx ParsUniversity from Tehran, Iran",
+     "sha1": "56ee11c188aaf7e457e059f63edc0300236b4b72",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/01/Barzigardi_%28_Reyhaneh_Tizmaghz%29_-_TEDxParsUniversity_Speakers_2017_%2837700577385%29.jpg/330px-Barzigardi_%28_Reyhaneh_Tizmaghz%29_-_TEDxParsUniversity_Speakers_2017_%2837700577385%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/tedxparsuniversity/37700577385/\">Barzigardi ( Reyhaneh Tizmaghz) - TEDxParsUniversity Speakers 2017</a>",
+     "file": "pics/30-3.jpg",
+     "digest": "d4c552d317136f8bb48789330fc45b0e1779932cca4a06c67232d8c60b9f0443"
+    },
+    {
+     "id": "64814020",
+     "title": "File:Farzam Saleh - TEDxParsUniversity Speakers 2017 (24715075428).jpg",
+     "user": "Sikander",
+     "author": "TEDx ParsUniversity from Tehran, Iran",
+     "sha1": "a7f4dd392ed150b40ae52aae23797f4c9637fb8f",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e3/Farzam_Saleh_-_TEDxParsUniversity_Speakers_2017_%2824715075428%29.jpg/330px-Farzam_Saleh_-_TEDxParsUniversity_Speakers_2017_%2824715075428%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/tedxparsuniversity/24715075428/\">Farzam Saleh - TEDxParsUniversity Speakers 2017</a>",
+     "file": "pics/30-10.jpg",
+     "digest": "cee516246a45da821f8bc2c0c1d48b11197d12bf9ca0c5fd9dab354ca4853c12"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxRiverside",
+   "channel": "pazzani",
+   "similarity": 0.5116013884544373,
+   "images": [
+    {
+     "id": "81470955",
+     "title": "File:Adam Young at TEDxRiverside (14991279603).jpg",
+     "user": "Rudolphous",
+     "author": "Mike's Birds from Riverside, CA, US",
+     "sha1": "e8a4c680b7ecb3215881059d534681dc34e4ec82",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/d2/Adam_Young_at_TEDxRiverside_%2814991279603%29.jpg/330px-Adam_Young_at_TEDxRiverside_%2814991279603%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/pazzani/14991279603/\">Adam Young at TEDxRiverside</a>",
+     "file": "pics/32-0.jpg",
+     "digest": "c1a3bc21763faa54198e2922beea22704066122804c5f1c43adbe3f52a575557"
+    },
+    {
+     "id": "81470949",
+     "title": "File:Erin Burkett at TEDxRiverside (14991278853).jpg",
+     "user": "Rudolphous",
+     "author": "Mike's Birds from Riverside, CA, US",
+     "sha1": "a40f7700c527887278991e54196ea87a2e0fe487",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/3b/Erin_Burkett_at_TEDxRiverside_%2814991278853%29.jpg/330px-Erin_Burkett_at_TEDxRiverside_%2814991278853%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/pazzani/14991278853/\">Erin Burkett at TEDxRiverside</a>",
+     "file": "pics/32-10.jpg",
+     "digest": "407bcdcbfc5a58ae3863ba31dbf9f56fa36b05a60404846eb4abc83c7b7785bc"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxS\u00e3oPaulo",
+   "channel": "tedxsaopaulo",
+   "similarity": 0.4564928710460663,
+   "images": [
+    {
+     "id": "90796003",
+     "title": "File:TEDxSaoPaulo 10.12.2018 (44477428060) (cropped).jpg",
+     "user": "Sturm",
+     "author": "TEDx SaoPaulo from Sao Paulo, Brazil",
+     "sha1": "076f75c639c5381265b44e9b8bd59517ba082710",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c7/TEDxSaoPaulo_10.12.2018_%2844477428060%29_%28cropped%29.jpg/330px-TEDxSaoPaulo_10.12.2018_%2844477428060%29_%28cropped%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/tedxsaopaulo/44477428060/\">TEDxSaoPaulo 10.12.2018</a>",
+     "file": "pics/36-26.jpg",
+     "digest": "7a420dc61b68c17f3d5259b353afb345dd557d9e733331add1417ca72cb1d124"
+    },
+    {
+     "id": "90795930",
+     "title": "File:TEDxSaoPaulo 10.12.2018 (46294417241).jpg",
+     "user": "Sturm",
+     "author": "TEDx SaoPaulo from Sao Paulo, Brazil",
+     "sha1": "cd2409bab8d887a6acf5bde5a5258e4300aa18f5",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/61/TEDxSaoPaulo_10.12.2018_%2846294417241%29.jpg/330px-TEDxSaoPaulo_10.12.2018_%2846294417241%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/tedxsaopaulo/46294417241/\">TEDxSaoPaulo 10.12.2018</a>",
+     "file": "pics/36-30.jpg",
+     "digest": "a83b3bd6f260aeea884e9e420339a7b65886cbd4ecef81e87b16751f9f07631f"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxUSEmbassyStockholm",
+   "channel": "usembsweden",
+   "similarity": 0.4484769105911255,
+   "images": [
+    {
+     "id": "70236094",
+     "title": "File:TEDxUSEmbassyStockholm 13 (4543422880).jpg",
+     "user": "Hi\u00e0n (alt)",
+     "author": "US Embassy Sweden",
+     "sha1": "e8eecdb1a9d10535d317b24ae3e0f99afb9c5b2e",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5c/TEDxUSEmbassyStockholm_13_%284543422880%29.jpg/330px-TEDxUSEmbassyStockholm_13_%284543422880%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/usembsweden/4543422880/\">TEDxUSEmbassyStockholm 13</a>",
+     "file": "pics/39-4.jpg",
+     "digest": "f9904b5c66f27c64770c3304d527ea1b1e7799384d82d1dc1668bd89462d982e"
+    },
+    {
+     "id": "70236082",
+     "title": "File:TEDxUSEmbassyStockholm 9 (4543424142).jpg",
+     "user": "Hi\u00e0n (alt)",
+     "author": "US Embassy Sweden",
+     "sha1": "9dfb367cdb79f2541d80f7e9f06ca4d760e06cbb",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c4/TEDxUSEmbassyStockholm_9_%284543424142%29.jpg/330px-TEDxUSEmbassyStockholm_9_%284543424142%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/usembsweden/4543424142/\">TEDxUSEmbassyStockholm 9</a>",
+     "file": "pics/39-18.jpg",
+     "digest": "1261c96db99dbad5adc0eb90c2e0a6c1f2aa42f9975245f653dcf85d73ab1d29"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxUlicaMinska speakers",
+   "channel": "oleslawlama",
+   "similarity": 0.7789230346679688,
+   "images": [
+    {
+     "id": "189986770",
+     "title": "File:TEDxUlicaMinska Speaker Arkadiy Dobkin (\u0410\u0440\u043a\u0430\u0434\u0438\u0439 \u0414\u043e\u0431\u043a\u0438\u043d) Warsaw 2026 01.jpg",
+     "user": "Oleslawlama",
+     "author": "Oleslawlama",
+     "sha1": "2713e580ed24eab4a831b0b6f23afaed88975633",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/62/TEDxUlicaMinska_Speaker_Arkadiy_Dobkin_%28%D0%90%D1%80%D0%BA%D0%B0%D0%B4%D0%B8%D0%B9_%D0%94%D0%BE%D0%B1%D0%BA%D0%B8%D0%BD%29_Warsaw_2026_01.jpg/330px-TEDxUlicaMinska_Speaker_Arkadiy_Dobkin_%28%D0%90%D1%80%D0%BA%D0%B0%D0%B4%D0%B8%D0%B9_%D0%94%D0%BE%D0%B1%D0%BA%D0%B8%D0%BD%29_Warsaw_2026_01.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+     "file": "pics/41-3.jpg",
+     "digest": "ed6ce30dfaa62e3df7eeb3a260c0c43b4ed792439b6e67b0ea7b6256f1ddb3f3"
+    },
+    {
+     "id": "189986758",
+     "title": "File:TEDxUlicaMinska Speaker Siarhei Besarab (\u0421\u0435\u0440\u0433\u0435\u0439 \u0411\u0435\u0441\u0430\u0440\u0430\u0431) Warsaw 2026 02.jpg",
+     "user": "Oleslawlama",
+     "author": "Oleslawlama",
+     "sha1": "39961118f715d1c87cd3953c6cf0d8ebbc9ed113",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e3/TEDxUlicaMinska_Speaker_Siarhei_Besarab_%28%D0%A1%D0%B5%D1%80%D0%B3%D0%B5%D0%B9_%D0%91%D0%B5%D1%81%D0%B0%D1%80%D0%B0%D0%B1%29_Warsaw_2026_02.jpg/330px-TEDxUlicaMinska_Speaker_Siarhei_Besarab_%28%D0%A1%D0%B5%D1%80%D0%B3%D0%B5%D0%B9_%D0%91%D0%B5%D1%81%D0%B0%D1%80%D0%B0%D0%B1%29_Warsaw_2026_02.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+     "file": "pics/41-9.jpg",
+     "digest": "446958acccee58d79f0de56f60f17ec0c18b385b802ffbba549529cc449fc19c"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxUtrechtUniversity 2011",
+   "channel": "61412737n06",
+   "similarity": 0.4406224191188812,
+   "images": [
+    {
+     "id": "126299520",
+     "title": "File:TEDxUtrecht University (5589364213) (cropped).jpg",
+     "user": "1Veertje",
+     "author": "TEDxUU",
+     "sha1": "4df6deff368d1079e81c692023e2b491447c68ab",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/3/37/TEDxUtrecht_University_%285589364213%29_%28cropped%29.jpg/330px-TEDxUtrecht_University_%285589364213%29_%28cropped%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/61412737@N06/5589364213\">@TEDxUtrechtUniversity  10-51-45</a>",
+     "file": "pics/43-9.jpg",
+     "digest": "c1f0d7ad8779b15c54196d12c89f040d3163e3d7d338ec895e40526728cfdea8"
+    },
+    {
+     "id": "126296473",
+     "title": "File:TEDxUtrecht University (5591858850) (cropped).jpg",
+     "user": "1Veertje",
+     "author": "TEDxUU",
+     "sha1": "25f78a153ed73ca269334ae1ad7314c49ca3796b",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/23/TEDxUtrecht_University_%285591858850%29_%28cropped%29.jpg/330px-TEDxUtrecht_University_%285591858850%29_%28cropped%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/61412737@N06/5591858850\">@TEDxUtrechtUniversity  11-31-18</a>",
+     "file": "pics/43-18.jpg",
+     "digest": "529a80f8faafee55d16fb1b38459321192f9f1379dd82da2e35849dfe9842ddc"
+    }
+   ]
+  },
+  {
+   "venue": "TEDxVancouver",
+   "channel": "tedxvancouver",
+   "similarity": 0.39722365140914917,
+   "images": [
+    {
+     "id": "16077714",
+     "title": "File:Dr. Jack Horner - TEDx Vancouver 2010 - West Vancouver, BC (5218947057).jpg",
+     "user": "File Upload Bot (Magnus Manske)",
+     "author": "TEDx Vancouver from Vancouver, BC, Canada",
+     "sha1": "dc57b10d603d9ee25613c3e6e38ae813530eaf24",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5c/Dr._Jack_Horner_-_TEDx_Vancouver_2010_-_West_Vancouver%2C_BC_%285218947057%29.jpg/330px-Dr._Jack_Horner_-_TEDx_Vancouver_2010_-_West_Vancouver%2C_BC_%285218947057%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<p><a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/tedxvancouver/5218947057/\">Dr. Jack Horner - TEDx Vancouver 2010 - West Vancouver, BC</a>\n</p>\n<ul><li>Uploaded by <a href=\"//commons.wikimedia.org/wiki/User:Limojoe\" title=\"User:Limojoe\">limojoe</a></li></ul>",
+     "file": "pics/44-2.jpg",
+     "digest": "14dc74e446b84bf79a9f8f7ef1bf77e09580e5ab9cb169479cc4c3316a071d02"
+    },
+    {
+     "id": "44735200",
+     "title": "File:Yael Cohen - TEDx Vancouver 2010 - West Vancouver, BC (5219738254).jpg",
+     "user": "Geagea",
+     "author": "TEDx Vancouver from Vancouver, BC, Canada",
+     "sha1": "e301efcfaabfe08b0224632bbffe00a505196af9",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0f/Yael_Cohen_-_TEDx_Vancouver_2010_-_West_Vancouver%2C_BC_%285219738254%29.jpg/330px-Yael_Cohen_-_TEDx_Vancouver_2010_-_West_Vancouver%2C_BC_%285219738254%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/tedxvancouver/5219738254/\">Yael Cohen - TEDx Vancouver 2010 - West Vancouver, BC</a>",
+     "file": "pics/44-18.jpg",
+     "digest": "64bc64154f7789dd9f9523ac15f52b5707c855c51a7eea611ea8b7d76f237e5a"
+    }
+   ]
+  },
+  {
+   "venue": "WikiConference UK 2013",
+   "channel": "photographbymikepeelwwwmikepeelnet",
+   "similarity": 0.7737250328063965,
+   "images": [
+    {
+     "id": "31542676",
+     "title": "File:WikiConference UK 2013 13.jpg",
+     "user": "Mike Peel",
+     "author": "Photograph by Mike Peel (www.mikepeel.net).",
+     "sha1": "8de91d8ba67f129b38359f2b24b20eeb99a8884e",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/8/83/WikiConference_UK_2013_13.jpg/330px-WikiConference_UK_2013_13.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+     "file": "pics/817-14.jpg",
+     "digest": "359298f0de3ca48b5f2a1d8195812e4711809fc7b9e3315492053324fdf80d3d"
+    },
+    {
+     "id": "31542912",
+     "title": "File:WikiConference UK 2013 30.jpg",
+     "user": "Mike Peel",
+     "author": "Photograph by Mike Peel (www.mikepeel.net).",
+     "sha1": "e769dffbf507d313cece692650c0a925376fc809",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b1/WikiConference_UK_2013_30.jpg/330px-WikiConference_UK_2013_30.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+     "file": "pics/817-31.jpg",
+     "digest": "7c5e5db28354349d4e025a94e7f2bd4f89176a47ec53f9713252294de813913a"
+    }
+   ]
+  },
+  {
+   "venue": "GUADEC 2018",
+   "channel": "libincharles",
+   "similarity": 0.5681999921798706,
+   "images": [
+    {
+     "id": "73448526",
+     "title": "File:GUADEC 2018 GUADEC 2018 (28448503947).jpg",
+     "user": "Olea",
+     "author": "Bin Li from Beijing, China",
+     "sha1": "c3ed2618e4074cbaa83305664738f26c76f83fab",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2b/GUADEC_2018_GUADEC_2018_%2828448503947%29.jpg/330px-GUADEC_2018_GUADEC_2018_%2828448503947%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/libincharles/28448503947/\">GUADEC 2018</a>",
+     "file": "pics/889-11.jpg",
+     "digest": "b2f1d67a84c2a0cd2ea304c9aa874b79109662193c38d8c564881ec1012efe1e"
+    },
+    {
+     "id": "73448516",
+     "title": "File:GUADEC 2018 GUADEC 2018 (29447484678).jpg",
+     "user": "Olea",
+     "author": "Bin Li from Beijing, China",
+     "sha1": "0099302e295c9feae602422ec6fcaa2244744b87",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/07/GUADEC_2018_GUADEC_2018_%2829447484678%29.jpg/330px-GUADEC_2018_GUADEC_2018_%2829447484678%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/libincharles/29447484678/\">GUADEC 2018</a>",
+     "file": "pics/889-18.jpg",
+     "digest": "64edb38a6d4a96e41ce222e5080c5ad576584fd611d846da2d2a7642410a1f44"
+    }
+   ]
+  }
+ ],
+ "dev": [
+  {
+   "venue": "Wikimania 2009 speakers",
+   "channel": "41749772n06",
+   "similarity": 0.09655812382698059,
+   "images": [
+    {
+     "id": "7713896",
+     "title": "File:Christian Becker.jpg",
+     "user": "Flickr upload bot",
+     "author": "Wikimania2009  Beatrice Murch",
+     "sha1": "33147e6fcc7a517fe0915bbc0b6799f6b8bfd46a",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a7/Christian_Becker.jpg/330px-Christian_Becker.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 3.0",
+     "credit": "originally posted to <b><a href=\"//commons.wikimedia.org/wiki/Flickr\" class=\"mw-redirect\" title=\"Flickr\">Flickr</a></b> as <a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/41749772@N06/3860550439\">Christian Becker</a>",
+     "file": "pics/98-10.jpg",
+     "digest": "bfae090fc3b32e732dc32b26d307ee9d3bc2a567a7ff27163257d97a3aa08387"
+    },
+    {
+     "id": "7714409",
+     "title": "File:Iv\u00e1n Alejandro Mart\u00ednez.jpg",
+     "user": "Flickr upload bot",
+     "author": "Wikimania2009  Beatrice Murch",
+     "sha1": "31d4957a6ed1d0cb4e88445875d933ef7d216028",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9d/Iv%C3%A1n_Alejandro_Mart%C3%ADnez.jpg/330px-Iv%C3%A1n_Alejandro_Mart%C3%ADnez.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 3.0",
+     "credit": "originally posted to <b><a href=\"//commons.wikimedia.org/wiki/Flickr\" class=\"mw-redirect\" title=\"Flickr\">Flickr</a></b> as <a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/41749772@N06/3860739687\">Iv\u00e1n Alejandro Mart\u00ednez</a>",
+     "file": "pics/98-21.jpg",
+     "digest": "48b3ceece6d6c7ff2e537d615ac453cb86283f1d1e1286a78f5b57dfbb3dee88"
+    }
+   ]
+  },
+  {
+   "venue": "Wikimania 2015 featured speakers",
+   "channel": "luisalvaz",
+   "similarity": 0.21992045640945435,
+   "images": [
+    {
+     "id": "41789118",
+     "title": "File:Antonio Lafuente en Wikimania 2015 01.JPG",
+     "user": "Luisalvaz",
+     "author": "Luisalvaz",
+     "sha1": "446b8dfb583e9658f978a377ee264197ebae699d",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/0/0c/Antonio_Lafuente_en_Wikimania_2015_01.JPG/330px-Antonio_Lafuente_en_Wikimania_2015_01.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+     "file": "pics/339-11.jpg",
+     "digest": "de19d17b9e5270bba78d947930af5de6d3ff56d328d53b6c7a5d8b98f9ad7f97"
+    },
+    {
+     "id": "41799558",
+     "title": "File:Carlos Alberto Scolari en Wikimania 2015 18.JPG",
+     "user": "Luisalvaz",
+     "author": "Luisalvaz",
+     "sha1": "f6a30a81e9798b236e7d8808d41529731e77cdf3",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/1/19/Carlos_Alberto_Scolari_en_Wikimania_2015_18.JPG/330px-Carlos_Alberto_Scolari_en_Wikimania_2015_18.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+     "file": "pics/339-31.jpg",
+     "digest": "7305b36e9103a0ebdad91f5cab631b7ff48c7290998d88389ef110e1b65cb6d8"
+    }
+   ]
+  },
+  {
+   "venue": "WordCamp Paris 2018",
+   "channel": "139177850n08",
+   "similarity": 0.4360406994819641,
+   "images": [
+    {
+     "id": "67571238",
+     "title": "File:Fr\u00e9d\u00e9rique Game - WordCamp Paris 2018 (39075119930).jpg",
+     "user": "Paris 16",
+     "author": "Christophe Perrin from Paris, France",
+     "sha1": "78d4c9c29d185379a05f5c0e5911bb7684dc77ca",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/4/41/Fr%C3%A9d%C3%A9rique_Game_-_WordCamp_Paris_2018_%2839075119930%29.jpg/330px-Fr%C3%A9d%C3%A9rique_Game_-_WordCamp_Paris_2018_%2839075119930%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/139177850@N08/39075119930/\">Fr\u00e9d\u00e9rique Game - WordCamp Paris 2018</a>",
+     "file": "pics/877-18.jpg",
+     "digest": "5832b783cb875f27715e370a0136d6c301035c379a27c16d3d2a00203a65a135"
+    },
+    {
+     "id": "67571280",
+     "title": "File:Jean-Baptiste Audras - WordCamp Paris 2018 (27014703558).jpg",
+     "user": "Paris 16",
+     "author": "Christophe Perrin from Paris, France",
+     "sha1": "e58822a88b109342de7e5415903c443c139d3412",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c9/Jean-Baptiste_Audras_-_WordCamp_Paris_2018_%2827014703558%29.jpg/330px-Jean-Baptiste_Audras_-_WordCamp_Paris_2018_%2827014703558%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY 2.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://www.flickr.com/photos/139177850@N08/27014703558/\">Jean-Baptiste Audras - WordCamp Paris 2018</a>",
+     "file": "pics/877-35.jpg",
+     "digest": "9473b97c6fe6f5ab5c443a9805aa9ba1f3a631acf443fba009bb29c765478d62"
+    }
+   ]
+  },
+  {
+   "venue": "WordCamp US 2017",
+   "channel": "davidneedham",
+   "similarity": 0.6260414123535156,
+   "images": [
+    {
+     "id": "75212130",
+     "title": "File:WordCamp US 2017 - Mike Schroder.jpg",
+     "user": "Sweet kate",
+     "author": "David Needham",
+     "sha1": "662503b594ecf97c3c17654bda42e34b1d9ceda6",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5b/WordCamp_US_2017_-_Mike_Schroder.jpg/330px-WordCamp_US_2017_-_Mike_Schroder.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://2017.us.wordcamp.org/photo-licensing/\">WordCamp US 2017</a>",
+     "file": "pics/879-9.jpg",
+     "digest": "c1704ea52631ebe1c9edd271899ee7b584e457002d3c92ad11f73e066d39d0ea"
+    },
+    {
+     "id": "75212288",
+     "title": "File:WordCamp US 2017 - Tammie Lister.jpg",
+     "user": "Sweet kate",
+     "author": "David Needham",
+     "sha1": "0a46e7b02079d6cf01a899bc851b37025b4c6b4a",
+     "url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b3/WordCamp_US_2017_-_Tammie_Lister.jpg/330px-WordCamp_US_2017_-_Tammie_Lister.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail",
+     "license": "CC BY-SA 4.0",
+     "credit": "<a rel=\"nofollow\" class=\"external text\" href=\"https://2017.us.wordcamp.org/photo-licensing/\">WordCamp US 2017</a>",
+     "file": "pics/879-14.jpg",
+     "digest": "8e288ea0e563975358ee7ad28daecf7ca31d50b635a36798cdc52ff7b93c0dd1"
+    }
+   ]
+  }
+ ],
+ "video": {
+  "165972911": [
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000000.png",
+    "time_sec": 0,
+    "sha256": "7cf2e011e9ca581c7c33229056d54d7d5ba8b6d5fe64801a428a8e0c65c671a8",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000001.png",
+    "time_sec": 1,
+    "sha256": "1f38a0a28d6560afd4e065d4163f34f73a4c4731045ec2d71348a3bddbdf39cc",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000002.png",
+    "time_sec": 2,
+    "sha256": "be323f5cef594163e0b15d8a4e5d0de42862258464111ca27fa3f0bc534d423a",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000003.png",
+    "time_sec": 3,
+    "sha256": "99e2cdc0d041c4b54f27e4bb17d0370f6aebdf72b876a6ade846a43f60a85172",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000004.png",
+    "time_sec": 4,
+    "sha256": "8546f4a57ae9bb9a216324732dcf56ba23412c5fe656fc64ceec395596dbf02b",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000005.png",
+    "time_sec": 5,
+    "sha256": "238c0c78746e59e18cfc826cf1c96133c06fd9f0bdf162e8381b07a1e74defe1",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000006.png",
+    "time_sec": 6,
+    "sha256": "e8300bac110107c4f912756b48ee384bde7b4dd5b3d418eb83dc1961e20f4d3e",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000007.png",
+    "time_sec": 7,
+    "sha256": "83284c23fdf43af4cb61c36648d5fc4cb8d6a48cfcd3a570cd64ff7dee4d5bb0",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000008.png",
+    "time_sec": 8,
+    "sha256": "eb41e493d5096633460a906dc09e74988c0a116c9629688ec0f2cc08519d518e",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000009.png",
+    "time_sec": 9,
+    "sha256": "8a0536a1d17cacb5d875992b9407da6cec26bb16b69e0e41f5e9744d063ffa3a",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000010.png",
+    "time_sec": 10,
+    "sha256": "97fb48007872b7b2e2edd2b8a63fa140d2c432d467a883442e940a802e9cc224",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000011.png",
+    "time_sec": 11,
+    "sha256": "4f03c468cdd23a7eb757ad53574c62f65e92ff6b2c9c84a0abf3c487147e0fcf",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000012.png",
+    "time_sec": 12,
+    "sha256": "250bed2648c9f389864772fe544ebc1c5fe920aa7e6356407b47ffae62f49376",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000013.png",
+    "time_sec": 13,
+    "sha256": "c2e31dbfebb98bad71c75318c3ca8e728dd71709ba912ce93df431489f75f5aa",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000015.png",
+    "time_sec": 15,
+    "sha256": "bdd95e981ce3425bcabb2a42d5c147d10ee0aba710dfb5367c43c5695784ae84",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000016.png",
+    "time_sec": 16,
+    "sha256": "cd8f2ef8a884238c7bd871caad511fe74c3acb854904f92f4d40908557fdfa8a",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000017.png",
+    "time_sec": 17,
+    "sha256": "712d2911763b50a58081f59cd51c2ecf385effcd983b06fa450798ed34ecd02e",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000018.png",
+    "time_sec": 18,
+    "sha256": "f2694a1dca197bb846477dfe306b9b728070e84d7509ec04d5ce11ebfa63db31",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000019.png",
+    "time_sec": 19,
+    "sha256": "2272de979beaa77069bd365f4cf147afe33dc01a8976028b010607c28e5eef4e",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000020.png",
+    "time_sec": 20,
+    "sha256": "2084824888883fe6967a6888c80f89926133244fb67c51853b24abf80fe54d39",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000022.png",
+    "time_sec": 22,
+    "sha256": "612229edb81d5a1f623b3c0803fddd5637b7fb8857ca6b1f174d8848bd294322",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000023.png",
+    "time_sec": 23,
+    "sha256": "c0177f1d4fe65f903fe734f66318dbb16893823fbe9ce89ceac4dbc0c15691b4",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000025.png",
+    "time_sec": 25,
+    "sha256": "e836f8ae8dbe0bfc9a158991307c5e974f9b63a001afd85bdeaefe875c46b948",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   },
+   {
+    "path": "video-frames\\commons_165972911\\frame-000000026.png",
+    "time_sec": 26,
+    "sha256": "ca136b690e288f40e0f49673ee7e3a485224601bba31760066baec2c1f6e255c",
+    "author": "USFWS Mountain Prairie",
+    "license": "PDM-1.0",
+    "source_title": "File:Greater Sage-Grouse on Seedskadee National Wildlife Refuge (27818754514).webm"
+   }
+  ],
+  "36733763": [
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000000.png",
+    "time_sec": 0,
+    "sha256": "f597236934aecc9c91741e40e0152c621eea6576d0987b78a5b5482810141e9e",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000001.png",
+    "time_sec": 1,
+    "sha256": "74f9d57d787fd5d7c5a7ffffc92b09ee4a96e234c8f8b68046ff035d850e1fb7",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000002.png",
+    "time_sec": 2,
+    "sha256": "43475ce727429404fc342735f85561298033174cbd8f7eff528d10c66f5add4c",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000003.png",
+    "time_sec": 3,
+    "sha256": "4d027b97da2c3858e976dd14a8b392730774ed2ca71e10ae78d158a7568a6638",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000004.png",
+    "time_sec": 4,
+    "sha256": "000d82dfa1254857c84c50d9145a826051c6e47c4bafa07025174420e7887047",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000005.png",
+    "time_sec": 5,
+    "sha256": "7b5b5337b62e10262da5adac364e830e1e27151177b668397212162cd64abf8e",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000006.png",
+    "time_sec": 6,
+    "sha256": "34f7c0ccc07ccaeeb22959f0a475c5c442c852fede46675dc423d6fdff7f8298",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000007.png",
+    "time_sec": 7,
+    "sha256": "4789398064676b56a3a27d7f093598df4e6ddce24dd24d1d8aa27353ceeb453d",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000008.png",
+    "time_sec": 8,
+    "sha256": "4f0f9e5a134b573d750a460000c483a8b60361d9d3ca6fdbb313a659fc5559d4",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000009.png",
+    "time_sec": 9,
+    "sha256": "dedc567ee814f7ec950eab211478ca8ff60829b44b0a52dc8f717b081e32d92f",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000010.png",
+    "time_sec": 10,
+    "sha256": "14c762a4f1e7551d8e8cd06a70196d59988df04429bc4c707285fb8b1d1b9ecb",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000011.png",
+    "time_sec": 11,
+    "sha256": "2c8d896bef3eb4735a120c364711261eb1d7a4acd3413f8e0f74b1803119707c",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000012.png",
+    "time_sec": 12,
+    "sha256": "009adfe7f1f206a6e1ec4fc34b5219ea5f4c71714ed6dee9ee9e55e95c7673b7",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000016.png",
+    "time_sec": 16,
+    "sha256": "d100deb4eadafd68aef2b712d183a3148d63354aef08d00e81ad14e4800d229b",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000017.png",
+    "time_sec": 17,
+    "sha256": "5582f2852ff7702e7d050c2e282e57062ea6872dbc64c4bb563fca93ad4eb284",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000018.png",
+    "time_sec": 18,
+    "sha256": "21e471a1ba7ad19e9ff5799c276a773c9fcff430ed7777c04200c6044d305947",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000019.png",
+    "time_sec": 19,
+    "sha256": "926f87688ba6f91ef30e2c4fe6a594e16f46b891d6f48ea4499a884e9fff0116",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000020.png",
+    "time_sec": 20,
+    "sha256": "5a300ee9e9c4e205c839d41cd5cc2fed601b97a5958b9d0f3a0fd7308ab5cd13",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000021.png",
+    "time_sec": 21,
+    "sha256": "471ad338d6b24f939e091e60609c55100bd1698c329ca0644763d08ce744d384",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000022.png",
+    "time_sec": 22,
+    "sha256": "a3ebfd9ff2bd60aed6ae312fccbff8cfe325b62315490f549044b5a107f592a4",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000024.png",
+    "time_sec": 24,
+    "sha256": "6f63860280032c3f32b14010d8e3d75f2a1681681ea51d0ac71df2a884ddf0e1",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000026.png",
+    "time_sec": 26,
+    "sha256": "0277957ce0b39eafd8afb25a0580cc8f9019c71cb514e55532c1bdb6c3bbb845",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000027.png",
+    "time_sec": 27,
+    "sha256": "8659f2347a43387993868da70520066cf411261343af019c73f4dba067bbbbf3",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   },
+   {
+    "path": "video-frames\\commons_36733763\\frame-000000028.png",
+    "time_sec": 28,
+    "sha256": "aded6677bda2559e36843f0c593e0af9550a30fa2f85f36f59a6df656324a050",
+    "author": "National Park Service",
+    "license": "PDM-1.0",
+    "source_title": "File:Yosemite Nature Notes 9 - Frazil Ice (no audio).webm"
+   }
+  ],
+  "150118046": [
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000000.png",
+    "time_sec": 0,
+    "sha256": "35669d3f15a967b42e57bc7a63bdd11d3ce97ac2aaa7ffff06083f1900bee4d5",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000001.png",
+    "time_sec": 1,
+    "sha256": "6508a8baa94a7d44168991c120e7fbfcf63507920350d0d067f9eeb068bdbad9",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000002.png",
+    "time_sec": 2,
+    "sha256": "463f357bd63fd39bd5609f0ec81f89548d2b04104094a77865a4d15c48beaeeb",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000003.png",
+    "time_sec": 3,
+    "sha256": "ca542bac1d9674176fcc93245044ea5e546e99aab54ab69a5cb6aa165c0c8476",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000004.png",
+    "time_sec": 4,
+    "sha256": "c710ed27ea490aedc372100fa3425b2ac68d22d9119a277fcab6c8017b004814",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000005.png",
+    "time_sec": 5,
+    "sha256": "b238c5c382320c070c0188baaec5c9d09d888de07e87a7daec8aa84e126a077f",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000006.png",
+    "time_sec": 6,
+    "sha256": "46aebf95d46223266074b814027ab46cb9b220121166ef73d6979f143f8a0175",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000007.png",
+    "time_sec": 7,
+    "sha256": "a419d51ee0c28742cd4873608cb523d61933f82fd0c3d0fbab497a03526c05bf",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000008.png",
+    "time_sec": 8,
+    "sha256": "2b29de33d409594f72ae09e83885d59206a1aad13a847fc0ab2a9d8cc1746bea",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000009.png",
+    "time_sec": 9,
+    "sha256": "cd947ac222af2e7a76340e8049ab18ba98adf62faab7ddbd588a08c80faae3f6",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000011.png",
+    "time_sec": 11,
+    "sha256": "239506a4756c4dbb2f5f622f82e6f7128853a627e61876bef8a473fdc1dba84e",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000012.png",
+    "time_sec": 12,
+    "sha256": "239ab48cfe6c6656ff718014b5d744b17c5fb391903b8eee7881b3a2a39e7826",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000014.png",
+    "time_sec": 14,
+    "sha256": "add075bd499a19bdf3525aeaa6ebf354066c15fac0d82fc684078187aa3c553a",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000017.png",
+    "time_sec": 17,
+    "sha256": "c350629127396464c5afb117d9081366ade6ba05670deb538a9f522a63534897",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000018.png",
+    "time_sec": 18,
+    "sha256": "a59d7722d24c65ff111dd0cd3542e23d19fcc025bb81de27b4b47cf9d0be84d2",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000019.png",
+    "time_sec": 19,
+    "sha256": "0c0bbc8a0ceb39f7bcdbac3caa036cfd4556ebcf5e2bae1d936e06b4506e6320",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000021.png",
+    "time_sec": 21,
+    "sha256": "824d06ae530f6cd207c25d67277a42ce95b5cc929874b2ddf1cba86390cebfaf",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000022.png",
+    "time_sec": 22,
+    "sha256": "319792bc03b4cd06ac56c9bb46382d8da52d21d4152fd7890fdc8e5511e87cfa",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000023.png",
+    "time_sec": 23,
+    "sha256": "32f59664dec897f6073316596c90e440c102da4e545c06867db93a1631fd8452",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000024.png",
+    "time_sec": 24,
+    "sha256": "fc4042e71ed86ae36840a21f3390a1dcc746ba96c9a718d72745da8c6427ed1f",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000025.png",
+    "time_sec": 25,
+    "sha256": "fbc0fbcade1b6e8528bf3a88718f7e622ebcc86458f328ed5b42c906aaa25257",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000026.png",
+    "time_sec": 26,
+    "sha256": "339d0fee589e0673a29e80de0a470f8c826975d13847d5ee414c87588342272f",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000027.png",
+    "time_sec": 27,
+    "sha256": "f80392c39937c3b2138414aab86d532b33d3818060d4d2312c0a116f90957d6c",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   },
+   {
+    "path": "video-frames\\commons_150118046\\frame-000000028.png",
+    "time_sec": 28,
+    "sha256": "0c65bd4b1e1b0fb576757198d419e03dd1125e31592013edd4c432cdf4bb617b",
+    "author": "NOAA",
+    "license": "PDM-1.0",
+    "source_title": "File:Heavy Rains Cause Flooding in New York City (NESDIS 2023-10-06 2023 10 06 Heavy Rains Cause Flooding in NY).webm"
+   }
+  ],
+  "194166360": [
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000000.png",
+    "time_sec": 0,
+    "sha256": "b6b3e7248dd5663508dbddf936cb56691013a50587fc34ecbda68a26c0c0503f",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000001.png",
+    "time_sec": 1,
+    "sha256": "9afa635ccf118d44aa06ec67ab1bffbc1e591bbe7b0f5882e9e14d9f23a169f2",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000002.png",
+    "time_sec": 2,
+    "sha256": "4207d1edc8451bd66ef1bfe668acd6b04f28f846cc7d1769182bd1b1ee2a5e34",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000003.png",
+    "time_sec": 3,
+    "sha256": "003da70f7ab3e059feaece51ff812395e15bd703c4ee5fb1908cb59e86e06ba9",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000004.png",
+    "time_sec": 4,
+    "sha256": "97578e529b258f7c53116572513f7dfc9d52fadc4d089779a4f30b566eb8dbd9",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000005.png",
+    "time_sec": 5,
+    "sha256": "f79fe48c51a0b69b0ca81e8f38cfd9480b6ab341e75b1c2192f8f233803a03a6",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000006.png",
+    "time_sec": 6,
+    "sha256": "61f68f97c5d8e7fa5f8257085d038c7f7e5f1e8797082f3375a1befb30c34c66",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000007.png",
+    "time_sec": 7,
+    "sha256": "96dce616ba6135e5b99bc2c14b0131f3c5eb5942224be6a99e605ba6c55349c0",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000008.png",
+    "time_sec": 8,
+    "sha256": "ab7cb222ce47b3868a157f8ea01140ee28847b9d13327e5bc4a7e70273ffc7a1",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000009.png",
+    "time_sec": 9,
+    "sha256": "b904d721cd3c7956c558c596c8e87a3f0d4222584530d7627cebdf63a6abc055",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000010.png",
+    "time_sec": 10,
+    "sha256": "fdf3d32a49519583f4a71baf8c17507a8638d146e43d6ee58b00d2646d560993",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000011.png",
+    "time_sec": 11,
+    "sha256": "b0f71846c78d53c799e617059fd11766edcf7311227076fef909abc56d5dfd32",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000012.png",
+    "time_sec": 12,
+    "sha256": "35147acb1acb23895947fb11d3dff69c65b736b6e11455d9e08a5257cbdc0aad",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000013.png",
+    "time_sec": 13,
+    "sha256": "c31baea35912c6a76780b7985c49e27662cfe6468cba0281d54255039729cc6b",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000014.png",
+    "time_sec": 14,
+    "sha256": "75bd27a995f9d60a8116ad64b69efb484391db88d0c9548273a1fba747851119",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000015.png",
+    "time_sec": 15,
+    "sha256": "110c8d6d8546fa6f90a98e78b65034369ad58742dd10956a5b61675feb379fc8",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000016.png",
+    "time_sec": 16,
+    "sha256": "3b6098a632a85fce4b773de9401878d24ea36e538974290d5bf312f7b95dbbb4",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000017.png",
+    "time_sec": 17,
+    "sha256": "6c7308114be563004fbc1a9306180c8fcbab65434c90e4ff08801b3d341f6d51",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000018.png",
+    "time_sec": 18,
+    "sha256": "f3faa7e62a9fd34b72c3d4133a1fc664616b52a101cb8c55f8438ca40574ff60",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000019.png",
+    "time_sec": 19,
+    "sha256": "44ad63f8da6176352c03b4d86ff3e4f9152bfd17a9deb61378fd24bd5f71f0e0",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000020.png",
+    "time_sec": 20,
+    "sha256": "ad69066547a7be9a3efc6b7552ce94cf5ad5e5021c8b4efc9af5249a4b39b72f",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000021.png",
+    "time_sec": 21,
+    "sha256": "696088beb21809a00f8053dad4889986c96b68ac61c4c8a1f0d406f3677e9418",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000022.png",
+    "time_sec": 22,
+    "sha256": "76768471057ff4f8e4660ab977ed82e18ab09aeac0926353c359ddc109d799f0",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   },
+   {
+    "path": "video-frames\\commons_194166360\\frame-000000023.png",
+    "time_sec": 23,
+    "sha256": "0d3545079c18cdb53847fb400ba7dcda21570c2b551729b126868096d8986fa8",
+    "author": "Eniisi Lisika",
+    "license": "CC0-1.0",
+    "source_title": "File:\u041a\u0430\u0440\u0435\u043b\u044c\u0441\u043a\u0430\u044f \u043f\u0440\u0438\u0440\u043e\u0434\u0430 \u043b\u0435\u0442\u043e\u043c (\u0432\u0438\u0434\u0435\u043e \u043d\u0430 \u0432\u0435\u043f\u0441\u0441\u043a\u043e\u043c \u044f\u0437\u044b\u043a\u0435). Karjala\u0161t londust kezal (veps\u00e4ks). Karelian nature in summer (in the Vepsian language). 2.webm"
+   }
+  ],
+  "70226978": [
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000002.png",
+    "time_sec": 2,
+    "sha256": "cc5b8b2db1f650c5a6881cb263298a7317f4041fabcd10ae29e06f9407c5bfc8",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000003.png",
+    "time_sec": 3,
+    "sha256": "de6e5b0d0651d2e5df3e7c7129941e2dbd68596017d29ffb3d5e65c85af33891",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000004.png",
+    "time_sec": 4,
+    "sha256": "527b3ebf131dbebc7a55993b32738c3372dd18f08725fb9ee472d18d5da45b20",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000005.png",
+    "time_sec": 5,
+    "sha256": "33ef07569eeae1d9a602da5003383279af53ef0db99eccd4fc0daa226590c8af",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000006.png",
+    "time_sec": 6,
+    "sha256": "b3b67e6394666c28cd510a0dffcb72958d5e649c440e1818a63ed37e207b43a5",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000007.png",
+    "time_sec": 7,
+    "sha256": "f6a251d20fb0abdb13d15f86363010f5a8a368da6367597458213e9bb3fc1eb7",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000008.png",
+    "time_sec": 8,
+    "sha256": "967b22c1b31afbf4cdd9dfc136fc3c931466c21354f2789fd6ad029128327f87",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000009.png",
+    "time_sec": 9,
+    "sha256": "eedf3a68972a1ad09b7efa7b01f6b9fd1d0381de01ca84449a4d367ff8196d72",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000010.png",
+    "time_sec": 10,
+    "sha256": "487c54ca90a2b8548f070a54d7fae72bd89ffdfd0e2dd7e5f227e2f727220d08",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000020.png",
+    "time_sec": 20,
+    "sha256": "67535decc4a6e5644031e396ab6d550931aa8b3dad81496d237a3f1c585dffc5",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000021.png",
+    "time_sec": 21,
+    "sha256": "422f17611af9e46e8f0b5d4ca8edc70952d04741d74c2b172b75022443f54ab2",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000022.png",
+    "time_sec": 22,
+    "sha256": "1094bbef54b23de287cb86bcacc802647804270b2c6be5bca819c3a1a2b8e050",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000023.png",
+    "time_sec": 23,
+    "sha256": "48358b886765aa63a172c3d07563769ca5e69f1e93da840aed082abe14569dc7",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000024.png",
+    "time_sec": 24,
+    "sha256": "6cf47058e9440b7a87294ed7bf14b838d132a49c8adca333bae474f1a722e733",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000025.png",
+    "time_sec": 25,
+    "sha256": "679db8f245cf6614d462105f2f3bc293f1e51a428d04b390f2e8c5e41307cd2d",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000030.png",
+    "time_sec": 30,
+    "sha256": "48bba39e611ea9dee1d2f99d14f71894364d52317084cf13dd0b5e86c37bd126",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000031.png",
+    "time_sec": 31,
+    "sha256": "21ec0165e286c10a686716fb75b1e3e2c15b49ab2e52897afa6fac88d3e10e91",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000035.png",
+    "time_sec": 35,
+    "sha256": "aa1d4d0b794943dce33b67b658f9a45c3a358608a54ae37972b669aaa481445f",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000036.png",
+    "time_sec": 36,
+    "sha256": "9a5ce17c826a3e5b8c2a2ccdc5a1d431398fac7a6a9060b3391bd52f1f593653",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000037.png",
+    "time_sec": 37,
+    "sha256": "5d9c9eb177fe7ff15e539731702c702291ebd69a93abc5c007ae6889b1b27ef1",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000038.png",
+    "time_sec": 38,
+    "sha256": "a7669bd831c66663cadf7ac4e35e10d0353597c27dcec2dbab4ba9efa0923752",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000039.png",
+    "time_sec": 39,
+    "sha256": "775f8f55be78c9404f95b2134c482eac408ca5f5f2a0b12bfb2162d5c1063231",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000040.png",
+    "time_sec": 40,
+    "sha256": "9f82ad82d533edc90e65b00dbe9ed4c83cf87cea7d180b81928f7ac62d20716b",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   },
+   {
+    "path": "video-frames\\commons_70226978\\frame-000000041.png",
+    "time_sec": 41,
+    "sha256": "4e47cce13da285b5de5debc7d1731ed54c6be1145e63806c72ec8c8366549039",
+    "author": "Tennessee Valley Authority",
+    "license": "PDM-1.0",
+    "source_title": "File:PWR nuclear power plant animation.webm"
+   }
+  ],
+  "176224114": [
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000000.png",
+    "time_sec": 0,
+    "sha256": "fe267380e97d4add1529c711c664778e1c9284f7d136c297ac4a039fe996509f",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000001.png",
+    "time_sec": 1,
+    "sha256": "ea3637bf13f98be98a3b0400f68880c8d94658addeec54ab27508487d9a9fc4b",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000002.png",
+    "time_sec": 2,
+    "sha256": "2bef1d62b47c0dab7ba9d7703aac667681b9c2fc220d8bd78864a3d098cefc74",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000003.png",
+    "time_sec": 3,
+    "sha256": "67d812a6d7760fc692b7701d2f8460aa1938cb2c78a45c8a9c06b0f38dabb95c",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000004.png",
+    "time_sec": 4,
+    "sha256": "bc238a663331773c1c6fb52caddf5c98f5fe36d02c81580e1bd4672976eef365",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000005.png",
+    "time_sec": 5,
+    "sha256": "d01b63bae53daa1cc094eb28c10431dd1a55b3847be698f9b08edb83d54d6e65",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000006.png",
+    "time_sec": 6,
+    "sha256": "00899fafd9ad7d986ca85838811927e0b04e2bb872ae65ce2d248d271312bbaa",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000007.png",
+    "time_sec": 7,
+    "sha256": "26cefa5e4ec552f95915050d7fb5a2935cac9d0b68f882fe56a48fd2ba4fcc49",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000008.png",
+    "time_sec": 8,
+    "sha256": "9536d3820d50c993dd2e37895cd5ac71b10b6db0b16c99e5995138a9f8496e6b",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000009.png",
+    "time_sec": 9,
+    "sha256": "d8bdc953ec54e48dc0aab91b509359715caf4d56fe6ee1293182a6d1a6bccd81",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000010.png",
+    "time_sec": 10,
+    "sha256": "6f83331ed98f3477c6a1cc63ae0b65d1b09127ee0360905e909e7bc8b765b102",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000011.png",
+    "time_sec": 11,
+    "sha256": "c7262383bf103ebaea65eb357391a159a4ef80ed59943bd7e5b1550d2e95dfd4",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000012.png",
+    "time_sec": 12,
+    "sha256": "78f2bad83fdc7db74828a6e63f1a0a9bb0b61598fdf61720755382415d6a19e4",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000013.png",
+    "time_sec": 13,
+    "sha256": "7942be486c4206e1623d59b92666b81e5748895743c585839221d804bb14a715",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000014.png",
+    "time_sec": 14,
+    "sha256": "a2b9fb296958bf996157f1a27dadfcc5b75c2039cead7a46af7411387e525b1c",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000015.png",
+    "time_sec": 15,
+    "sha256": "5d624d0a9863550c57432ff07c5810bf2797f1599f15e49ae286f5ec698a1c57",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000017.png",
+    "time_sec": 17,
+    "sha256": "2f6b2efad3e549e79db13d543fc8fef686f384b0cc51aee28c32fa5015bf2cd5",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000018.png",
+    "time_sec": 18,
+    "sha256": "30be1c5840814fd3a786444430e7386b157f04c4affba32a6bee5709b9e24092",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000019.png",
+    "time_sec": 19,
+    "sha256": "a277e4ff0bbcbf698ad4b5e413418d9f9babeef3a4be29e7add8232576262c45",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000020.png",
+    "time_sec": 20,
+    "sha256": "dd73ad50d61222eaf2a7fc23d467b57f12b097f9911b149c9aff9ef473c4e4c3",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000021.png",
+    "time_sec": 21,
+    "sha256": "62d1351760aaec3ad79ed88919f954fb108847c02439d06879636a07ed97a878",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000022.png",
+    "time_sec": 22,
+    "sha256": "43fcbf66dbd1557720b2c1630b81337bdcaaf2a24497591070de80f91f4b3bde",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000023.png",
+    "time_sec": 23,
+    "sha256": "cc7ae64e32b5775e513c4c9caa6b6b1aa4ea1ed0dd32c603d69dc0caa02c2a72",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   },
+   {
+    "path": "video-frames\\commons_176224114\\frame-000000024.png",
+    "time_sec": 24,
+    "sha256": "a21a30cb4cdd822faf95e1b15c2631b7850e4127f4fdcd6be6004df5c7e9d0a3",
+    "author": "Rose Abrams",
+    "license": "CC0-1.0",
+    "source_title": "File:Nature montage around Aberfeldy.webm"
+   }
+  ],
+  "110017409": [
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000000.png",
+    "time_sec": 0,
+    "sha256": "d16090d8a355ceb646aacefae59c405bdc92e2d8771f86d36084b1e48bdf96f8",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000001.png",
+    "time_sec": 1,
+    "sha256": "f40bae8399b73cb560a1896b32824c38f453991f9cef4735a3e32791f02468b1",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000002.png",
+    "time_sec": 2,
+    "sha256": "4344c0ad9f444767e7a8adefe951812e68f137fb97a8e1b2a464518ff9c77f58",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000004.png",
+    "time_sec": 4,
+    "sha256": "92dc63a61cc21c1146fc2eea1010f9881bb5de0dd0ef615318157229f540db79",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000005.png",
+    "time_sec": 5,
+    "sha256": "6b052ad9e2f274a45c624777b4ee6bcf90ed0278dba160d31898c649dca85b68",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000006.png",
+    "time_sec": 6,
+    "sha256": "3b1dc06cd09f025d253a0289600c61a09b660f188daa5912588cb312accfb2b6",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000007.png",
+    "time_sec": 7,
+    "sha256": "c4f22e2da324314e4afa98b13b7ca18257401fdf7f99f09728b26628d93f303b",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000008.png",
+    "time_sec": 8,
+    "sha256": "21a2e0bc3d2ae2587cc52f83ef577f643cf90f8d75caa5345d3ac5274a3eb51c",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000009.png",
+    "time_sec": 9,
+    "sha256": "455177620b515932a7bf591e3bc9119d14372b1eb1e076910933317dad125455",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000010.png",
+    "time_sec": 10,
+    "sha256": "ca726671e2928718cb88c47f7dc63e375f40e8fc6489aef9753359067d7f2963",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000011.png",
+    "time_sec": 11,
+    "sha256": "509ce919e0daa260c459900b082ec9b35ceb2d316414442a7cb7a7120459eb0e",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000012.png",
+    "time_sec": 12,
+    "sha256": "ae5f4e45636a2aa67641488f69f94adead2b752e49867884a1d5c4eec6b28a28",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000013.png",
+    "time_sec": 13,
+    "sha256": "0b8e608e3056de58bea38f3a734a148b144fe5d627ea82f352b98061a173cb54",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000014.png",
+    "time_sec": 14,
+    "sha256": "c5763a5ddf975f82dc8adb703693ca8b1556db4e4ecd879cfb8ac1a977c60326",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000015.png",
+    "time_sec": 15,
+    "sha256": "4af953399a87ba48cad992c2f36ed6b7c299e13eedc9464774bccd11daefb767",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000016.png",
+    "time_sec": 16,
+    "sha256": "f0484b856c445c678c58dfdf429bbd4c7136d692742994cb721ef80a55e35781",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000017.png",
+    "time_sec": 17,
+    "sha256": "7e16ed1f612835958cdeddf0789154d1678d2a4bd0280e3cba7cbefb4da14314",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000018.png",
+    "time_sec": 18,
+    "sha256": "20007dd23335b48f087a003261de75696bd66dfc0439be29cf73aace2f95b603",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000019.png",
+    "time_sec": 19,
+    "sha256": "04217efdaba7971ec7b0c7e98b24ba21fc1e1fcc1316ff944fc0314abfbe31d6",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000020.png",
+    "time_sec": 20,
+    "sha256": "7e1a2be651efa3481696f3a23f65ef8737a9267d0c08950d5c97b2e9920ff0b1",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000021.png",
+    "time_sec": 21,
+    "sha256": "b691927b0408e530d72a704decbfac20c2cad41b10810a59057adca89cd75387",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000022.png",
+    "time_sec": 22,
+    "sha256": "eaaee1fc3436ef990849051b77e4a6e3ef2e3e3f0392767fb4b9969733952ee2",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000023.png",
+    "time_sec": 23,
+    "sha256": "90270bd2aed893ce2e8ca826f82daebd43599821a765e350779bd25e78c88d86",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   },
+   {
+    "path": "video-frames\\commons_110017409\\frame-000000024.png",
+    "time_sec": 24,
+    "sha256": "44faf45f781196b7fb6ebb79ae218435cb54f8ec0a0b072a0e4d047cbe49aef1",
+    "author": "Sillerkiil",
+    "license": "CC0-1.0",
+    "source_title": "File:Drone video of Kolu wildlife overpass in Estonia.webm"
+   }
+  ],
+  "64618126": [
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000001.png",
+    "time_sec": 1,
+    "sha256": "67a1ba53a160c0113290b1c4deb6dbf0e49940e6d69805bbe353b5e1244aabff",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000002.png",
+    "time_sec": 2,
+    "sha256": "bb354d5e7b2045e1217b2815410daf0a651604b69bf9cdffa3772df66a252f6e",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000003.png",
+    "time_sec": 3,
+    "sha256": "a11ba472fa90d7c3bea37b6fe6c025f22c7f07fdba64bd655b1bc7e2c630f8e3",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000004.png",
+    "time_sec": 4,
+    "sha256": "7dc2a6c8361f16b295e891c4eb084309ca08d1e8beb0e92d89708f6f41017fb2",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000005.png",
+    "time_sec": 5,
+    "sha256": "cb3cc5601ecabb4ae93683abd68f9e50b50469e3a177df148529b9282927c00a",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000006.png",
+    "time_sec": 6,
+    "sha256": "90431b490cbcb6efaa5710eb55c29bfdc332eabd6c8a8c79b630c440960231a9",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000008.png",
+    "time_sec": 8,
+    "sha256": "cf943c0bae2f3479b0ef72101f3181c384c304c7e68ffd556fb67d39c4103b49",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000009.png",
+    "time_sec": 9,
+    "sha256": "3e30a415411b1b28736f74639d0285581ec752988413ee3c6a1c8e3dcee87390",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000010.png",
+    "time_sec": 10,
+    "sha256": "34656a633b0dbbb703cbdb3ddc85f163a712adebf82831669457b7490ace1a5b",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000011.png",
+    "time_sec": 11,
+    "sha256": "abbbc90e79f00c3ddafe282dfaf415ea41fefb57a561c1233adf5edb2611eda9",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000012.png",
+    "time_sec": 12,
+    "sha256": "32189c3e91b883854248433ebd0da9a158b0039ed7b7c34fa82411c2af95a16b",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000013.png",
+    "time_sec": 13,
+    "sha256": "b47a24700229279ac7ca2b79e34f352c3f3a40e429ab311b9ff1a1a25196bf77",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000014.png",
+    "time_sec": 14,
+    "sha256": "6d0bf40d7cb6ff6a8ba861123ed522c52592891c63a40f41f8b08e17f490410b",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000015.png",
+    "time_sec": 15,
+    "sha256": "7351dfb26bacccb6bf61bd8c253bf3979156637cd26d899f6f4a756a7167166e",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000016.png",
+    "time_sec": 16,
+    "sha256": "0998975a301b74929090e59dcab918b334945313bbab114090cfd4d6cf435e10",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000017.png",
+    "time_sec": 17,
+    "sha256": "b0f35a53f70336252a3a23a184dccb978e6bc85dae7a7d9f007c2859474d3467",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000018.png",
+    "time_sec": 18,
+    "sha256": "29e4f4cd33707fdbd4215614cf14a91710615acc8ee36d18772adc96b6d87c22",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000019.png",
+    "time_sec": 19,
+    "sha256": "8685af6762ca665fa14e930f63be7432724676b1702ba43b5e12c13235d11e0f",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000020.png",
+    "time_sec": 20,
+    "sha256": "8d4a5284dea25da8c862cbf686eedf5460156fcc4b79b082e9b6e07428d471f4",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000021.png",
+    "time_sec": 21,
+    "sha256": "89e899413e2ce0f8c613094cb3599dfb18ba9a2dbb0a3fa8d44fbadd3071918e",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000022.png",
+    "time_sec": 22,
+    "sha256": "43428ee2c2bd6a7a55b87d3b9a30c1ad9e5428284bb4c0ffc078d6e8f31506c0",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000023.png",
+    "time_sec": 23,
+    "sha256": "bda01fd7a3d9786d8acb691b427ff9fbb55b85eb8d7dbfe2c87a5a50491943b0",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000024.png",
+    "time_sec": 24,
+    "sha256": "23b58852091619893045dc18b22c801b5aebb65f3e28d389d9bf0dae20a1c062",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   },
+   {
+    "path": "video-frames\\commons_64618126\\frame-000000025.png",
+    "time_sec": 25,
+    "sha256": "136061fd134a1589ad3897fb38461d1f06980f8b5d6b66a19dbd3de91d49b8cd",
+    "author": "CityofOrlando",
+    "license": "PDM-1.0",
+    "source_title": "File:Orlando City Soccer Club Stadium Ribbon Cutting.webm"
+   }
+  ]
+ },
+ "dev_video": {
+  "197229779": {
+   "user": "Ademola76",
+   "size": 7955366,
+   "width": 720,
+   "height": 1280,
+   "duration": 17.539,
+   "url": "https://upload.wikimedia.org/wikipedia/commons/b/bc/West-African-Thrush-Bird-Nest-And-Eggs_-_Ademola_O._Idowu.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "descriptionurl": "https://commons.wikimedia.org/wiki/File:West-African-Thrush-Bird-Nest-And-Eggs_-_Ademola_O._Idowu.webm",
+   "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/197229779",
+   "sha1": "7b0c62c058c74d8170011662902b88606015a6c1",
+   "title": "File:West-African-Thrush-Bird-Nest-And-Eggs - Ademola O. Idowu.webm",
+   "topic": "bird",
+   "Credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+   "Artist": "<a href=\"//commons.wikimedia.org/w/index.php?title=User:Ademola76&amp;action=edit&amp;redlink=1\" class=\"new\" title=\"User:Ademola76 (page does not exist)\">Ademola76</a>",
+   "LicenseShortName": "CC BY-SA 4.0",
+   "LicenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "132649459": {
+   "user": "Jack4576",
+   "size": 9874545,
+   "width": 1920,
+   "height": 1080,
+   "duration": 20.667,
+   "url": "https://upload.wikimedia.org/wikipedia/commons/e/e6/William_Street_Bird_2021.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "descriptionurl": "https://commons.wikimedia.org/wiki/File:William_Street_Bird_2021.webm",
+   "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/132649459",
+   "sha1": "9fc0bb8e67715b731d209a3992ef59bfe4446ac1",
+   "title": "File:William Street Bird 2021.webm",
+   "topic": "bird",
+   "Credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+   "Artist": "<a href=\"//commons.wikimedia.org/w/index.php?title=User:Jack4576&amp;action=edit&amp;redlink=1\" class=\"new\" title=\"User:Jack4576 (page does not exist)\">Jack4576</a>",
+   "LicenseShortName": "CC BY-SA 4.0",
+   "LicenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "164819779": {
+   "user": "Yourusernamewillbepublic2",
+   "size": 13426030,
+   "width": 720,
+   "height": 1280,
+   "duration": 21.763,
+   "url": "https://upload.wikimedia.org/wikipedia/commons/4/43/Cute_Colorful_Bird_on_Walking_on_Ledge.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "descriptionurl": "https://commons.wikimedia.org/wiki/File:Cute_Colorful_Bird_on_Walking_on_Ledge.webm",
+   "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/164819779",
+   "sha1": "eebd5371b5ffc3b2632ec072ce93ace6328e6c4e",
+   "title": "File:Cute Colorful Bird on Walking on Ledge.webm",
+   "topic": "bird",
+   "Credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+   "Artist": "<a href=\"//commons.wikimedia.org/w/index.php?title=User:Yourusernamewillbepublic2&amp;action=edit&amp;redlink=1\" class=\"new\" title=\"User:Yourusernamewillbepublic2 (page does not exist)\">Yourusernamewillbepublic2</a>",
+   "LicenseShortName": "CC0",
+   "LicenseUrl": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+  },
+  "193265210": {
+   "user": "JyotiPN",
+   "size": 17847968,
+   "width": 1080,
+   "height": 1920,
+   "duration": 21.533,
+   "url": "https://upload.wikimedia.org/wikipedia/commons/b/b2/Two_little_souls%2C_one_shared_perch.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "descriptionurl": "https://commons.wikimedia.org/wiki/File:Two_little_souls,_one_shared_perch.webm",
+   "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/193265210",
+   "sha1": "d4dda4431e614e0aa994ab9c4e21c28f3519a72e",
+   "title": "File:Two little souls, one shared perch.webm",
+   "topic": "bird",
+   "Credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+   "Artist": "<a href=\"//commons.wikimedia.org/wiki/User:JyotiPN\" title=\"User:JyotiPN\">JyotiPN</a>",
+   "LicenseShortName": "CC BY-SA 4.0",
+   "LicenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "175598330": {
+   "user": "Mrigsii",
+   "size": 29636700,
+   "width": 1080,
+   "height": 1920,
+   "duration": 31.548000000000002,
+   "url": "https://upload.wikimedia.org/wikipedia/commons/5/58/Nature%27s_whisper.webm?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+   "descriptionurl": "https://commons.wikimedia.org/wiki/File:Nature%27s_whisper.webm",
+   "descriptionshorturl": "https://commons.wikimedia.org/wiki/Special:Redirect/page/175598330",
+   "sha1": "20debbbd1785da1162fc50991c41a0906ac127e9",
+   "title": "File:Nature's whisper.webm",
+   "topic": "bird",
+   "Credit": "<span class=\"int-own-work\" lang=\"en\">Own work</span>",
+   "Artist": "<a href=\"//commons.wikimedia.org/w/index.php?title=User:Mrigsii&amp;action=edit&amp;redlink=1\" class=\"new\" title=\"User:Mrigsii (page does not exist)\">Mrigsii</a>",
+   "LicenseShortName": "CC BY-SA 4.0",
+   "LicenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  }
+ },
+ "eval_sha256": "d26986a8fed8500315c2261026df890f46c7abd72d676224463ef5b320e200e5",
+ "iv_sha256": "d8a59194c36e2586469c243d5b6c8a016e800f5b0552253e3804bf6b45f7b45d",
+ "initial": "97eab8f1977741c7963f299c25dd180e9b2c7fb052121f74badaafa1423d0bd4",
+ "seed": 20261227,
+ "steps": [
+  10,
+  20
+ ],
+ "lr": 1e-05,
+ "negative_margin": 0.35,
+ "positive_margin": 0.75,
+ "weight": 0.25
+}

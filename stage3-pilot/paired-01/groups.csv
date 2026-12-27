@@ -1,0 +1,905 @@
+﻿precision,model,kind,group,pairs,FP,newFP,lostTP,TP,repeatNeg,negHits,GT,p05,p10
+float,P,mask,@wilfredor,5,0,0,0,5,0,0,5,0.5833333333333334,0.5833333333333334
+float,P,insert,@wilfredor,5,0,0,0,5,0,0,10,1.0,1.0
+float,P,partial,Carnegie6,1,0,0,0,1,0,0,1,0.75,0.75
+float,P,partial,E090,5,0,0,0,4,0,0,5,0.0,0.0
+float,P,partial,Tanvir Rahat,2,0,0,0,2,0,0,2,0.8,0.8
+float,P,partial,Muktee1494,2,0,0,0,0,0,0,2,0.0,0.0
+float,P,partial,Wikideas1,3,0,0,0,3,0,0,3,0.75,0.75
+float,P,partial,Matthewcasebier,3,0,0,0,3,0,0,3,0.8,0.8
+float,P,partial,W.carter,1,0,0,0,1,0,0,1,0.75,0.75
+float,P,partial,Zeliotvankaizer,3,0,0,0,0,0,0,3,0.0,0.0
+float,P,partial,SnowShoes8,3,0,0,0,1,0,0,3,0.0,0.0
+float,P,partial,E.Guggenbichler,1,0,0,0,0,0,0,1,0.0,0.0
+float,P,partial,Gudyma s,4,0,0,0,1,0,0,4,0.0,0.0
+float,P,partial,Quahadi,2,0,0,0,1,0,0,2,0.0,0.0
+float,P,partial,Kamigata0,2,0,0,0,2,0,0,2,0.75,0.75
+float,P,partial,JJMr19,4,0,0,0,2,0,0,4,0.0,0.0
+float,P,partial,Emmaodafe2080,3,0,0,0,3,0,0,3,0.3333333333333333,0.3333333333333333
+float,P,partial,Jesselikeswx,2,0,0,0,1,0,0,2,0.0,0.0
+float,P,partial,Rupertmaesglas,3,0,0,0,3,0,0,3,0.75,0.75
+float,P,partial,Dadjosm,1,0,0,0,1,0,0,1,0.6666666666666666,0.6666666666666666
+float,P,partial,Pouchita,2,0,0,0,0,0,0,2,0.0,0.0
+float,P,partial,Filo gèn',3,0,0,0,1,0,0,3,0.0,0.0
+float,P,partial,Залт Торопец,2,0,0,0,2,0,0,2,0.6666666666666666,0.6666666666666666
+float,P,partial,Rajani Gairshail,1,0,0,0,0,0,0,1,0.5,0.5
+float,P,partial,MdeVicente,1,0,0,0,0,0,0,1,0.0,0.0
+float,P,partial,Rhetos,5,0,0,0,4,0,0,5,0.0,0.0
+float,P,partial,Dvmsu,1,0,0,0,1,0,0,1,0.75,0.75
+float,P,partial,Poro26,1,0,0,0,1,0,0,1,0.4,0.4
+float,P,partial,Queen Asali,3,0,0,0,2,0,0,3,0.0,0.0
+float,P,partial,Yq2Yq,1,0,0,0,0,0,0,1,0.0,0.0
+float,P,partial,Slleong,5,0,0,0,5,0,0,5,0.8,0.8
+float,P,partial,Siliconred,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+float,P,partial,Acabashi,5,0,0,0,2,0,0,5,0.0,0.0
+float,P,partial,Mardetanha,2,0,0,0,0,0,0,2,0.0,0.0
+float,P,partial,Tcshaw427,5,0,0,0,3,0,0,5,0.0,0.0
+float,P,partial,Islahaddow,2,0,0,0,2,0,0,2,0.75,0.75
+float,P,partial,OJjnr,2,0,0,0,1,0,0,2,0.0,0.0
+float,P,partial,Ashleyam,5,0,0,0,1,0,0,5,0.0,0.0
+float,P,partial,Rhododendrites,5,0,0,0,2,0,0,5,0.0,0.0
+float,P,partial,LKorhonen,2,0,0,0,2,0,0,2,0.8,0.8
+float,P,partial,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+float,P,insert,E.Guggenbichler,2,0,0,0,0,0,0,4,0.0,0.0
+float,P,mask,Gudyma s,6,0,0,0,5,0,0,6,0.08333333333333333,0.08333333333333333
+float,P,insert,Quahadi,4,0,0,0,4,0,0,8,0.3333333333333333,0.3333333333333333
+float,P,mask,Kamigata0,5,0,0,0,5,0,0,5,0.6666666666666666,0.6666666666666666
+float,P,insert,JJMr19,6,0,0,0,6,0,0,12,0.8333333333333334,1.0
+float,P,mask,Emmaodafe2080,5,0,0,0,4,0,0,5,0.16666666666666666,0.16666666666666666
+float,P,insert,Jesselikeswx,4,0,0,0,4,0,0,8,1.0,1.0
+float,P,mask,Rupertmaesglas,5,0,0,0,5,0,0,5,0.4166666666666667,0.4166666666666667
+float,P,insert,Pouchita,2,0,0,0,2,0,0,4,1.0,1.0
+float,P,mask,Filo gèn',3,0,0,0,3,0,0,3,0.4166666666666667,0.4166666666666667
+float,P,insert,Залт Торопец,2,0,0,0,2,0,0,4,1.0,1.0
+float,P,mask,Rhetos,7,0,0,0,6,0,0,7,0.08333333333333333,0.08333333333333333
+float,P,insert,Dvmsu,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,mask,Poro26,1,0,0,0,1,0,0,1,0.5833333333333334,0.5833333333333334
+float,P,insert,Queen Asali,5,0,0,0,5,0,0,10,1.0,1.0
+float,P,mask,Yq2Yq,2,0,0,0,2,0,0,2,1.0,1.0
+float,P,insert,Slleong,5,0,0,0,5,0,0,10,1.0,1.0
+float,P,mask,Siliconred,1,0,0,0,1,0,0,1,1.0,1.0
+float,P,insert,Acabashi,6,0,0,0,6,0,0,12,1.0,1.0
+float,P,mask,Mardetanha,3,0,0,0,3,0,0,3,0.9166666666666666,0.9166666666666666
+float,P,insert,Tcshaw427,6,0,0,0,6,0,0,12,1.0,1.0
+float,P,mask,Islahaddow,1,0,0,0,1,0,0,1,0.9166666666666666,0.9166666666666666
+float,P,insert,OJjnr,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+float,P,mask,Ashleyam,4,0,0,0,4,0,0,4,0.75,0.75
+float,P,insert,Rhododendrites,4,0,0,0,4,0,0,8,1.0,1.0
+float,P,mask,LKorhonen,1,0,0,0,0,0,0,1,0.0,0.0
+float,P,insert,Unyxium,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,mask,E090,4,0,0,0,4,0,0,4,1.0,1.0
+float,P,insert,Matthewcasebier,4,0,0,0,4,0,0,8,1.0,1.0
+float,P,insert,Kamigata0,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,mask,JJMr19,4,0,0,0,4,0,0,4,0.3333333333333333,0.3333333333333333
+float,P,insert,Emmaodafe2080,2,0,0,0,2,0,0,4,1.0,1.0
+float,P,insert,Filo gèn',3,0,0,0,3,0,0,6,1.0,1.0
+float,P,mask,Slleong,7,0,0,0,6,0,0,7,0.0,0.0
+float,P,mask,OJjnr,4,0,0,0,4,0,0,4,0.6666666666666666,0.6666666666666666
+float,P,insert,Ashleyam,7,0,0,0,7,0,0,14,1.0,1.0
+float,P,mask,Rhododendrites,7,0,0,0,6,0,0,7,0.08333333333333333,0.08333333333333333
+float,P,insert,E090,4,0,0,0,4,0,0,8,1.0,1.0
+float,P,mask,Acabashi,5,0,0,0,5,0,0,5,0.25,0.25
+float,P,mask,Carnegie6,1,0,0,0,1,0,0,1,1.0,1.0
+float,P,mask,Tanvir Rahat,1,0,0,0,1,0,0,1,1.0,1.0
+float,P,insert,Muktee1494,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,mask,Wikideas1,3,0,0,0,2,0,0,3,0.0,0.0
+float,P,mask,W.carter,1,0,0,0,1,0,0,1,1.0,1.0
+float,P,insert,Zeliotvankaizer,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,mask,SnowShoes8,1,0,0,0,1,0,0,1,0.6666666666666666,0.6666666666666666
+float,P,insert,Dadjosm,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,mask,Pouchita,1,0,0,0,1,0,0,1,1.0,1.0
+float,P,mask,Залт Торопец,1,0,0,0,1,0,0,1,0.3333333333333333,0.3333333333333333
+float,P,insert,Rajani Gairshail,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,mask,MdeVicente,1,0,0,0,1,0,0,1,0.25,0.25
+float,P,insert,Rhetos,5,0,0,0,5,0,0,10,0.3333333333333333,0.3333333333333333
+float,P,mask,Dvmsu,1,0,0,0,1,0,0,1,0.75,0.75
+float,P,insert,Poro26,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,mask,Queen Asali,2,0,0,0,2,0,0,2,0.5,0.5
+float,P,insert,Yq2Yq,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,insert,Siliconred,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,insert,Mardetanha,2,0,0,0,2,0,0,4,1.0,1.0
+float,P,mask,Tcshaw427,5,0,0,0,5,0,0,5,0.25,0.25
+float,P,insert,Islahaddow,2,0,0,0,2,0,0,4,1.0,1.0
+float,P,insert,LKorhonen,3,0,0,0,3,0,0,6,0.6666666666666666,0.6666666666666666
+float,P,mask,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+float,P,insert,Gudyma s,4,0,0,0,4,0,0,8,0.8333333333333334,0.8333333333333334
+float,P,mask,Zeliotvankaizer,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+float,P,insert,SnowShoes8,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,insert,Rupertmaesglas,1,0,0,0,1,0,0,2,1.0,1.0
+float,P,podium,@CityofSantaFeSprings1957,300,152,0,0,0,192,944,0,,
+float,P,edit,Hatorcat,4,0,0,0,0,0,0,0,,
+float,P,edit,"Archer Productions, Inc.",56,5,0,0,0,13,55,0,,
+float,P,edit,6D,66,19,0,0,0,25,122,0,,
+float,P,edit,Tyler de Noche,36,3,0,0,0,7,28,0,,
+float,P,edit,84user,38,6,0,0,0,10,44,0,,
+float,A,mask,@wilfredor,5,0,0,0,5,0,0,5,0.8333333333333334,0.8333333333333334
+float,A,insert,@wilfredor,5,0,0,0,5,0,0,10,1.0,1.0
+float,A,partial,Carnegie6,1,0,0,0,1,0,0,1,0.75,0.75
+float,A,partial,E090,5,0,0,0,4,0,0,5,0.0,0.0
+float,A,partial,Tanvir Rahat,2,0,0,0,2,0,0,2,0.8,0.8
+float,A,partial,Muktee1494,2,0,0,0,0,0,0,2,0.0,0.0
+float,A,partial,Wikideas1,3,0,0,0,3,0,0,3,0.75,0.75
+float,A,partial,Matthewcasebier,3,0,0,0,3,0,0,3,0.6,0.6
+float,A,partial,W.carter,1,0,0,0,1,0,0,1,0.75,0.75
+float,A,partial,Zeliotvankaizer,3,0,0,0,0,0,0,3,0.0,0.0
+float,A,partial,SnowShoes8,3,0,0,0,1,0,0,3,0.0,0.0
+float,A,partial,E.Guggenbichler,1,0,0,0,0,0,0,1,0.0,0.0
+float,A,partial,Gudyma s,4,0,0,0,2,0,0,4,0.0,0.0
+float,A,partial,Quahadi,2,0,0,0,2,0,0,2,0.5,0.5
+float,A,partial,Kamigata0,2,0,0,1,1,0,0,2,0.0,0.0
+float,A,partial,JJMr19,4,0,0,0,2,0,0,4,0.0,0.0
+float,A,partial,Emmaodafe2080,3,0,0,0,3,0,0,3,0.75,0.75
+float,A,partial,Jesselikeswx,2,0,0,0,1,0,0,2,0.0,0.0
+float,A,partial,Rupertmaesglas,3,0,0,1,2,0,0,3,0.2,0.2
+float,A,partial,Dadjosm,1,0,0,1,0,0,0,1,0.3333333333333333,0.3333333333333333
+float,A,partial,Pouchita,2,0,0,0,0,0,0,2,0.0,0.0
+float,A,partial,Filo gèn',3,0,0,0,1,0,0,3,0.2,0.2
+float,A,partial,Залт Торопец,2,0,0,0,2,0,0,2,0.6666666666666666,0.6666666666666666
+float,A,partial,Rajani Gairshail,1,0,0,0,0,0,0,1,0.25,0.25
+float,A,partial,MdeVicente,1,0,0,0,0,0,0,1,0.0,0.0
+float,A,partial,Rhetos,5,0,0,1,3,0,0,5,0.0,0.0
+float,A,partial,Dvmsu,1,0,0,0,1,0,0,1,0.75,0.75
+float,A,partial,Poro26,1,0,0,0,1,0,0,1,0.8,0.8
+float,A,partial,Queen Asali,3,0,0,0,2,0,0,3,0.0,0.0
+float,A,partial,Yq2Yq,1,0,0,0,0,0,0,1,0.0,0.0
+float,A,partial,Slleong,5,0,0,0,5,0,0,5,0.6,0.6
+float,A,partial,Siliconred,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+float,A,partial,Acabashi,5,0,0,0,2,0,0,5,0.0,0.0
+float,A,partial,Mardetanha,2,0,0,0,1,0,0,2,0.0,0.0
+float,A,partial,Tcshaw427,5,0,0,1,2,0,0,5,0.0,0.0
+float,A,partial,Islahaddow,2,0,0,0,2,0,0,2,0.75,0.75
+float,A,partial,OJjnr,2,0,0,0,1,0,0,2,0.0,0.0
+float,A,partial,Ashleyam,5,0,0,0,1,0,0,5,0.0,0.0
+float,A,partial,Rhododendrites,5,0,0,1,1,0,0,5,0.0,0.0
+float,A,partial,LKorhonen,2,0,0,0,2,0,0,2,0.8,0.8
+float,A,partial,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+float,A,insert,E.Guggenbichler,2,0,0,0,0,0,0,4,0.0,0.0
+float,A,mask,Gudyma s,6,0,0,1,4,0,0,6,0.0,0.0
+float,A,insert,Quahadi,4,0,0,0,4,0,0,8,0.5,0.5
+float,A,mask,Kamigata0,5,0,0,0,5,0,0,5,0.3333333333333333,0.3333333333333333
+float,A,insert,JJMr19,6,0,0,0,6,0,0,12,0.8333333333333334,0.8333333333333334
+float,A,mask,Emmaodafe2080,5,0,0,0,5,0,0,5,0.5,0.5
+float,A,insert,Jesselikeswx,4,0,0,0,4,0,0,8,0.8333333333333334,0.8333333333333334
+float,A,mask,Rupertmaesglas,5,0,0,0,5,0,0,5,0.3333333333333333,0.3333333333333333
+float,A,insert,Pouchita,2,0,0,0,2,0,0,4,1.0,1.0
+float,A,mask,Filo gèn',3,0,0,1,2,0,0,3,0.16666666666666666,0.16666666666666666
+float,A,insert,Залт Торопец,2,0,0,0,2,0,0,4,1.0,1.0
+float,A,mask,Rhetos,7,0,0,0,7,0,0,7,0.9166666666666666,0.9166666666666666
+float,A,insert,Dvmsu,1,0,0,0,1,0,0,2,1.0,1.0
+float,A,mask,Poro26,1,0,0,0,1,0,0,1,0.9166666666666666,0.9166666666666666
+float,A,insert,Queen Asali,5,0,0,0,5,0,0,10,0.16666666666666666,0.16666666666666666
+float,A,mask,Yq2Yq,2,0,0,0,2,0,0,2,1.0,1.0
+float,A,insert,Slleong,5,0,0,0,5,0,0,10,0.5,0.5
+float,A,mask,Siliconred,1,0,0,0,1,0,0,1,1.0,1.0
+float,A,insert,Acabashi,6,0,0,0,6,0,0,12,1.0,1.0
+float,A,mask,Mardetanha,3,0,0,0,3,0,0,3,1.0,1.0
+float,A,insert,Tcshaw427,6,0,0,0,6,0,0,12,0.8333333333333334,0.8333333333333334
+float,A,mask,Islahaddow,1,0,0,0,1,0,0,1,1.0,1.0
+float,A,insert,OJjnr,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+float,A,mask,Ashleyam,4,0,0,0,4,0,0,4,0.8333333333333334,0.8333333333333334
+float,A,insert,Rhododendrites,4,0,0,0,4,0,0,8,0.6666666666666666,0.6666666666666666
+float,A,mask,LKorhonen,1,0,0,0,0,0,0,1,0.0,0.0
+float,A,insert,Unyxium,1,0,0,0,1,0,0,2,1.0,1.0
+float,A,mask,E090,4,0,0,0,4,0,0,4,1.0,1.0
+float,A,insert,Matthewcasebier,4,0,0,0,4,0,0,8,1.0,1.0
+float,A,insert,Kamigata0,1,0,0,0,1,0,0,2,1.0,1.0
+float,A,mask,JJMr19,4,0,0,0,4,0,0,4,0.3333333333333333,0.3333333333333333
+float,A,insert,Emmaodafe2080,2,0,0,0,2,0,0,4,1.0,1.0
+float,A,insert,Filo gèn',3,0,0,0,3,0,0,6,1.0,1.0
+float,A,mask,Slleong,7,0,0,2,4,0,0,7,0.0,0.0
+float,A,mask,OJjnr,4,0,0,0,4,0,0,4,0.9166666666666666,0.9166666666666666
+float,A,insert,Ashleyam,7,0,0,0,7,0,0,14,0.8333333333333334,1.0
+float,A,mask,Rhododendrites,7,0,0,1,5,0,0,7,0.0,0.0
+float,A,insert,E090,4,0,0,0,4,0,0,8,1.0,1.0
+float,A,mask,Acabashi,5,0,0,0,5,0,0,5,0.5,0.5
+float,A,mask,Carnegie6,1,0,0,0,1,0,0,1,1.0,1.0
+float,A,mask,Tanvir Rahat,1,0,0,0,1,0,0,1,1.0,1.0
+float,A,insert,Muktee1494,1,0,0,0,1,0,0,2,1.0,1.0
+float,A,mask,Wikideas1,3,0,0,0,3,0,0,3,0.5833333333333334,0.5833333333333334
+float,A,mask,W.carter,1,0,0,0,1,0,0,1,1.0,1.0
+float,A,insert,Zeliotvankaizer,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+float,A,mask,SnowShoes8,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+float,A,insert,Dadjosm,1,0,0,0,1,0,0,2,1.0,1.0
+float,A,mask,Pouchita,1,0,0,0,1,0,0,1,1.0,1.0
+float,A,mask,Залт Торопец,1,0,0,0,1,0,0,1,0.6666666666666666,0.6666666666666666
+float,A,insert,Rajani Gairshail,1,0,0,0,1,0,0,2,1.0,1.0
+float,A,mask,MdeVicente,1,0,0,0,1,0,0,1,0.25,0.25
+float,A,insert,Rhetos,5,0,0,0,5,0,0,10,1.0,1.0
+float,A,mask,Dvmsu,1,0,0,0,1,0,0,1,1.0,1.0
+float,A,insert,Poro26,1,0,0,0,1,0,0,2,1.0,1.0
+float,A,mask,Queen Asali,2,0,0,0,2,0,0,2,0.5833333333333334,0.5833333333333334
+float,A,insert,Yq2Yq,1,0,0,0,1,0,0,2,1.0,1.0
+float,A,insert,Siliconred,1,0,0,0,1,0,0,2,1.0,1.0
+float,A,insert,Mardetanha,2,0,0,0,2,0,0,4,1.0,1.0
+float,A,mask,Tcshaw427,5,0,0,1,4,0,0,5,0.16666666666666666,0.16666666666666666
+float,A,insert,Islahaddow,2,0,0,0,2,0,0,4,1.0,1.0
+float,A,insert,LKorhonen,3,0,0,0,3,0,0,6,0.0,0.0
+float,A,mask,Unyxium,1,0,0,0,1,0,0,1,0.4166666666666667,0.4166666666666667
+float,A,insert,Gudyma s,4,0,0,0,4,0,0,8,1.0,1.0
+float,A,mask,Zeliotvankaizer,1,0,0,0,1,0,0,1,0.9166666666666666,0.9166666666666666
+float,A,insert,SnowShoes8,1,0,0,1,0,0,0,2,0.0,0.0
+float,A,insert,Rupertmaesglas,1,0,0,0,1,0,0,2,1.0,1.0
+float,A,podium,@CityofSantaFeSprings1957,300,169,29,0,0,187,999,0,,
+float,A,edit,Hatorcat,4,0,0,0,0,0,0,0,,
+float,A,edit,"Archer Productions, Inc.",56,5,1,0,0,10,53,0,,
+float,A,edit,6D,66,22,5,0,0,29,140,0,,
+float,A,edit,Tyler de Noche,36,6,3,0,0,7,36,0,,
+float,A,edit,84user,38,1,0,0,0,6,25,0,,
+float,C,mask,@wilfredor,5,0,0,0,5,0,0,5,0.8333333333333334,0.8333333333333334
+float,C,insert,@wilfredor,5,0,0,0,5,0,0,10,1.0,1.0
+float,C,partial,Carnegie6,1,0,0,0,1,0,0,1,0.75,0.75
+float,C,partial,E090,5,0,0,0,4,0,0,5,0.0,0.0
+float,C,partial,Tanvir Rahat,2,0,0,0,2,0,0,2,0.6,0.6
+float,C,partial,Muktee1494,2,0,0,0,0,0,0,2,0.0,0.0
+float,C,partial,Wikideas1,3,0,0,0,3,0,0,3,0.75,0.75
+float,C,partial,Matthewcasebier,3,0,0,0,3,0,0,3,0.4,0.4
+float,C,partial,W.carter,1,0,0,0,1,0,0,1,0.75,0.75
+float,C,partial,Zeliotvankaizer,3,0,0,0,0,0,0,3,0.0,0.0
+float,C,partial,SnowShoes8,3,0,0,0,1,0,0,3,0.0,0.0
+float,C,partial,E.Guggenbichler,1,0,0,0,0,0,0,1,0.0,0.0
+float,C,partial,Gudyma s,4,0,0,0,1,0,0,4,0.0,0.0
+float,C,partial,Quahadi,2,0,0,0,1,0,0,2,0.0,0.0
+float,C,partial,Kamigata0,2,0,0,1,1,0,0,2,0.0,0.0
+float,C,partial,JJMr19,4,0,0,0,2,0,0,4,0.0,0.0
+float,C,partial,Emmaodafe2080,3,0,0,0,3,0,0,3,0.6666666666666666,0.6666666666666666
+float,C,partial,Jesselikeswx,2,0,0,1,0,0,0,2,0.0,0.0
+float,C,partial,Rupertmaesglas,3,0,0,2,1,0,0,3,0.2,0.2
+float,C,partial,Dadjosm,1,0,0,1,0,0,0,1,0.16666666666666666,0.16666666666666666
+float,C,partial,Pouchita,2,0,0,0,0,0,0,2,0.0,0.0
+float,C,partial,Filo gèn',3,0,0,0,1,0,0,3,0.0,0.0
+float,C,partial,Залт Торопец,2,0,0,0,2,0,0,2,0.5,0.5
+float,C,partial,Rajani Gairshail,1,0,0,0,0,0,0,1,0.0,0.0
+float,C,partial,MdeVicente,1,0,0,0,0,0,0,1,0.0,0.0
+float,C,partial,Rhetos,5,0,0,2,2,0,0,5,0.0,0.0
+float,C,partial,Dvmsu,1,0,0,0,1,0,0,1,0.75,0.75
+float,C,partial,Poro26,1,0,0,1,0,0,0,1,0.2,0.2
+float,C,partial,Queen Asali,3,0,0,0,2,0,0,3,0.0,0.0
+float,C,partial,Yq2Yq,1,0,0,0,0,0,0,1,0.0,0.0
+float,C,partial,Slleong,5,0,0,1,4,0,0,5,0.0,0.0
+float,C,partial,Siliconred,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+float,C,partial,Acabashi,5,0,0,1,1,0,0,5,0.0,0.0
+float,C,partial,Mardetanha,2,0,0,0,0,0,0,2,0.0,0.0
+float,C,partial,Tcshaw427,5,0,0,1,2,0,0,5,0.0,0.0
+float,C,partial,Islahaddow,2,0,0,1,1,0,0,2,0.5,0.5
+float,C,partial,OJjnr,2,0,0,0,1,0,0,2,0.0,0.0
+float,C,partial,Ashleyam,5,0,0,1,0,0,0,5,0.0,0.0
+float,C,partial,Rhododendrites,5,0,0,1,1,0,0,5,0.0,0.0
+float,C,partial,LKorhonen,2,0,0,0,2,0,0,2,0.6,0.6
+float,C,partial,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+float,C,insert,E.Guggenbichler,2,0,0,0,0,0,0,4,0.0,0.0
+float,C,mask,Gudyma s,6,0,0,1,5,0,0,6,0.08333333333333333,0.08333333333333333
+float,C,insert,Quahadi,4,0,0,0,4,0,0,8,0.5,0.5
+float,C,mask,Kamigata0,5,0,0,0,5,0,0,5,0.4166666666666667,0.4166666666666667
+float,C,insert,JJMr19,6,0,0,0,6,0,0,12,0.8333333333333334,0.8333333333333334
+float,C,mask,Emmaodafe2080,5,0,0,0,5,0,0,5,0.4166666666666667,0.4166666666666667
+float,C,insert,Jesselikeswx,4,0,0,0,4,0,0,8,0.6666666666666666,0.6666666666666666
+float,C,mask,Rupertmaesglas,5,0,0,1,4,0,0,5,0.16666666666666666,0.16666666666666666
+float,C,insert,Pouchita,2,0,0,0,2,0,0,4,1.0,1.0
+float,C,mask,Filo gèn',3,0,0,1,2,0,0,3,0.08333333333333333,0.08333333333333333
+float,C,insert,Залт Торопец,2,0,0,0,2,0,0,4,0.6666666666666666,0.6666666666666666
+float,C,mask,Rhetos,7,0,0,0,7,0,0,7,0.8333333333333334,0.8333333333333334
+float,C,insert,Dvmsu,1,0,0,0,1,0,0,2,1.0,1.0
+float,C,mask,Poro26,1,0,0,0,1,0,0,1,0.75,0.75
+float,C,insert,Queen Asali,5,0,0,0,5,0,0,10,0.16666666666666666,0.16666666666666666
+float,C,mask,Yq2Yq,2,0,0,0,2,0,0,2,1.0,1.0
+float,C,insert,Slleong,5,0,0,0,5,0,0,10,0.0,0.0
+float,C,mask,Siliconred,1,0,0,0,1,0,0,1,1.0,1.0
+float,C,insert,Acabashi,6,0,0,0,6,0,0,12,1.0,1.0
+float,C,mask,Mardetanha,3,0,0,0,3,0,0,3,1.0,1.0
+float,C,insert,Tcshaw427,6,0,0,0,6,0,0,12,0.8333333333333334,0.8333333333333334
+float,C,mask,Islahaddow,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+float,C,insert,OJjnr,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+float,C,mask,Ashleyam,4,0,0,0,4,0,0,4,0.6666666666666666,0.6666666666666666
+float,C,insert,Rhododendrites,4,0,0,0,4,0,0,8,0.3333333333333333,0.3333333333333333
+float,C,mask,LKorhonen,1,0,0,0,0,0,0,1,0.0,0.0
+float,C,insert,Unyxium,1,0,0,0,1,0,0,2,1.0,1.0
+float,C,mask,E090,4,0,0,0,4,0,0,4,1.0,1.0
+float,C,insert,Matthewcasebier,4,0,0,0,4,0,0,8,0.5,0.5
+float,C,insert,Kamigata0,1,0,0,0,1,0,0,2,1.0,1.0
+float,C,mask,JJMr19,4,0,0,2,2,0,0,4,0.16666666666666666,0.16666666666666666
+float,C,insert,Emmaodafe2080,2,0,0,0,2,0,0,4,1.0,1.0
+float,C,insert,Filo gèn',3,0,0,0,3,0,0,6,1.0,1.0
+float,C,mask,Slleong,7,0,0,3,3,0,0,7,0.0,0.0
+float,C,mask,OJjnr,4,0,0,0,4,0,0,4,0.6666666666666666,0.6666666666666666
+float,C,insert,Ashleyam,7,0,0,0,7,0,0,14,0.8333333333333334,1.0
+float,C,mask,Rhododendrites,7,0,0,1,5,0,0,7,0.0,0.0
+float,C,insert,E090,4,0,0,0,4,0,0,8,1.0,1.0
+float,C,mask,Acabashi,5,0,0,0,5,0,0,5,0.4166666666666667,0.4166666666666667
+float,C,mask,Carnegie6,1,0,0,0,1,0,0,1,1.0,1.0
+float,C,mask,Tanvir Rahat,1,0,0,0,1,0,0,1,1.0,1.0
+float,C,insert,Muktee1494,1,0,0,0,1,0,0,2,1.0,1.0
+float,C,mask,Wikideas1,3,0,0,0,3,0,0,3,0.4166666666666667,0.4166666666666667
+float,C,mask,W.carter,1,0,0,0,1,0,0,1,1.0,1.0
+float,C,insert,Zeliotvankaizer,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+float,C,mask,SnowShoes8,1,0,0,0,1,0,0,1,0.5,0.5
+float,C,insert,Dadjosm,1,0,0,0,1,0,0,2,1.0,1.0
+float,C,mask,Pouchita,1,0,0,0,1,0,0,1,1.0,1.0
+float,C,mask,Залт Торопец,1,0,0,0,1,0,0,1,0.5,0.5
+float,C,insert,Rajani Gairshail,1,0,0,0,1,0,0,2,1.0,1.0
+float,C,mask,MdeVicente,1,0,0,1,0,0,0,1,0.0,0.0
+float,C,insert,Rhetos,5,0,0,0,5,0,0,10,1.0,1.0
+float,C,mask,Dvmsu,1,0,0,0,1,0,0,1,1.0,1.0
+float,C,insert,Poro26,1,0,0,0,1,0,0,2,1.0,1.0
+float,C,mask,Queen Asali,2,0,0,0,2,0,0,2,0.5,0.5
+float,C,insert,Yq2Yq,1,0,0,0,1,0,0,2,1.0,1.0
+float,C,insert,Siliconred,1,0,0,0,1,0,0,2,1.0,1.0
+float,C,insert,Mardetanha,2,0,0,0,2,0,0,4,1.0,1.0
+float,C,mask,Tcshaw427,5,0,0,1,4,0,0,5,0.0,0.0
+float,C,insert,Islahaddow,2,0,0,0,2,0,0,4,1.0,1.0
+float,C,insert,LKorhonen,3,0,0,0,3,0,0,6,0.0,0.0
+float,C,mask,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+float,C,insert,Gudyma s,4,0,0,0,4,0,0,8,0.6666666666666666,0.6666666666666666
+float,C,mask,Zeliotvankaizer,1,0,0,0,1,0,0,1,0.9166666666666666,0.9166666666666666
+float,C,insert,SnowShoes8,1,0,0,1,0,0,0,2,0.0,0.0
+float,C,insert,Rupertmaesglas,1,0,0,0,1,0,0,2,1.0,1.0
+float,C,podium,@CityofSantaFeSprings1957,300,112,6,0,0,167,803,0,,
+float,C,edit,Hatorcat,4,0,0,0,0,0,0,0,,
+float,C,edit,"Archer Productions, Inc.",56,3,0,0,0,8,47,0,,
+float,C,edit,6D,66,20,3,0,0,29,131,0,,
+float,C,edit,Tyler de Noche,36,4,1,0,0,6,27,0,,
+float,C,edit,84user,38,1,0,0,0,5,20,0,,
+float,H,mask,@wilfredor,5,0,0,0,5,0,0,5,0.8333333333333334,0.8333333333333334
+float,H,insert,@wilfredor,5,0,0,0,5,0,0,10,1.0,1.0
+float,H,partial,Carnegie6,1,0,0,0,1,0,0,1,0.75,0.75
+float,H,partial,E090,5,0,0,1,3,0,0,5,0.0,0.0
+float,H,partial,Tanvir Rahat,2,0,0,0,2,0,0,2,0.6,0.6
+float,H,partial,Muktee1494,2,0,0,0,0,0,0,2,0.0,0.0
+float,H,partial,Wikideas1,3,0,0,0,3,0,0,3,0.75,0.75
+float,H,partial,Matthewcasebier,3,0,0,0,3,0,0,3,0.6,0.6
+float,H,partial,W.carter,1,0,0,0,1,0,0,1,0.75,0.75
+float,H,partial,Zeliotvankaizer,3,0,0,0,0,0,0,3,0.0,0.0
+float,H,partial,SnowShoes8,3,0,0,0,1,0,0,3,0.0,0.0
+float,H,partial,E.Guggenbichler,1,0,0,0,0,0,0,1,0.0,0.0
+float,H,partial,Gudyma s,4,0,0,0,1,0,0,4,0.0,0.0
+float,H,partial,Quahadi,2,0,0,0,1,0,0,2,0.0,0.0
+float,H,partial,Kamigata0,2,0,0,1,1,0,0,2,0.0,0.0
+float,H,partial,JJMr19,4,0,0,0,2,0,0,4,0.0,0.0
+float,H,partial,Emmaodafe2080,3,0,0,0,3,0,0,3,0.5,0.5
+float,H,partial,Jesselikeswx,2,0,0,0,1,0,0,2,0.0,0.0
+float,H,partial,Rupertmaesglas,3,0,0,2,1,0,0,3,0.2,0.2
+float,H,partial,Dadjosm,1,0,0,1,0,0,0,1,0.16666666666666666,0.16666666666666666
+float,H,partial,Pouchita,2,0,0,0,0,0,0,2,0.0,0.0
+float,H,partial,Filo gèn',3,0,0,0,1,0,0,3,0.0,0.0
+float,H,partial,Залт Торопец,2,0,0,0,2,0,0,2,0.5,0.5
+float,H,partial,Rajani Gairshail,1,0,0,0,0,0,0,1,0.0,0.0
+float,H,partial,MdeVicente,1,0,0,0,0,0,0,1,0.0,0.0
+float,H,partial,Rhetos,5,0,0,2,2,0,0,5,0.0,0.0
+float,H,partial,Dvmsu,1,0,0,0,1,0,0,1,0.75,0.75
+float,H,partial,Poro26,1,0,0,0,1,0,0,1,0.6,0.6
+float,H,partial,Queen Asali,3,0,0,0,2,0,0,3,0.0,0.0
+float,H,partial,Yq2Yq,1,0,0,0,0,0,0,1,0.0,0.0
+float,H,partial,Slleong,5,0,0,1,4,0,0,5,0.0,0.0
+float,H,partial,Siliconred,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+float,H,partial,Acabashi,5,0,0,1,1,0,0,5,0.0,0.0
+float,H,partial,Mardetanha,2,0,0,0,0,0,0,2,0.0,0.0
+float,H,partial,Tcshaw427,5,0,0,1,2,0,0,5,0.0,0.0
+float,H,partial,Islahaddow,2,0,0,0,2,0,0,2,0.75,0.75
+float,H,partial,OJjnr,2,0,0,1,0,0,0,2,0.0,0.0
+float,H,partial,Ashleyam,5,0,0,1,0,0,0,5,0.0,0.0
+float,H,partial,Rhododendrites,5,0,0,1,1,0,0,5,0.0,0.0
+float,H,partial,LKorhonen,2,0,0,0,2,0,0,2,0.6,0.6
+float,H,partial,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+float,H,insert,E.Guggenbichler,2,0,0,0,0,0,0,4,0.0,0.0
+float,H,mask,Gudyma s,6,0,0,1,5,0,0,6,0.16666666666666666,0.16666666666666666
+float,H,insert,Quahadi,4,0,0,0,4,0,0,8,0.5,0.5
+float,H,mask,Kamigata0,5,0,0,0,5,0,0,5,0.4166666666666667,0.4166666666666667
+float,H,insert,JJMr19,6,0,0,0,6,0,0,12,0.8333333333333334,0.8333333333333334
+float,H,mask,Emmaodafe2080,5,0,0,0,5,0,0,5,0.5,0.5
+float,H,insert,Jesselikeswx,4,0,0,0,4,0,0,8,0.6666666666666666,0.6666666666666666
+float,H,mask,Rupertmaesglas,5,0,0,0,5,0,0,5,0.25,0.25
+float,H,insert,Pouchita,2,0,0,0,2,0,0,4,1.0,1.0
+float,H,mask,Filo gèn',3,0,0,1,2,0,0,3,0.08333333333333333,0.08333333333333333
+float,H,insert,Залт Торопец,2,0,0,0,2,0,0,4,0.8333333333333334,0.8333333333333334
+float,H,mask,Rhetos,7,0,0,0,7,0,0,7,0.8333333333333334,0.8333333333333334
+float,H,insert,Dvmsu,1,0,0,0,1,0,0,2,1.0,1.0
+float,H,mask,Poro26,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+float,H,insert,Queen Asali,5,0,0,0,5,0,0,10,0.16666666666666666,0.16666666666666666
+float,H,mask,Yq2Yq,2,0,0,0,2,0,0,2,1.0,1.0
+float,H,insert,Slleong,5,0,0,0,5,0,0,10,0.16666666666666666,0.16666666666666666
+float,H,mask,Siliconred,1,0,0,0,1,0,0,1,1.0,1.0
+float,H,insert,Acabashi,6,0,0,0,6,0,0,12,1.0,1.0
+float,H,mask,Mardetanha,3,0,0,0,3,0,0,3,1.0,1.0
+float,H,insert,Tcshaw427,6,0,0,0,6,0,0,12,0.8333333333333334,0.8333333333333334
+float,H,mask,Islahaddow,1,0,0,0,1,0,0,1,0.9166666666666666,0.9166666666666666
+float,H,insert,OJjnr,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+float,H,mask,Ashleyam,4,0,0,0,4,0,0,4,0.8333333333333334,0.8333333333333334
+float,H,insert,Rhododendrites,4,0,0,0,4,0,0,8,0.5,0.5
+float,H,mask,LKorhonen,1,0,0,0,0,0,0,1,0.0,0.0
+float,H,insert,Unyxium,1,0,0,0,1,0,0,2,1.0,1.0
+float,H,mask,E090,4,0,0,0,4,0,0,4,1.0,1.0
+float,H,insert,Matthewcasebier,4,0,0,0,4,0,0,8,0.5,0.5
+float,H,insert,Kamigata0,1,0,0,0,1,0,0,2,1.0,1.0
+float,H,mask,JJMr19,4,0,0,0,4,0,0,4,0.25,0.25
+float,H,insert,Emmaodafe2080,2,0,0,0,2,0,0,4,1.0,1.0
+float,H,insert,Filo gèn',3,0,0,0,3,0,0,6,1.0,1.0
+float,H,mask,Slleong,7,0,0,2,4,0,0,7,0.0,0.0
+float,H,mask,OJjnr,4,0,0,0,4,0,0,4,0.75,0.75
+float,H,insert,Ashleyam,7,0,0,0,7,0,0,14,0.8333333333333334,1.0
+float,H,mask,Rhododendrites,7,0,0,1,5,0,0,7,0.0,0.0
+float,H,insert,E090,4,0,0,0,4,0,0,8,1.0,1.0
+float,H,mask,Acabashi,5,0,0,0,5,0,0,5,0.5,0.5
+float,H,mask,Carnegie6,1,0,0,0,1,0,0,1,1.0,1.0
+float,H,mask,Tanvir Rahat,1,0,0,0,1,0,0,1,1.0,1.0
+float,H,insert,Muktee1494,1,0,0,0,1,0,0,2,1.0,1.0
+float,H,mask,Wikideas1,3,0,0,0,3,0,0,3,0.4166666666666667,0.4166666666666667
+float,H,mask,W.carter,1,0,0,0,1,0,0,1,1.0,1.0
+float,H,insert,Zeliotvankaizer,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+float,H,mask,SnowShoes8,1,0,0,0,1,0,0,1,0.4166666666666667,0.4166666666666667
+float,H,insert,Dadjosm,1,0,0,0,1,0,0,2,1.0,1.0
+float,H,mask,Pouchita,1,0,0,0,1,0,0,1,1.0,1.0
+float,H,mask,Залт Торопец,1,0,0,0,1,0,0,1,0.75,0.75
+float,H,insert,Rajani Gairshail,1,0,0,0,1,0,0,2,1.0,1.0
+float,H,mask,MdeVicente,1,0,0,1,0,0,0,1,0.08333333333333333,0.08333333333333333
+float,H,insert,Rhetos,5,0,0,0,5,0,0,10,1.0,1.0
+float,H,mask,Dvmsu,1,0,0,0,1,0,0,1,1.0,1.0
+float,H,insert,Poro26,1,0,0,0,1,0,0,2,1.0,1.0
+float,H,mask,Queen Asali,2,0,0,0,2,0,0,2,0.5833333333333334,0.5833333333333334
+float,H,insert,Yq2Yq,1,0,0,0,1,0,0,2,1.0,1.0
+float,H,insert,Siliconred,1,0,0,0,1,0,0,2,1.0,1.0
+float,H,insert,Mardetanha,2,0,0,0,2,0,0,4,1.0,1.0
+float,H,mask,Tcshaw427,5,0,0,1,4,0,0,5,0.0,0.0
+float,H,insert,Islahaddow,2,0,0,0,2,0,0,4,1.0,1.0
+float,H,insert,LKorhonen,3,0,0,0,3,0,0,6,0.0,0.0
+float,H,mask,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+float,H,insert,Gudyma s,4,0,0,0,4,0,0,8,0.6666666666666666,0.6666666666666666
+float,H,mask,Zeliotvankaizer,1,0,0,0,1,0,0,1,0.9166666666666666,0.9166666666666666
+float,H,insert,SnowShoes8,1,0,0,1,0,0,0,2,0.0,0.0
+float,H,insert,Rupertmaesglas,1,0,0,0,1,0,0,2,1.0,1.0
+float,H,podium,@CityofSantaFeSprings1957,300,11,0,0,0,57,208,0,,
+float,H,edit,Hatorcat,4,0,0,0,0,0,0,0,,
+float,H,edit,"Archer Productions, Inc.",56,3,0,0,0,8,47,0,,
+float,H,edit,6D,66,16,1,0,0,26,124,0,,
+float,H,edit,Tyler de Noche,36,3,0,0,0,6,23,0,,
+float,H,edit,84user,38,1,0,0,0,4,17,0,,
+int8,P,mask,@wilfredor,5,0,0,0,5,0,0,5,0.5833333333333334,0.5833333333333334
+int8,P,insert,@wilfredor,5,0,0,0,5,0,0,10,1.0,1.0
+int8,P,partial,Carnegie6,1,0,0,0,1,0,0,1,0.75,0.75
+int8,P,partial,E090,5,0,0,0,4,0,0,5,0.0,0.0
+int8,P,partial,Tanvir Rahat,2,0,0,0,2,0,0,2,0.8,0.8
+int8,P,partial,Muktee1494,2,0,0,0,0,0,0,2,0.0,0.0
+int8,P,partial,Wikideas1,3,0,0,0,3,0,0,3,0.75,0.75
+int8,P,partial,Matthewcasebier,3,0,0,0,3,0,0,3,0.6,0.6
+int8,P,partial,W.carter,1,0,0,0,1,0,0,1,0.75,0.75
+int8,P,partial,Zeliotvankaizer,3,0,0,0,0,0,0,3,0.0,0.0
+int8,P,partial,SnowShoes8,3,0,0,0,1,0,0,3,0.0,0.0
+int8,P,partial,E.Guggenbichler,1,0,0,0,0,0,0,1,0.0,0.0
+int8,P,partial,Gudyma s,4,0,0,0,1,0,0,4,0.0,0.0
+int8,P,partial,Quahadi,2,0,0,0,1,0,0,2,0.0,0.0
+int8,P,partial,Kamigata0,2,0,0,0,2,0,0,2,0.75,0.75
+int8,P,partial,JJMr19,4,0,0,0,2,0,0,4,0.0,0.0
+int8,P,partial,Emmaodafe2080,3,0,0,0,2,0,0,3,0.16666666666666666,0.16666666666666666
+int8,P,partial,Jesselikeswx,2,0,0,0,1,0,0,2,0.0,0.0
+int8,P,partial,Rupertmaesglas,3,0,0,0,3,0,0,3,0.75,0.75
+int8,P,partial,Dadjosm,1,0,0,0,1,0,0,1,0.6666666666666666,0.6666666666666666
+int8,P,partial,Pouchita,2,0,0,0,0,0,0,2,0.0,0.0
+int8,P,partial,Filo gèn',3,0,0,0,1,0,0,3,0.0,0.0
+int8,P,partial,Залт Торопец,2,0,0,0,2,0,0,2,0.6666666666666666,0.6666666666666666
+int8,P,partial,Rajani Gairshail,1,0,0,0,0,0,0,1,0.25,0.25
+int8,P,partial,MdeVicente,1,0,0,0,0,0,0,1,0.0,0.0
+int8,P,partial,Rhetos,5,0,0,0,4,0,0,5,0.0,0.0
+int8,P,partial,Dvmsu,1,0,0,0,1,0,0,1,0.75,0.75
+int8,P,partial,Poro26,1,0,0,0,1,0,0,1,0.4,0.4
+int8,P,partial,Queen Asali,3,0,0,0,2,0,0,3,0.0,0.0
+int8,P,partial,Yq2Yq,1,0,0,0,0,0,0,1,0.0,0.0
+int8,P,partial,Slleong,5,0,0,0,5,0,0,5,0.8,0.8
+int8,P,partial,Siliconred,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+int8,P,partial,Acabashi,5,0,0,0,2,0,0,5,0.0,0.0
+int8,P,partial,Mardetanha,2,0,0,0,0,0,0,2,0.0,0.0
+int8,P,partial,Tcshaw427,5,0,0,0,3,0,0,5,0.0,0.0
+int8,P,partial,Islahaddow,2,0,0,0,2,0,0,2,0.75,0.75
+int8,P,partial,OJjnr,2,0,0,0,1,0,0,2,0.0,0.0
+int8,P,partial,Ashleyam,5,0,0,0,1,0,0,5,0.0,0.0
+int8,P,partial,Rhododendrites,5,0,0,0,2,0,0,5,0.0,0.0
+int8,P,partial,LKorhonen,2,0,0,0,2,0,0,2,0.8,0.8
+int8,P,partial,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+int8,P,insert,E.Guggenbichler,2,0,0,0,0,0,0,4,0.0,0.0
+int8,P,mask,Gudyma s,6,0,0,0,5,0,0,6,0.08333333333333333,0.08333333333333333
+int8,P,insert,Quahadi,4,0,0,0,4,0,0,8,0.3333333333333333,0.3333333333333333
+int8,P,mask,Kamigata0,5,0,0,0,5,0,0,5,0.75,0.75
+int8,P,insert,JJMr19,6,0,0,0,6,0,0,12,0.8333333333333334,1.0
+int8,P,mask,Emmaodafe2080,5,0,0,0,4,0,0,5,0.16666666666666666,0.16666666666666666
+int8,P,insert,Jesselikeswx,4,0,0,0,4,0,0,8,1.0,1.0
+int8,P,mask,Rupertmaesglas,5,0,0,0,5,0,0,5,0.4166666666666667,0.4166666666666667
+int8,P,insert,Pouchita,2,0,0,0,2,0,0,4,1.0,1.0
+int8,P,mask,Filo gèn',3,0,0,0,3,0,0,3,0.4166666666666667,0.4166666666666667
+int8,P,insert,Залт Торопец,2,0,0,0,2,0,0,4,1.0,1.0
+int8,P,mask,Rhetos,7,0,0,0,6,0,0,7,0.08333333333333333,0.08333333333333333
+int8,P,insert,Dvmsu,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,mask,Poro26,1,0,0,0,1,0,0,1,0.4166666666666667,0.4166666666666667
+int8,P,insert,Queen Asali,5,0,0,0,5,0,0,10,1.0,1.0
+int8,P,mask,Yq2Yq,2,0,0,0,2,0,0,2,1.0,1.0
+int8,P,insert,Slleong,5,0,0,0,5,0,0,10,1.0,1.0
+int8,P,mask,Siliconred,1,0,0,0,1,0,0,1,1.0,1.0
+int8,P,insert,Acabashi,6,0,0,0,6,0,0,12,1.0,1.0
+int8,P,mask,Mardetanha,3,0,0,0,3,0,0,3,0.9166666666666666,0.9166666666666666
+int8,P,insert,Tcshaw427,6,0,0,0,6,0,0,12,1.0,1.0
+int8,P,mask,Islahaddow,1,0,0,0,1,0,0,1,1.0,1.0
+int8,P,insert,OJjnr,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+int8,P,mask,Ashleyam,4,0,0,0,4,0,0,4,0.75,0.75
+int8,P,insert,Rhododendrites,4,0,0,0,4,0,0,8,1.0,1.0
+int8,P,mask,LKorhonen,1,0,0,0,0,0,0,1,0.0,0.0
+int8,P,insert,Unyxium,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,mask,E090,4,0,0,0,4,0,0,4,1.0,1.0
+int8,P,insert,Matthewcasebier,4,0,0,0,4,0,0,8,1.0,1.0
+int8,P,insert,Kamigata0,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,mask,JJMr19,4,0,0,0,4,0,0,4,0.3333333333333333,0.3333333333333333
+int8,P,insert,Emmaodafe2080,2,0,0,0,2,0,0,4,1.0,1.0
+int8,P,insert,Filo gèn',3,0,0,0,3,0,0,6,1.0,1.0
+int8,P,mask,Slleong,7,0,0,0,6,0,0,7,0.0,0.0
+int8,P,mask,OJjnr,4,0,0,0,4,0,0,4,0.5833333333333334,0.5833333333333334
+int8,P,insert,Ashleyam,7,0,0,0,7,0,0,14,1.0,1.0
+int8,P,mask,Rhododendrites,7,0,0,0,6,0,0,7,0.16666666666666666,0.16666666666666666
+int8,P,insert,E090,4,0,0,0,4,0,0,8,1.0,1.0
+int8,P,mask,Acabashi,5,0,0,0,5,0,0,5,0.3333333333333333,0.3333333333333333
+int8,P,mask,Carnegie6,1,0,0,0,1,0,0,1,1.0,1.0
+int8,P,mask,Tanvir Rahat,1,0,0,0,1,0,0,1,1.0,1.0
+int8,P,insert,Muktee1494,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,mask,Wikideas1,3,0,0,0,2,0,0,3,0.0,0.0
+int8,P,mask,W.carter,1,0,0,0,1,0,0,1,1.0,1.0
+int8,P,insert,Zeliotvankaizer,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,mask,SnowShoes8,1,0,0,0,1,0,0,1,0.6666666666666666,0.6666666666666666
+int8,P,insert,Dadjosm,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,mask,Pouchita,1,0,0,0,1,0,0,1,1.0,1.0
+int8,P,mask,Залт Торопец,1,0,0,0,1,0,0,1,0.3333333333333333,0.3333333333333333
+int8,P,insert,Rajani Gairshail,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,mask,MdeVicente,1,0,0,0,1,0,0,1,0.25,0.25
+int8,P,insert,Rhetos,5,0,0,0,5,0,0,10,0.16666666666666666,0.16666666666666666
+int8,P,mask,Dvmsu,1,0,0,0,1,0,0,1,0.6666666666666666,0.6666666666666666
+int8,P,insert,Poro26,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,mask,Queen Asali,2,0,0,0,2,0,0,2,0.5,0.5
+int8,P,insert,Yq2Yq,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,insert,Siliconred,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,insert,Mardetanha,2,0,0,0,2,0,0,4,1.0,1.0
+int8,P,mask,Tcshaw427,5,0,0,0,5,0,0,5,0.25,0.25
+int8,P,insert,Islahaddow,2,0,0,0,2,0,0,4,1.0,1.0
+int8,P,insert,LKorhonen,3,0,0,0,3,0,0,6,0.5,0.5
+int8,P,mask,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+int8,P,insert,Gudyma s,4,0,0,0,4,0,0,8,0.8333333333333334,0.8333333333333334
+int8,P,mask,Zeliotvankaizer,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+int8,P,insert,SnowShoes8,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,insert,Rupertmaesglas,1,0,0,0,1,0,0,2,1.0,1.0
+int8,P,podium,@CityofSantaFeSprings1957,300,153,0,0,0,191,945,0,,
+int8,P,edit,Hatorcat,4,0,0,0,0,0,0,0,,
+int8,P,edit,"Archer Productions, Inc.",56,5,0,0,0,13,56,0,,
+int8,P,edit,6D,66,19,0,0,0,24,122,0,,
+int8,P,edit,Tyler de Noche,36,3,0,0,0,7,28,0,,
+int8,P,edit,84user,38,6,0,0,0,10,44,0,,
+int8,A,mask,@wilfredor,5,0,0,0,5,0,0,5,0.8333333333333334,0.8333333333333334
+int8,A,insert,@wilfredor,5,0,0,0,5,0,0,10,1.0,1.0
+int8,A,partial,Carnegie6,1,0,0,0,1,0,0,1,0.75,0.75
+int8,A,partial,E090,5,0,0,0,4,0,0,5,0.0,0.0
+int8,A,partial,Tanvir Rahat,2,0,0,0,2,0,0,2,0.8,0.8
+int8,A,partial,Muktee1494,2,0,0,0,0,0,0,2,0.0,0.0
+int8,A,partial,Wikideas1,3,0,0,0,3,0,0,3,0.75,0.75
+int8,A,partial,Matthewcasebier,3,0,0,0,3,0,0,3,0.6,0.6
+int8,A,partial,W.carter,1,0,0,0,1,0,0,1,0.75,0.75
+int8,A,partial,Zeliotvankaizer,3,0,0,0,0,0,0,3,0.0,0.0
+int8,A,partial,SnowShoes8,3,0,0,0,1,0,0,3,0.0,0.0
+int8,A,partial,E.Guggenbichler,1,0,0,0,0,0,0,1,0.0,0.0
+int8,A,partial,Gudyma s,4,0,0,0,2,0,0,4,0.0,0.0
+int8,A,partial,Quahadi,2,0,0,0,2,0,0,2,0.5,0.5
+int8,A,partial,Kamigata0,2,0,0,1,1,0,0,2,0.0,0.0
+int8,A,partial,JJMr19,4,0,0,0,2,0,0,4,0.0,0.0
+int8,A,partial,Emmaodafe2080,3,0,0,0,3,0,0,3,0.75,0.75
+int8,A,partial,Jesselikeswx,2,0,0,0,1,0,0,2,0.0,0.0
+int8,A,partial,Rupertmaesglas,3,0,0,1,2,0,0,3,0.2,0.2
+int8,A,partial,Dadjosm,1,0,0,1,0,0,0,1,0.3333333333333333,0.3333333333333333
+int8,A,partial,Pouchita,2,0,0,0,0,0,0,2,0.0,0.0
+int8,A,partial,Filo gèn',3,0,0,0,1,0,0,3,0.2,0.2
+int8,A,partial,Залт Торопец,2,0,0,0,2,0,0,2,0.5,0.5
+int8,A,partial,Rajani Gairshail,1,0,0,0,0,0,0,1,0.25,0.25
+int8,A,partial,MdeVicente,1,0,0,0,0,0,0,1,0.0,0.0
+int8,A,partial,Rhetos,5,0,0,1,3,0,0,5,0.0,0.0
+int8,A,partial,Dvmsu,1,0,0,0,1,0,0,1,0.75,0.75
+int8,A,partial,Poro26,1,0,0,0,1,0,0,1,0.8,0.8
+int8,A,partial,Queen Asali,3,0,0,0,2,0,0,3,0.0,0.0
+int8,A,partial,Yq2Yq,1,0,0,0,0,0,0,1,0.0,0.0
+int8,A,partial,Slleong,5,0,0,0,5,0,0,5,0.6,0.6
+int8,A,partial,Siliconred,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+int8,A,partial,Acabashi,5,0,0,0,2,0,0,5,0.0,0.0
+int8,A,partial,Mardetanha,2,0,0,0,0,0,0,2,0.0,0.0
+int8,A,partial,Tcshaw427,5,0,0,1,2,0,0,5,0.0,0.0
+int8,A,partial,Islahaddow,2,0,0,0,2,0,0,2,0.75,0.75
+int8,A,partial,OJjnr,2,0,0,0,1,0,0,2,0.0,0.0
+int8,A,partial,Ashleyam,5,0,0,0,1,0,0,5,0.0,0.0
+int8,A,partial,Rhododendrites,5,0,0,1,1,0,0,5,0.0,0.0
+int8,A,partial,LKorhonen,2,0,0,0,2,0,0,2,0.8,0.8
+int8,A,partial,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+int8,A,insert,E.Guggenbichler,2,0,0,0,0,0,0,4,0.0,0.0
+int8,A,mask,Gudyma s,6,0,0,0,5,0,0,6,0.0,0.0
+int8,A,insert,Quahadi,4,0,0,0,4,0,0,8,0.5,0.5
+int8,A,mask,Kamigata0,5,0,0,0,5,0,0,5,0.3333333333333333,0.3333333333333333
+int8,A,insert,JJMr19,6,0,0,0,6,0,0,12,0.8333333333333334,0.8333333333333334
+int8,A,mask,Emmaodafe2080,5,0,0,0,5,0,0,5,0.5,0.5
+int8,A,insert,Jesselikeswx,4,0,0,0,4,0,0,8,0.8333333333333334,0.8333333333333334
+int8,A,mask,Rupertmaesglas,5,0,0,0,5,0,0,5,0.3333333333333333,0.3333333333333333
+int8,A,insert,Pouchita,2,0,0,0,2,0,0,4,1.0,1.0
+int8,A,mask,Filo gèn',3,0,0,1,2,0,0,3,0.16666666666666666,0.16666666666666666
+int8,A,insert,Залт Торопец,2,0,0,0,2,0,0,4,1.0,1.0
+int8,A,mask,Rhetos,7,0,0,0,7,0,0,7,0.8333333333333334,0.8333333333333334
+int8,A,insert,Dvmsu,1,0,0,0,1,0,0,2,1.0,1.0
+int8,A,mask,Poro26,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+int8,A,insert,Queen Asali,5,0,0,0,5,0,0,10,0.16666666666666666,0.16666666666666666
+int8,A,mask,Yq2Yq,2,0,0,0,2,0,0,2,1.0,1.0
+int8,A,insert,Slleong,5,0,0,0,5,0,0,10,0.5,0.5
+int8,A,mask,Siliconred,1,0,0,0,1,0,0,1,1.0,1.0
+int8,A,insert,Acabashi,6,0,0,0,6,0,0,12,1.0,1.0
+int8,A,mask,Mardetanha,3,0,0,0,3,0,0,3,1.0,1.0
+int8,A,insert,Tcshaw427,6,0,0,0,6,0,0,12,0.8333333333333334,0.8333333333333334
+int8,A,mask,Islahaddow,1,0,0,0,1,0,0,1,1.0,1.0
+int8,A,insert,OJjnr,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+int8,A,mask,Ashleyam,4,0,0,0,4,0,0,4,0.8333333333333334,0.8333333333333334
+int8,A,insert,Rhododendrites,4,0,0,0,4,0,0,8,0.6666666666666666,0.6666666666666666
+int8,A,mask,LKorhonen,1,0,0,0,0,0,0,1,0.0,0.0
+int8,A,insert,Unyxium,1,0,0,0,1,0,0,2,1.0,1.0
+int8,A,mask,E090,4,0,0,0,4,0,0,4,1.0,1.0
+int8,A,insert,Matthewcasebier,4,0,0,0,4,0,0,8,1.0,1.0
+int8,A,insert,Kamigata0,1,0,0,0,1,0,0,2,1.0,1.0
+int8,A,mask,JJMr19,4,0,0,0,4,0,0,4,0.3333333333333333,0.3333333333333333
+int8,A,insert,Emmaodafe2080,2,0,0,0,2,0,0,4,1.0,1.0
+int8,A,insert,Filo gèn',3,0,0,0,3,0,0,6,1.0,1.0
+int8,A,mask,Slleong,7,0,0,2,4,0,0,7,0.0,0.0
+int8,A,mask,OJjnr,4,0,0,0,4,0,0,4,0.9166666666666666,0.9166666666666666
+int8,A,insert,Ashleyam,7,0,0,0,7,0,0,14,0.8333333333333334,1.0
+int8,A,mask,Rhododendrites,7,0,0,1,5,0,0,7,0.0,0.0
+int8,A,insert,E090,4,0,0,0,4,0,0,8,1.0,1.0
+int8,A,mask,Acabashi,5,0,0,0,5,0,0,5,0.5,0.5
+int8,A,mask,Carnegie6,1,0,0,0,1,0,0,1,1.0,1.0
+int8,A,mask,Tanvir Rahat,1,0,0,0,1,0,0,1,1.0,1.0
+int8,A,insert,Muktee1494,1,0,0,0,1,0,0,2,1.0,1.0
+int8,A,mask,Wikideas1,3,0,0,0,3,0,0,3,0.5,0.5
+int8,A,mask,W.carter,1,0,0,0,1,0,0,1,1.0,1.0
+int8,A,insert,Zeliotvankaizer,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+int8,A,mask,SnowShoes8,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+int8,A,insert,Dadjosm,1,0,0,0,1,0,0,2,1.0,1.0
+int8,A,mask,Pouchita,1,0,0,0,1,0,0,1,1.0,1.0
+int8,A,mask,Залт Торопец,1,0,0,0,1,0,0,1,0.6666666666666666,0.6666666666666666
+int8,A,insert,Rajani Gairshail,1,0,0,0,1,0,0,2,1.0,1.0
+int8,A,mask,MdeVicente,1,0,0,0,1,0,0,1,0.25,0.25
+int8,A,insert,Rhetos,5,0,0,0,5,0,0,10,1.0,1.0
+int8,A,mask,Dvmsu,1,0,0,0,1,0,0,1,1.0,1.0
+int8,A,insert,Poro26,1,0,0,0,1,0,0,2,1.0,1.0
+int8,A,mask,Queen Asali,2,0,0,0,2,0,0,2,0.5833333333333334,0.5833333333333334
+int8,A,insert,Yq2Yq,1,0,0,0,1,0,0,2,1.0,1.0
+int8,A,insert,Siliconred,1,0,0,0,1,0,0,2,1.0,1.0
+int8,A,insert,Mardetanha,2,0,0,0,2,0,0,4,1.0,1.0
+int8,A,mask,Tcshaw427,5,0,0,1,4,0,0,5,0.16666666666666666,0.16666666666666666
+int8,A,insert,Islahaddow,2,0,0,0,2,0,0,4,1.0,1.0
+int8,A,insert,LKorhonen,3,0,0,0,3,0,0,6,0.0,0.0
+int8,A,mask,Unyxium,1,0,0,0,1,0,0,1,0.3333333333333333,0.3333333333333333
+int8,A,insert,Gudyma s,4,0,0,0,4,0,0,8,1.0,1.0
+int8,A,mask,Zeliotvankaizer,1,0,0,0,1,0,0,1,0.9166666666666666,0.9166666666666666
+int8,A,insert,SnowShoes8,1,0,0,1,0,0,0,2,0.0,0.0
+int8,A,insert,Rupertmaesglas,1,0,0,0,1,0,0,2,1.0,1.0
+int8,A,podium,@CityofSantaFeSprings1957,300,169,29,0,0,190,1010,0,,
+int8,A,edit,Hatorcat,4,0,0,0,0,0,0,0,,
+int8,A,edit,"Archer Productions, Inc.",56,5,1,0,0,10,53,0,,
+int8,A,edit,6D,66,22,5,0,0,31,142,0,,
+int8,A,edit,Tyler de Noche,36,5,2,0,0,7,36,0,,
+int8,A,edit,84user,38,1,0,0,0,6,25,0,,
+int8,C,mask,@wilfredor,5,0,0,0,5,0,0,5,0.8333333333333334,0.8333333333333334
+int8,C,insert,@wilfredor,5,0,0,0,5,0,0,10,1.0,1.0
+int8,C,partial,Carnegie6,1,0,0,0,1,0,0,1,0.75,0.75
+int8,C,partial,E090,5,0,0,0,4,0,0,5,0.0,0.0
+int8,C,partial,Tanvir Rahat,2,0,0,0,2,0,0,2,0.6,0.6
+int8,C,partial,Muktee1494,2,0,0,0,0,0,0,2,0.0,0.0
+int8,C,partial,Wikideas1,3,0,0,0,3,0,0,3,0.75,0.75
+int8,C,partial,Matthewcasebier,3,0,0,0,3,0,0,3,0.4,0.4
+int8,C,partial,W.carter,1,0,0,0,1,0,0,1,0.75,0.75
+int8,C,partial,Zeliotvankaizer,3,0,0,0,0,0,0,3,0.0,0.0
+int8,C,partial,SnowShoes8,3,0,0,0,1,0,0,3,0.0,0.0
+int8,C,partial,E.Guggenbichler,1,0,0,0,0,0,0,1,0.0,0.0
+int8,C,partial,Gudyma s,4,0,0,0,1,0,0,4,0.0,0.0
+int8,C,partial,Quahadi,2,0,0,0,1,0,0,2,0.0,0.0
+int8,C,partial,Kamigata0,2,0,0,1,1,0,0,2,0.0,0.0
+int8,C,partial,JJMr19,4,0,0,0,2,0,0,4,0.0,0.0
+int8,C,partial,Emmaodafe2080,3,0,0,0,3,0,0,3,0.6666666666666666,0.6666666666666666
+int8,C,partial,Jesselikeswx,2,0,0,1,0,0,0,2,0.0,0.0
+int8,C,partial,Rupertmaesglas,3,0,0,2,1,0,0,3,0.2,0.2
+int8,C,partial,Dadjosm,1,0,0,1,0,0,0,1,0.16666666666666666,0.16666666666666666
+int8,C,partial,Pouchita,2,0,0,0,0,0,0,2,0.0,0.0
+int8,C,partial,Filo gèn',3,0,0,0,1,0,0,3,0.0,0.0
+int8,C,partial,Залт Торопец,2,0,0,0,2,0,0,2,0.5,0.5
+int8,C,partial,Rajani Gairshail,1,0,0,0,0,0,0,1,0.0,0.0
+int8,C,partial,MdeVicente,1,0,0,0,0,0,0,1,0.0,0.0
+int8,C,partial,Rhetos,5,0,0,1,3,0,0,5,0.0,0.0
+int8,C,partial,Dvmsu,1,0,0,0,1,0,0,1,0.75,0.75
+int8,C,partial,Poro26,1,0,0,1,0,0,0,1,0.2,0.2
+int8,C,partial,Queen Asali,3,0,0,0,2,0,0,3,0.0,0.0
+int8,C,partial,Yq2Yq,1,0,0,0,0,0,0,1,0.0,0.0
+int8,C,partial,Slleong,5,0,0,1,4,0,0,5,0.0,0.0
+int8,C,partial,Siliconred,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+int8,C,partial,Acabashi,5,0,0,1,1,0,0,5,0.0,0.0
+int8,C,partial,Mardetanha,2,0,0,0,0,0,0,2,0.0,0.0
+int8,C,partial,Tcshaw427,5,0,0,1,2,0,0,5,0.0,0.0
+int8,C,partial,Islahaddow,2,0,0,1,1,0,0,2,0.5,0.5
+int8,C,partial,OJjnr,2,0,0,0,1,0,0,2,0.0,0.0
+int8,C,partial,Ashleyam,5,0,0,1,0,0,0,5,0.0,0.0
+int8,C,partial,Rhododendrites,5,0,0,1,1,0,0,5,0.0,0.0
+int8,C,partial,LKorhonen,2,0,0,0,2,0,0,2,0.6,0.6
+int8,C,partial,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+int8,C,insert,E.Guggenbichler,2,0,0,0,0,0,0,4,0.0,0.0
+int8,C,mask,Gudyma s,6,0,0,1,5,0,0,6,0.08333333333333333,0.08333333333333333
+int8,C,insert,Quahadi,4,0,0,0,4,0,0,8,0.5,0.5
+int8,C,mask,Kamigata0,5,0,0,0,5,0,0,5,0.3333333333333333,0.3333333333333333
+int8,C,insert,JJMr19,6,0,0,0,6,0,0,12,0.8333333333333334,1.0
+int8,C,mask,Emmaodafe2080,5,0,0,0,5,0,0,5,0.5,0.5
+int8,C,insert,Jesselikeswx,4,0,0,0,4,0,0,8,0.6666666666666666,0.6666666666666666
+int8,C,mask,Rupertmaesglas,5,0,0,1,4,0,0,5,0.16666666666666666,0.16666666666666666
+int8,C,insert,Pouchita,2,0,0,0,2,0,0,4,1.0,1.0
+int8,C,mask,Filo gèn',3,0,0,1,2,0,0,3,0.08333333333333333,0.08333333333333333
+int8,C,insert,Залт Торопец,2,0,0,0,2,0,0,4,0.6666666666666666,0.6666666666666666
+int8,C,mask,Rhetos,7,0,0,0,7,0,0,7,0.75,0.75
+int8,C,insert,Dvmsu,1,0,0,0,1,0,0,2,1.0,1.0
+int8,C,mask,Poro26,1,0,0,0,1,0,0,1,0.75,0.75
+int8,C,insert,Queen Asali,5,0,0,0,5,0,0,10,0.16666666666666666,0.16666666666666666
+int8,C,mask,Yq2Yq,2,0,0,0,2,0,0,2,1.0,1.0
+int8,C,insert,Slleong,5,0,0,0,5,0,0,10,0.0,0.0
+int8,C,mask,Siliconred,1,0,0,0,1,0,0,1,1.0,1.0
+int8,C,insert,Acabashi,6,0,0,0,6,0,0,12,1.0,1.0
+int8,C,mask,Mardetanha,3,0,0,0,3,0,0,3,1.0,1.0
+int8,C,insert,Tcshaw427,6,0,0,0,6,0,0,12,0.8333333333333334,0.8333333333333334
+int8,C,mask,Islahaddow,1,0,0,0,1,0,0,1,0.9166666666666666,0.9166666666666666
+int8,C,insert,OJjnr,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+int8,C,mask,Ashleyam,4,0,0,0,4,0,0,4,0.6666666666666666,0.6666666666666666
+int8,C,insert,Rhododendrites,4,0,0,0,4,0,0,8,0.5,0.5
+int8,C,mask,LKorhonen,1,0,0,0,0,0,0,1,0.0,0.0
+int8,C,insert,Unyxium,1,0,0,0,1,0,0,2,1.0,1.0
+int8,C,mask,E090,4,0,0,0,4,0,0,4,1.0,1.0
+int8,C,insert,Matthewcasebier,4,0,0,0,4,0,0,8,0.5,0.5
+int8,C,insert,Kamigata0,1,0,0,0,1,0,0,2,1.0,1.0
+int8,C,mask,JJMr19,4,0,0,2,2,0,0,4,0.16666666666666666,0.16666666666666666
+int8,C,insert,Emmaodafe2080,2,0,0,0,2,0,0,4,1.0,1.0
+int8,C,insert,Filo gèn',3,0,0,0,3,0,0,6,1.0,1.0
+int8,C,mask,Slleong,7,0,0,3,3,0,0,7,0.0,0.0
+int8,C,mask,OJjnr,4,0,0,0,4,0,0,4,0.5833333333333334,0.5833333333333334
+int8,C,insert,Ashleyam,7,0,0,0,7,0,0,14,0.8333333333333334,1.0
+int8,C,mask,Rhododendrites,7,0,0,1,5,0,0,7,0.0,0.0
+int8,C,insert,E090,4,0,0,0,4,0,0,8,1.0,1.0
+int8,C,mask,Acabashi,5,0,0,0,5,0,0,5,0.4166666666666667,0.4166666666666667
+int8,C,mask,Carnegie6,1,0,0,0,1,0,0,1,1.0,1.0
+int8,C,mask,Tanvir Rahat,1,0,0,0,1,0,0,1,1.0,1.0
+int8,C,insert,Muktee1494,1,0,0,0,1,0,0,2,1.0,1.0
+int8,C,mask,Wikideas1,3,0,0,0,3,0,0,3,0.5,0.5
+int8,C,mask,W.carter,1,0,0,0,1,0,0,1,1.0,1.0
+int8,C,insert,Zeliotvankaizer,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+int8,C,mask,SnowShoes8,1,0,0,0,1,0,0,1,0.5,0.5
+int8,C,insert,Dadjosm,1,0,0,0,1,0,0,2,1.0,1.0
+int8,C,mask,Pouchita,1,0,0,0,1,0,0,1,1.0,1.0
+int8,C,mask,Залт Торопец,1,0,0,0,1,0,0,1,0.5,0.5
+int8,C,insert,Rajani Gairshail,1,0,0,0,1,0,0,2,1.0,1.0
+int8,C,mask,MdeVicente,1,0,0,1,0,0,0,1,0.0,0.0
+int8,C,insert,Rhetos,5,0,0,0,5,0,0,10,1.0,1.0
+int8,C,mask,Dvmsu,1,0,0,0,1,0,0,1,1.0,1.0
+int8,C,insert,Poro26,1,0,0,0,1,0,0,2,1.0,1.0
+int8,C,mask,Queen Asali,2,0,0,0,2,0,0,2,0.5,0.5
+int8,C,insert,Yq2Yq,1,0,0,0,1,0,0,2,1.0,1.0
+int8,C,insert,Siliconred,1,0,0,0,1,0,0,2,1.0,1.0
+int8,C,insert,Mardetanha,2,0,0,0,2,0,0,4,1.0,1.0
+int8,C,mask,Tcshaw427,5,0,0,1,4,0,0,5,0.0,0.0
+int8,C,insert,Islahaddow,2,0,0,0,2,0,0,4,1.0,1.0
+int8,C,insert,LKorhonen,3,0,0,0,3,0,0,6,0.0,0.0
+int8,C,mask,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+int8,C,insert,Gudyma s,4,0,0,0,4,0,0,8,0.6666666666666666,0.6666666666666666
+int8,C,mask,Zeliotvankaizer,1,0,0,0,1,0,0,1,0.9166666666666666,0.9166666666666666
+int8,C,insert,SnowShoes8,1,0,0,1,0,0,0,2,0.0,0.0
+int8,C,insert,Rupertmaesglas,1,0,0,0,1,0,0,2,1.0,1.0
+int8,C,podium,@CityofSantaFeSprings1957,300,117,11,0,0,166,782,0,,
+int8,C,edit,Hatorcat,4,0,0,0,0,0,0,0,,
+int8,C,edit,"Archer Productions, Inc.",56,3,0,0,0,8,47,0,,
+int8,C,edit,6D,66,20,3,0,0,28,131,0,,
+int8,C,edit,Tyler de Noche,36,4,1,0,0,6,27,0,,
+int8,C,edit,84user,38,1,0,0,0,5,20,0,,
+int8,H,mask,@wilfredor,5,0,0,0,5,0,0,5,0.8333333333333334,0.8333333333333334
+int8,H,insert,@wilfredor,5,0,0,0,5,0,0,10,1.0,1.0
+int8,H,partial,Carnegie6,1,0,0,0,1,0,0,1,0.75,0.75
+int8,H,partial,E090,5,0,0,0,4,0,0,5,0.0,0.0
+int8,H,partial,Tanvir Rahat,2,0,0,0,2,0,0,2,0.6,0.6
+int8,H,partial,Muktee1494,2,0,0,0,0,0,0,2,0.0,0.0
+int8,H,partial,Wikideas1,3,0,0,0,3,0,0,3,0.75,0.75
+int8,H,partial,Matthewcasebier,3,0,0,0,3,0,0,3,0.6,0.6
+int8,H,partial,W.carter,1,0,0,0,1,0,0,1,0.75,0.75
+int8,H,partial,Zeliotvankaizer,3,0,0,0,0,0,0,3,0.0,0.0
+int8,H,partial,SnowShoes8,3,0,0,0,1,0,0,3,0.0,0.0
+int8,H,partial,E.Guggenbichler,1,0,0,0,0,0,0,1,0.0,0.0
+int8,H,partial,Gudyma s,4,0,0,0,1,0,0,4,0.0,0.0
+int8,H,partial,Quahadi,2,0,0,0,1,0,0,2,0.0,0.0
+int8,H,partial,Kamigata0,2,0,0,1,1,0,0,2,0.0,0.0
+int8,H,partial,JJMr19,4,0,0,0,2,0,0,4,0.0,0.0
+int8,H,partial,Emmaodafe2080,3,0,0,0,3,0,0,3,0.5,0.5
+int8,H,partial,Jesselikeswx,2,0,0,0,1,0,0,2,0.0,0.0
+int8,H,partial,Rupertmaesglas,3,0,0,2,1,0,0,3,0.16666666666666666,0.16666666666666666
+int8,H,partial,Dadjosm,1,0,0,1,0,0,0,1,0.16666666666666666,0.16666666666666666
+int8,H,partial,Pouchita,2,0,0,0,0,0,0,2,0.0,0.0
+int8,H,partial,Filo gèn',3,0,0,0,1,0,0,3,0.0,0.0
+int8,H,partial,Залт Торопец,2,0,0,0,2,0,0,2,0.5,0.5
+int8,H,partial,Rajani Gairshail,1,0,0,0,0,0,0,1,0.0,0.0
+int8,H,partial,MdeVicente,1,0,0,0,0,0,0,1,0.0,0.0
+int8,H,partial,Rhetos,5,0,0,2,2,0,0,5,0.0,0.0
+int8,H,partial,Dvmsu,1,0,0,0,1,0,0,1,0.75,0.75
+int8,H,partial,Poro26,1,0,0,0,1,0,0,1,0.6,0.6
+int8,H,partial,Queen Asali,3,0,0,0,2,0,0,3,0.0,0.0
+int8,H,partial,Yq2Yq,1,0,0,0,0,0,0,1,0.0,0.0
+int8,H,partial,Slleong,5,0,0,1,4,0,0,5,0.0,0.0
+int8,H,partial,Siliconred,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+int8,H,partial,Acabashi,5,0,0,1,1,0,0,5,0.0,0.0
+int8,H,partial,Mardetanha,2,0,0,0,0,0,0,2,0.0,0.0
+int8,H,partial,Tcshaw427,5,0,0,1,2,0,0,5,0.0,0.0
+int8,H,partial,Islahaddow,2,0,0,1,1,0,0,2,0.5,0.5
+int8,H,partial,OJjnr,2,0,0,1,0,0,0,2,0.0,0.0
+int8,H,partial,Ashleyam,5,0,0,1,0,0,0,5,0.0,0.0
+int8,H,partial,Rhododendrites,5,0,0,1,1,0,0,5,0.0,0.0
+int8,H,partial,LKorhonen,2,0,0,0,2,0,0,2,0.6,0.6
+int8,H,partial,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+int8,H,insert,E.Guggenbichler,2,0,0,0,0,0,0,4,0.0,0.0
+int8,H,mask,Gudyma s,6,0,0,1,5,0,0,6,0.08333333333333333,0.08333333333333333
+int8,H,insert,Quahadi,4,0,0,0,4,0,0,8,0.5,0.5
+int8,H,mask,Kamigata0,5,0,0,0,5,0,0,5,0.4166666666666667,0.4166666666666667
+int8,H,insert,JJMr19,6,0,0,0,6,0,0,12,0.8333333333333334,0.8333333333333334
+int8,H,mask,Emmaodafe2080,5,0,0,0,5,0,0,5,0.3333333333333333,0.3333333333333333
+int8,H,insert,Jesselikeswx,4,0,0,0,4,0,0,8,0.6666666666666666,0.6666666666666666
+int8,H,mask,Rupertmaesglas,5,0,0,0,5,0,0,5,0.25,0.25
+int8,H,insert,Pouchita,2,0,0,0,2,0,0,4,1.0,1.0
+int8,H,mask,Filo gèn',3,0,0,1,2,0,0,3,0.08333333333333333,0.08333333333333333
+int8,H,insert,Залт Торопец,2,0,0,0,2,0,0,4,0.8333333333333334,0.8333333333333334
+int8,H,mask,Rhetos,7,0,0,0,7,0,0,7,0.8333333333333334,0.8333333333333334
+int8,H,insert,Dvmsu,1,0,0,0,1,0,0,2,1.0,1.0
+int8,H,mask,Poro26,1,0,0,0,1,0,0,1,0.8333333333333334,0.8333333333333334
+int8,H,insert,Queen Asali,5,0,0,0,5,0,0,10,0.16666666666666666,0.16666666666666666
+int8,H,mask,Yq2Yq,2,0,0,0,2,0,0,2,1.0,1.0
+int8,H,insert,Slleong,5,0,0,0,5,0,0,10,0.16666666666666666,0.16666666666666666
+int8,H,mask,Siliconred,1,0,0,0,1,0,0,1,1.0,1.0
+int8,H,insert,Acabashi,6,0,0,0,6,0,0,12,1.0,1.0
+int8,H,mask,Mardetanha,3,0,0,0,3,0,0,3,1.0,1.0
+int8,H,insert,Tcshaw427,6,0,0,0,6,0,0,12,0.8333333333333334,0.8333333333333334
+int8,H,mask,Islahaddow,1,0,0,0,1,0,0,1,0.9166666666666666,0.9166666666666666
+int8,H,insert,OJjnr,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+int8,H,mask,Ashleyam,4,0,0,0,4,0,0,4,0.75,0.75
+int8,H,insert,Rhododendrites,4,0,0,0,4,0,0,8,0.5,0.5
+int8,H,mask,LKorhonen,1,0,0,0,0,0,0,1,0.0,0.0
+int8,H,insert,Unyxium,1,0,0,0,1,0,0,2,1.0,1.0
+int8,H,mask,E090,4,0,0,0,4,0,0,4,1.0,1.0
+int8,H,insert,Matthewcasebier,4,0,0,0,4,0,0,8,0.6666666666666666,0.6666666666666666
+int8,H,insert,Kamigata0,1,0,0,0,1,0,0,2,1.0,1.0
+int8,H,mask,JJMr19,4,0,0,1,3,0,0,4,0.16666666666666666,0.16666666666666666
+int8,H,insert,Emmaodafe2080,2,0,0,0,2,0,0,4,1.0,1.0
+int8,H,insert,Filo gèn',3,0,0,0,3,0,0,6,1.0,1.0
+int8,H,mask,Slleong,7,0,0,1,5,0,0,7,0.0,0.0
+int8,H,mask,OJjnr,4,0,0,0,4,0,0,4,0.75,0.75
+int8,H,insert,Ashleyam,7,0,0,0,7,0,0,14,0.8333333333333334,1.0
+int8,H,mask,Rhododendrites,7,0,0,1,5,0,0,7,0.0,0.0
+int8,H,insert,E090,4,0,0,0,4,0,0,8,1.0,1.0
+int8,H,mask,Acabashi,5,0,0,0,5,0,0,5,0.4166666666666667,0.4166666666666667
+int8,H,mask,Carnegie6,1,0,0,0,1,0,0,1,1.0,1.0
+int8,H,mask,Tanvir Rahat,1,0,0,0,1,0,0,1,1.0,1.0
+int8,H,insert,Muktee1494,1,0,0,0,1,0,0,2,1.0,1.0
+int8,H,mask,Wikideas1,3,0,0,0,3,0,0,3,0.4166666666666667,0.4166666666666667
+int8,H,mask,W.carter,1,0,0,0,1,0,0,1,1.0,1.0
+int8,H,insert,Zeliotvankaizer,1,0,0,0,1,0,0,2,0.8333333333333334,0.8333333333333334
+int8,H,mask,SnowShoes8,1,0,0,0,1,0,0,1,0.3333333333333333,0.3333333333333333
+int8,H,insert,Dadjosm,1,0,0,0,1,0,0,2,1.0,1.0
+int8,H,mask,Pouchita,1,0,0,0,1,0,0,1,1.0,1.0
+int8,H,mask,Залт Торопец,1,0,0,0,1,0,0,1,0.75,0.75
+int8,H,insert,Rajani Gairshail,1,0,0,0,1,0,0,2,1.0,1.0
+int8,H,mask,MdeVicente,1,0,0,1,0,0,0,1,0.08333333333333333,0.08333333333333333
+int8,H,insert,Rhetos,5,0,0,0,5,0,0,10,1.0,1.0
+int8,H,mask,Dvmsu,1,0,0,0,1,0,0,1,1.0,1.0
+int8,H,insert,Poro26,1,0,0,0,1,0,0,2,1.0,1.0
+int8,H,mask,Queen Asali,2,0,0,0,2,0,0,2,0.5833333333333334,0.5833333333333334
+int8,H,insert,Yq2Yq,1,0,0,0,1,0,0,2,1.0,1.0
+int8,H,insert,Siliconred,1,0,0,0,1,0,0,2,1.0,1.0
+int8,H,insert,Mardetanha,2,0,0,0,2,0,0,4,1.0,1.0
+int8,H,mask,Tcshaw427,5,0,0,1,4,0,0,5,0.0,0.0
+int8,H,insert,Islahaddow,2,0,0,0,2,0,0,4,1.0,1.0
+int8,H,insert,LKorhonen,3,0,0,0,3,0,0,6,0.0,0.0
+int8,H,mask,Unyxium,1,0,0,0,0,0,0,1,0.0,0.0
+int8,H,insert,Gudyma s,4,0,0,0,4,0,0,8,0.6666666666666666,0.6666666666666666
+int8,H,mask,Zeliotvankaizer,1,0,0,0,1,0,0,1,0.9166666666666666,0.9166666666666666
+int8,H,insert,SnowShoes8,1,0,0,1,0,0,0,2,0.0,0.0
+int8,H,insert,Rupertmaesglas,1,0,0,0,1,0,0,2,1.0,1.0
+int8,H,podium,@CityofSantaFeSprings1957,300,13,0,0,0,59,210,0,,
+int8,H,edit,Hatorcat,4,0,0,0,0,0,0,0,,
+int8,H,edit,"Archer Productions, Inc.",56,3,0,0,0,8,47,0,,
+int8,H,edit,6D,66,16,1,0,0,26,124,0,,
+int8,H,edit,Tyler de Noche,36,3,0,0,0,6,23,0,,
+int8,H,edit,84user,38,1,0,0,0,3,15,0,,
