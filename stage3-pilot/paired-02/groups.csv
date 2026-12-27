@@ -1,0 +1,481 @@
+﻿precision,model,kind,group,pairs,FP,newFP,TP,lostTP,gainedTP
+float,P,partial,all,100,0,0,60,0,0
+float,P,partial,Ademola76,4,0,0,2,0,0
+float,P,mask,all,100,0,0,98,0,0
+float,P,mask,Ademola76,4,0,0,4,0,0
+float,P,partial,Jack4576,4,0,0,4,0,0
+float,P,mask,Jack4576,4,0,0,4,0,0
+float,P,partial,Yourusernamewillbepublic2,4,0,0,3,0,0
+float,P,mask,Yourusernamewillbepublic2,4,0,0,3,0,0
+float,P,partial,JyotiPN,4,0,0,3,0,0
+float,P,mask,JyotiPN,4,0,0,4,0,0
+float,P,partial,Mrigsii,4,0,0,1,0,0
+float,P,mask,Mrigsii,4,0,0,4,0,0
+float,P,partial,Tze Chiang Hao,4,0,0,2,0,0
+float,P,mask,Tze Chiang Hao,4,0,0,4,0,0
+float,P,partial,Jo-Jo Eumerus,4,0,0,3,0,0
+float,P,mask,Jo-Jo Eumerus,4,0,0,4,0,0
+float,P,partial,Ready Street,4,0,0,3,0,0
+float,P,mask,Ready Street,4,0,0,4,0,0
+float,P,partial,RudolfSimon,4,0,0,2,0,0
+float,P,mask,RudolfSimon,4,0,0,4,0,0
+float,P,partial,Adoscam,4,0,0,2,0,0
+float,P,mask,Adoscam,4,0,0,4,0,0
+float,P,partial,Knowledge and philosophy,4,0,0,3,0,0
+float,P,mask,Knowledge and philosophy,4,0,0,4,0,0
+float,P,partial,Evworo,4,0,0,3,0,0
+float,P,mask,Evworo,4,0,0,4,0,0
+float,P,partial,An Errant Knight,4,0,0,3,0,0
+float,P,mask,An Errant Knight,4,0,0,4,0,0
+float,P,partial,MDK-MUSO,4,0,0,0,0,0
+float,P,mask,MDK-MUSO,4,0,0,4,0,0
+float,P,partial,Ei'eke,4,0,0,1,0,0
+float,P,mask,Ei'eke,4,0,0,4,0,0
+float,P,partial,BorisAhonon,4,0,0,2,0,0
+float,P,mask,BorisAhonon,4,0,0,4,0,0
+float,P,partial,Bim24,4,0,0,3,0,0
+float,P,mask,Bim24,4,0,0,4,0,0
+float,P,partial,Виктор Пинчук,4,0,0,2,0,0
+float,P,mask,Виктор Пинчук,4,0,0,4,0,0
+float,P,partial,3BRBS,4,0,0,3,0,0
+float,P,mask,3BRBS,4,0,0,3,0,0
+float,P,partial,Shkuru Afshar,4,0,0,4,0,0
+float,P,mask,Shkuru Afshar,4,0,0,4,0,0
+float,P,partial,Kirin7739,4,0,0,3,0,0
+float,P,mask,Kirin7739,4,0,0,4,0,0
+float,P,partial,Lady01v,4,0,0,2,0,0
+float,P,mask,Lady01v,4,0,0,4,0,0
+float,P,partial,Fastily,4,0,0,1,0,0
+float,P,mask,Fastily,4,0,0,4,0,0
+float,P,partial,NiferO,4,0,0,2,0,0
+float,P,mask,NiferO,4,0,0,4,0,0
+float,P,partial,Basile Morin,4,0,0,3,0,0
+float,P,mask,Basile Morin,4,0,0,4,0,0
+float,P,fixed,all,100,40,0,0,0,0
+float,P,fixed,BA-2009-screen,32,14,0,0,0,0
+float,P,fixed,BA-2009-auditorium,24,24,0,0,0,0
+float,P,fixed,BA-2009-stage,12,2,0,0,0,0
+float,P,fixed,London-2014-lectern,18,0,0,0,0,0
+float,P,fixed,London-2014-panel,4,0,0,0,0,0
+float,P,fixed,Alexandria-2008,6,0,0,0,0,0
+float,P,fixed,BA-2009-wood,4,0,0,0,0,0
+float,A,partial,all,100,0,0,59,4,3
+float,A,partial,Ademola76,4,0,0,2,0,0
+float,A,mask,all,100,0,0,96,2,0
+float,A,mask,Ademola76,4,0,0,4,0,0
+float,A,partial,Jack4576,4,0,0,4,0,0
+float,A,mask,Jack4576,4,0,0,4,0,0
+float,A,partial,Yourusernamewillbepublic2,4,0,0,3,0,0
+float,A,mask,Yourusernamewillbepublic2,4,0,0,2,1,0
+float,A,partial,JyotiPN,4,0,0,3,0,0
+float,A,mask,JyotiPN,4,0,0,4,0,0
+float,A,partial,Mrigsii,4,0,0,1,0,0
+float,A,mask,Mrigsii,4,0,0,4,0,0
+float,A,partial,Tze Chiang Hao,4,0,0,3,0,1
+float,A,mask,Tze Chiang Hao,4,0,0,4,0,0
+float,A,partial,Jo-Jo Eumerus,4,0,0,3,0,0
+float,A,mask,Jo-Jo Eumerus,4,0,0,4,0,0
+float,A,partial,Ready Street,4,0,0,3,0,0
+float,A,mask,Ready Street,4,0,0,4,0,0
+float,A,partial,RudolfSimon,4,0,0,2,0,0
+float,A,mask,RudolfSimon,4,0,0,4,0,0
+float,A,partial,Adoscam,4,0,0,3,0,1
+float,A,mask,Adoscam,4,0,0,4,0,0
+float,A,partial,Knowledge and philosophy,4,0,0,2,1,0
+float,A,mask,Knowledge and philosophy,4,0,0,4,0,0
+float,A,partial,Evworo,4,0,0,3,0,0
+float,A,mask,Evworo,4,0,0,4,0,0
+float,A,partial,An Errant Knight,4,0,0,3,0,0
+float,A,mask,An Errant Knight,4,0,0,3,1,0
+float,A,partial,MDK-MUSO,4,0,0,1,0,1
+float,A,mask,MDK-MUSO,4,0,0,4,0,0
+float,A,partial,Ei'eke,4,0,0,1,0,0
+float,A,mask,Ei'eke,4,0,0,4,0,0
+float,A,partial,BorisAhonon,4,0,0,2,0,0
+float,A,mask,BorisAhonon,4,0,0,4,0,0
+float,A,partial,Bim24,4,0,0,3,0,0
+float,A,mask,Bim24,4,0,0,4,0,0
+float,A,partial,Виктор Пинчук,4,0,0,2,0,0
+float,A,mask,Виктор Пинчук,4,0,0,4,0,0
+float,A,partial,3BRBS,4,0,0,3,0,0
+float,A,mask,3BRBS,4,0,0,3,0,0
+float,A,partial,Shkuru Afshar,4,0,0,3,1,0
+float,A,mask,Shkuru Afshar,4,0,0,4,0,0
+float,A,partial,Kirin7739,4,0,0,3,0,0
+float,A,mask,Kirin7739,4,0,0,4,0,0
+float,A,partial,Lady01v,4,0,0,0,2,0
+float,A,mask,Lady01v,4,0,0,4,0,0
+float,A,partial,Fastily,4,0,0,1,0,0
+float,A,mask,Fastily,4,0,0,4,0,0
+float,A,partial,NiferO,4,0,0,2,0,0
+float,A,mask,NiferO,4,0,0,4,0,0
+float,A,partial,Basile Morin,4,0,0,3,0,0
+float,A,mask,Basile Morin,4,0,0,4,0,0
+float,A,fixed,all,100,37,4,0,0,0
+float,A,fixed,BA-2009-screen,32,13,3,0,0,0
+float,A,fixed,BA-2009-auditorium,24,22,0,0,0,0
+float,A,fixed,BA-2009-stage,12,1,0,0,0,0
+float,A,fixed,London-2014-lectern,18,1,1,0,0,0
+float,A,fixed,London-2014-panel,4,0,0,0,0,0
+float,A,fixed,Alexandria-2008,6,0,0,0,0,0
+float,A,fixed,BA-2009-wood,4,0,0,0,0,0
+float,C,partial,all,100,0,0,60,3,3
+float,C,partial,Ademola76,4,0,0,2,0,0
+float,C,mask,all,100,0,0,95,3,0
+float,C,mask,Ademola76,4,0,0,4,0,0
+float,C,partial,Jack4576,4,0,0,4,0,0
+float,C,mask,Jack4576,4,0,0,4,0,0
+float,C,partial,Yourusernamewillbepublic2,4,0,0,3,0,0
+float,C,mask,Yourusernamewillbepublic2,4,0,0,2,1,0
+float,C,partial,JyotiPN,4,0,0,3,0,0
+float,C,mask,JyotiPN,4,0,0,3,1,0
+float,C,partial,Mrigsii,4,0,0,1,0,0
+float,C,mask,Mrigsii,4,0,0,4,0,0
+float,C,partial,Tze Chiang Hao,4,0,0,3,0,1
+float,C,mask,Tze Chiang Hao,4,0,0,4,0,0
+float,C,partial,Jo-Jo Eumerus,4,0,0,3,0,0
+float,C,mask,Jo-Jo Eumerus,4,0,0,4,0,0
+float,C,partial,Ready Street,4,0,0,3,0,0
+float,C,mask,Ready Street,4,0,0,4,0,0
+float,C,partial,RudolfSimon,4,0,0,2,0,0
+float,C,mask,RudolfSimon,4,0,0,4,0,0
+float,C,partial,Adoscam,4,0,0,3,0,1
+float,C,mask,Adoscam,4,0,0,4,0,0
+float,C,partial,Knowledge and philosophy,4,0,0,2,1,0
+float,C,mask,Knowledge and philosophy,4,0,0,4,0,0
+float,C,partial,Evworo,4,0,0,3,0,0
+float,C,mask,Evworo,4,0,0,4,0,0
+float,C,partial,An Errant Knight,4,0,0,3,0,0
+float,C,mask,An Errant Knight,4,0,0,3,1,0
+float,C,partial,MDK-MUSO,4,0,0,0,0,0
+float,C,mask,MDK-MUSO,4,0,0,4,0,0
+float,C,partial,Ei'eke,4,0,0,1,0,0
+float,C,mask,Ei'eke,4,0,0,4,0,0
+float,C,partial,BorisAhonon,4,0,0,2,0,0
+float,C,mask,BorisAhonon,4,0,0,4,0,0
+float,C,partial,Bim24,4,0,0,3,0,0
+float,C,mask,Bim24,4,0,0,4,0,0
+float,C,partial,Виктор Пинчук,4,0,0,2,0,0
+float,C,mask,Виктор Пинчук,4,0,0,4,0,0
+float,C,partial,3BRBS,4,0,0,3,0,0
+float,C,mask,3BRBS,4,0,0,3,0,0
+float,C,partial,Shkuru Afshar,4,0,0,3,1,0
+float,C,mask,Shkuru Afshar,4,0,0,4,0,0
+float,C,partial,Kirin7739,4,0,0,3,0,0
+float,C,mask,Kirin7739,4,0,0,4,0,0
+float,C,partial,Lady01v,4,0,0,1,1,0
+float,C,mask,Lady01v,4,0,0,4,0,0
+float,C,partial,Fastily,4,0,0,2,0,1
+float,C,mask,Fastily,4,0,0,4,0,0
+float,C,partial,NiferO,4,0,0,2,0,0
+float,C,mask,NiferO,4,0,0,4,0,0
+float,C,partial,Basile Morin,4,0,0,3,0,0
+float,C,mask,Basile Morin,4,0,0,4,0,0
+float,C,fixed,all,100,40,7,0,0,0
+float,C,fixed,BA-2009-screen,32,14,4,0,0,0
+float,C,fixed,BA-2009-auditorium,24,22,0,0,0,0
+float,C,fixed,BA-2009-stage,12,3,2,0,0,0
+float,C,fixed,London-2014-lectern,18,1,1,0,0,0
+float,C,fixed,London-2014-panel,4,0,0,0,0,0
+float,C,fixed,Alexandria-2008,6,0,0,0,0,0
+float,C,fixed,BA-2009-wood,4,0,0,0,0,0
+float,H,partial,all,100,0,0,62,2,4
+float,H,partial,Ademola76,4,0,0,2,0,0
+float,H,mask,all,100,0,0,99,0,1
+float,H,mask,Ademola76,4,0,0,4,0,0
+float,H,partial,Jack4576,4,0,0,4,0,0
+float,H,mask,Jack4576,4,0,0,4,0,0
+float,H,partial,Yourusernamewillbepublic2,4,0,0,3,0,0
+float,H,mask,Yourusernamewillbepublic2,4,0,0,3,0,0
+float,H,partial,JyotiPN,4,0,0,3,0,0
+float,H,mask,JyotiPN,4,0,0,4,0,0
+float,H,partial,Mrigsii,4,0,0,1,0,0
+float,H,mask,Mrigsii,4,0,0,4,0,0
+float,H,partial,Tze Chiang Hao,4,0,0,3,0,1
+float,H,mask,Tze Chiang Hao,4,0,0,4,0,0
+float,H,partial,Jo-Jo Eumerus,4,0,0,3,0,0
+float,H,mask,Jo-Jo Eumerus,4,0,0,4,0,0
+float,H,partial,Ready Street,4,0,0,3,0,0
+float,H,mask,Ready Street,4,0,0,4,0,0
+float,H,partial,RudolfSimon,4,0,0,2,0,0
+float,H,mask,RudolfSimon,4,0,0,4,0,0
+float,H,partial,Adoscam,4,0,0,3,0,1
+float,H,mask,Adoscam,4,0,0,4,0,0
+float,H,partial,Knowledge and philosophy,4,0,0,3,0,0
+float,H,mask,Knowledge and philosophy,4,0,0,4,0,0
+float,H,partial,Evworo,4,0,0,3,0,0
+float,H,mask,Evworo,4,0,0,4,0,0
+float,H,partial,An Errant Knight,4,0,0,3,0,0
+float,H,mask,An Errant Knight,4,0,0,4,0,0
+float,H,partial,MDK-MUSO,4,0,0,1,0,1
+float,H,mask,MDK-MUSO,4,0,0,4,0,0
+float,H,partial,Ei'eke,4,0,0,1,0,0
+float,H,mask,Ei'eke,4,0,0,4,0,0
+float,H,partial,BorisAhonon,4,0,0,2,0,0
+float,H,mask,BorisAhonon,4,0,0,4,0,0
+float,H,partial,Bim24,4,0,0,3,0,0
+float,H,mask,Bim24,4,0,0,4,0,0
+float,H,partial,Виктор Пинчук,4,0,0,2,0,0
+float,H,mask,Виктор Пинчук,4,0,0,4,0,0
+float,H,partial,3BRBS,4,0,0,3,0,0
+float,H,mask,3BRBS,4,0,0,4,0,1
+float,H,partial,Shkuru Afshar,4,0,0,3,1,0
+float,H,mask,Shkuru Afshar,4,0,0,4,0,0
+float,H,partial,Kirin7739,4,0,0,3,0,0
+float,H,mask,Kirin7739,4,0,0,4,0,0
+float,H,partial,Lady01v,4,0,0,1,1,0
+float,H,mask,Lady01v,4,0,0,4,0,0
+float,H,partial,Fastily,4,0,0,2,0,1
+float,H,mask,Fastily,4,0,0,4,0,0
+float,H,partial,NiferO,4,0,0,2,0,0
+float,H,mask,NiferO,4,0,0,4,0,0
+float,H,partial,Basile Morin,4,0,0,3,0,0
+float,H,mask,Basile Morin,4,0,0,4,0,0
+float,H,fixed,all,100,33,0,0,0,0
+float,H,fixed,BA-2009-screen,32,10,0,0,0,0
+float,H,fixed,BA-2009-auditorium,24,22,0,0,0,0
+float,H,fixed,BA-2009-stage,12,1,0,0,0,0
+float,H,fixed,London-2014-lectern,18,0,0,0,0,0
+float,H,fixed,London-2014-panel,4,0,0,0,0,0
+float,H,fixed,Alexandria-2008,6,0,0,0,0,0
+float,H,fixed,BA-2009-wood,4,0,0,0,0,0
+int8,P,partial,all,100,0,0,61,0,0
+int8,P,partial,Ademola76,4,0,0,2,0,0
+int8,P,mask,all,100,0,0,98,0,0
+int8,P,mask,Ademola76,4,0,0,4,0,0
+int8,P,partial,Jack4576,4,0,0,4,0,0
+int8,P,mask,Jack4576,4,0,0,4,0,0
+int8,P,partial,Yourusernamewillbepublic2,4,0,0,3,0,0
+int8,P,mask,Yourusernamewillbepublic2,4,0,0,3,0,0
+int8,P,partial,JyotiPN,4,0,0,3,0,0
+int8,P,mask,JyotiPN,4,0,0,4,0,0
+int8,P,partial,Mrigsii,4,0,0,1,0,0
+int8,P,mask,Mrigsii,4,0,0,4,0,0
+int8,P,partial,Tze Chiang Hao,4,0,0,2,0,0
+int8,P,mask,Tze Chiang Hao,4,0,0,4,0,0
+int8,P,partial,Jo-Jo Eumerus,4,0,0,3,0,0
+int8,P,mask,Jo-Jo Eumerus,4,0,0,4,0,0
+int8,P,partial,Ready Street,4,0,0,3,0,0
+int8,P,mask,Ready Street,4,0,0,4,0,0
+int8,P,partial,RudolfSimon,4,0,0,2,0,0
+int8,P,mask,RudolfSimon,4,0,0,4,0,0
+int8,P,partial,Adoscam,4,0,0,2,0,0
+int8,P,mask,Adoscam,4,0,0,4,0,0
+int8,P,partial,Knowledge and philosophy,4,0,0,3,0,0
+int8,P,mask,Knowledge and philosophy,4,0,0,4,0,0
+int8,P,partial,Evworo,4,0,0,3,0,0
+int8,P,mask,Evworo,4,0,0,4,0,0
+int8,P,partial,An Errant Knight,4,0,0,3,0,0
+int8,P,mask,An Errant Knight,4,0,0,4,0,0
+int8,P,partial,MDK-MUSO,4,0,0,0,0,0
+int8,P,mask,MDK-MUSO,4,0,0,4,0,0
+int8,P,partial,Ei'eke,4,0,0,1,0,0
+int8,P,mask,Ei'eke,4,0,0,4,0,0
+int8,P,partial,BorisAhonon,4,0,0,2,0,0
+int8,P,mask,BorisAhonon,4,0,0,4,0,0
+int8,P,partial,Bim24,4,0,0,3,0,0
+int8,P,mask,Bim24,4,0,0,4,0,0
+int8,P,partial,Виктор Пинчук,4,0,0,2,0,0
+int8,P,mask,Виктор Пинчук,4,0,0,4,0,0
+int8,P,partial,3BRBS,4,0,0,3,0,0
+int8,P,mask,3BRBS,4,0,0,3,0,0
+int8,P,partial,Shkuru Afshar,4,0,0,4,0,0
+int8,P,mask,Shkuru Afshar,4,0,0,4,0,0
+int8,P,partial,Kirin7739,4,0,0,3,0,0
+int8,P,mask,Kirin7739,4,0,0,4,0,0
+int8,P,partial,Lady01v,4,0,0,3,0,0
+int8,P,mask,Lady01v,4,0,0,4,0,0
+int8,P,partial,Fastily,4,0,0,1,0,0
+int8,P,mask,Fastily,4,0,0,4,0,0
+int8,P,partial,NiferO,4,0,0,2,0,0
+int8,P,mask,NiferO,4,0,0,4,0,0
+int8,P,partial,Basile Morin,4,0,0,3,0,0
+int8,P,mask,Basile Morin,4,0,0,4,0,0
+int8,P,fixed,all,100,40,0,0,0,0
+int8,P,fixed,BA-2009-screen,32,13,0,0,0,0
+int8,P,fixed,BA-2009-auditorium,24,24,0,0,0,0
+int8,P,fixed,BA-2009-stage,12,2,0,0,0,0
+int8,P,fixed,London-2014-lectern,18,0,0,0,0,0
+int8,P,fixed,London-2014-panel,4,0,0,0,0,0
+int8,P,fixed,Alexandria-2008,6,1,0,0,0,0
+int8,P,fixed,BA-2009-wood,4,0,0,0,0,0
+int8,A,partial,all,100,0,0,59,5,3
+int8,A,partial,Ademola76,4,0,0,2,0,0
+int8,A,mask,all,100,0,0,96,2,0
+int8,A,mask,Ademola76,4,0,0,4,0,0
+int8,A,partial,Jack4576,4,0,0,4,0,0
+int8,A,mask,Jack4576,4,0,0,4,0,0
+int8,A,partial,Yourusernamewillbepublic2,4,0,0,3,0,0
+int8,A,mask,Yourusernamewillbepublic2,4,0,0,2,1,0
+int8,A,partial,JyotiPN,4,0,0,3,0,0
+int8,A,mask,JyotiPN,4,0,0,4,0,0
+int8,A,partial,Mrigsii,4,0,0,1,0,0
+int8,A,mask,Mrigsii,4,0,0,4,0,0
+int8,A,partial,Tze Chiang Hao,4,0,0,3,0,1
+int8,A,mask,Tze Chiang Hao,4,0,0,4,0,0
+int8,A,partial,Jo-Jo Eumerus,4,0,0,3,0,0
+int8,A,mask,Jo-Jo Eumerus,4,0,0,4,0,0
+int8,A,partial,Ready Street,4,0,0,3,0,0
+int8,A,mask,Ready Street,4,0,0,4,0,0
+int8,A,partial,RudolfSimon,4,0,0,2,0,0
+int8,A,mask,RudolfSimon,4,0,0,4,0,0
+int8,A,partial,Adoscam,4,0,0,3,0,1
+int8,A,mask,Adoscam,4,0,0,4,0,0
+int8,A,partial,Knowledge and philosophy,4,0,0,2,1,0
+int8,A,mask,Knowledge and philosophy,4,0,0,4,0,0
+int8,A,partial,Evworo,4,0,0,3,0,0
+int8,A,mask,Evworo,4,0,0,4,0,0
+int8,A,partial,An Errant Knight,4,0,0,3,0,0
+int8,A,mask,An Errant Knight,4,0,0,3,1,0
+int8,A,partial,MDK-MUSO,4,0,0,1,0,1
+int8,A,mask,MDK-MUSO,4,0,0,4,0,0
+int8,A,partial,Ei'eke,4,0,0,1,0,0
+int8,A,mask,Ei'eke,4,0,0,4,0,0
+int8,A,partial,BorisAhonon,4,0,0,2,0,0
+int8,A,mask,BorisAhonon,4,0,0,4,0,0
+int8,A,partial,Bim24,4,0,0,3,0,0
+int8,A,mask,Bim24,4,0,0,4,0,0
+int8,A,partial,Виктор Пинчук,4,0,0,2,0,0
+int8,A,mask,Виктор Пинчук,4,0,0,4,0,0
+int8,A,partial,3BRBS,4,0,0,3,0,0
+int8,A,mask,3BRBS,4,0,0,3,0,0
+int8,A,partial,Shkuru Afshar,4,0,0,3,1,0
+int8,A,mask,Shkuru Afshar,4,0,0,4,0,0
+int8,A,partial,Kirin7739,4,0,0,3,0,0
+int8,A,mask,Kirin7739,4,0,0,4,0,0
+int8,A,partial,Lady01v,4,0,0,0,3,0
+int8,A,mask,Lady01v,4,0,0,4,0,0
+int8,A,partial,Fastily,4,0,0,1,0,0
+int8,A,mask,Fastily,4,0,0,4,0,0
+int8,A,partial,NiferO,4,0,0,2,0,0
+int8,A,mask,NiferO,4,0,0,4,0,0
+int8,A,partial,Basile Morin,4,0,0,3,0,0
+int8,A,mask,Basile Morin,4,0,0,4,0,0
+int8,A,fixed,all,100,37,4,0,0,0
+int8,A,fixed,BA-2009-screen,32,13,3,0,0,0
+int8,A,fixed,BA-2009-auditorium,24,22,0,0,0,0
+int8,A,fixed,BA-2009-stage,12,1,0,0,0,0
+int8,A,fixed,London-2014-lectern,18,1,1,0,0,0
+int8,A,fixed,London-2014-panel,4,0,0,0,0,0
+int8,A,fixed,Alexandria-2008,6,0,0,0,0,0
+int8,A,fixed,BA-2009-wood,4,0,0,0,0,0
+int8,C,partial,all,100,0,0,61,3,3
+int8,C,partial,Ademola76,4,0,0,2,0,0
+int8,C,mask,all,100,0,0,95,3,0
+int8,C,mask,Ademola76,4,0,0,4,0,0
+int8,C,partial,Jack4576,4,0,0,4,0,0
+int8,C,mask,Jack4576,4,0,0,4,0,0
+int8,C,partial,Yourusernamewillbepublic2,4,0,0,3,0,0
+int8,C,mask,Yourusernamewillbepublic2,4,0,0,2,1,0
+int8,C,partial,JyotiPN,4,0,0,3,0,0
+int8,C,mask,JyotiPN,4,0,0,3,1,0
+int8,C,partial,Mrigsii,4,0,0,1,0,0
+int8,C,mask,Mrigsii,4,0,0,4,0,0
+int8,C,partial,Tze Chiang Hao,4,0,0,3,0,1
+int8,C,mask,Tze Chiang Hao,4,0,0,4,0,0
+int8,C,partial,Jo-Jo Eumerus,4,0,0,3,0,0
+int8,C,mask,Jo-Jo Eumerus,4,0,0,4,0,0
+int8,C,partial,Ready Street,4,0,0,3,0,0
+int8,C,mask,Ready Street,4,0,0,4,0,0
+int8,C,partial,RudolfSimon,4,0,0,2,0,0
+int8,C,mask,RudolfSimon,4,0,0,4,0,0
+int8,C,partial,Adoscam,4,0,0,3,0,1
+int8,C,mask,Adoscam,4,0,0,4,0,0
+int8,C,partial,Knowledge and philosophy,4,0,0,3,0,0
+int8,C,mask,Knowledge and philosophy,4,0,0,4,0,0
+int8,C,partial,Evworo,4,0,0,3,0,0
+int8,C,mask,Evworo,4,0,0,4,0,0
+int8,C,partial,An Errant Knight,4,0,0,3,0,0
+int8,C,mask,An Errant Knight,4,0,0,3,1,0
+int8,C,partial,MDK-MUSO,4,0,0,0,0,0
+int8,C,mask,MDK-MUSO,4,0,0,4,0,0
+int8,C,partial,Ei'eke,4,0,0,1,0,0
+int8,C,mask,Ei'eke,4,0,0,4,0,0
+int8,C,partial,BorisAhonon,4,0,0,2,0,0
+int8,C,mask,BorisAhonon,4,0,0,4,0,0
+int8,C,partial,Bim24,4,0,0,3,0,0
+int8,C,mask,Bim24,4,0,0,4,0,0
+int8,C,partial,Виктор Пинчук,4,0,0,2,0,0
+int8,C,mask,Виктор Пинчук,4,0,0,4,0,0
+int8,C,partial,3BRBS,4,0,0,3,0,0
+int8,C,mask,3BRBS,4,0,0,3,0,0
+int8,C,partial,Shkuru Afshar,4,0,0,3,1,0
+int8,C,mask,Shkuru Afshar,4,0,0,4,0,0
+int8,C,partial,Kirin7739,4,0,0,3,0,0
+int8,C,mask,Kirin7739,4,0,0,4,0,0
+int8,C,partial,Lady01v,4,0,0,1,2,0
+int8,C,mask,Lady01v,4,0,0,4,0,0
+int8,C,partial,Fastily,4,0,0,2,0,1
+int8,C,mask,Fastily,4,0,0,4,0,0
+int8,C,partial,NiferO,4,0,0,2,0,0
+int8,C,mask,NiferO,4,0,0,4,0,0
+int8,C,partial,Basile Morin,4,0,0,3,0,0
+int8,C,mask,Basile Morin,4,0,0,4,0,0
+int8,C,fixed,all,100,41,7,0,0,0
+int8,C,fixed,BA-2009-screen,32,15,4,0,0,0
+int8,C,fixed,BA-2009-auditorium,24,22,0,0,0,0
+int8,C,fixed,BA-2009-stage,12,3,2,0,0,0
+int8,C,fixed,London-2014-lectern,18,1,1,0,0,0
+int8,C,fixed,London-2014-panel,4,0,0,0,0,0
+int8,C,fixed,Alexandria-2008,6,0,0,0,0,0
+int8,C,fixed,BA-2009-wood,4,0,0,0,0,0
+int8,H,partial,all,100,0,0,63,3,5
+int8,H,partial,Ademola76,4,0,0,2,0,0
+int8,H,mask,all,100,0,0,99,0,1
+int8,H,mask,Ademola76,4,0,0,4,0,0
+int8,H,partial,Jack4576,4,0,0,4,0,0
+int8,H,mask,Jack4576,4,0,0,4,0,0
+int8,H,partial,Yourusernamewillbepublic2,4,0,0,3,0,0
+int8,H,mask,Yourusernamewillbepublic2,4,0,0,3,0,0
+int8,H,partial,JyotiPN,4,0,0,3,0,0
+int8,H,mask,JyotiPN,4,0,0,4,0,0
+int8,H,partial,Mrigsii,4,0,0,1,0,0
+int8,H,mask,Mrigsii,4,0,0,4,0,0
+int8,H,partial,Tze Chiang Hao,4,0,0,3,0,1
+int8,H,mask,Tze Chiang Hao,4,0,0,4,0,0
+int8,H,partial,Jo-Jo Eumerus,4,0,0,3,0,0
+int8,H,mask,Jo-Jo Eumerus,4,0,0,4,0,0
+int8,H,partial,Ready Street,4,0,0,3,0,0
+int8,H,mask,Ready Street,4,0,0,4,0,0
+int8,H,partial,RudolfSimon,4,0,0,2,0,0
+int8,H,mask,RudolfSimon,4,0,0,4,0,0
+int8,H,partial,Adoscam,4,0,0,3,0,1
+int8,H,mask,Adoscam,4,0,0,4,0,0
+int8,H,partial,Knowledge and philosophy,4,0,0,3,0,0
+int8,H,mask,Knowledge and philosophy,4,0,0,4,0,0
+int8,H,partial,Evworo,4,0,0,3,0,0
+int8,H,mask,Evworo,4,0,0,4,0,0
+int8,H,partial,An Errant Knight,4,0,0,3,0,0
+int8,H,mask,An Errant Knight,4,0,0,4,0,0
+int8,H,partial,MDK-MUSO,4,0,0,1,0,1
+int8,H,mask,MDK-MUSO,4,0,0,4,0,0
+int8,H,partial,Ei'eke,4,0,0,2,0,1
+int8,H,mask,Ei'eke,4,0,0,4,0,0
+int8,H,partial,BorisAhonon,4,0,0,2,0,0
+int8,H,mask,BorisAhonon,4,0,0,4,0,0
+int8,H,partial,Bim24,4,0,0,3,0,0
+int8,H,mask,Bim24,4,0,0,4,0,0
+int8,H,partial,Виктор Пинчук,4,0,0,2,0,0
+int8,H,mask,Виктор Пинчук,4,0,0,4,0,0
+int8,H,partial,3BRBS,4,0,0,3,0,0
+int8,H,mask,3BRBS,4,0,0,4,0,1
+int8,H,partial,Shkuru Afshar,4,0,0,3,1,0
+int8,H,mask,Shkuru Afshar,4,0,0,4,0,0
+int8,H,partial,Kirin7739,4,0,0,3,0,0
+int8,H,mask,Kirin7739,4,0,0,4,0,0
+int8,H,partial,Lady01v,4,0,0,1,2,0
+int8,H,mask,Lady01v,4,0,0,4,0,0
+int8,H,partial,Fastily,4,0,0,2,0,1
+int8,H,mask,Fastily,4,0,0,4,0,0
+int8,H,partial,NiferO,4,0,0,2,0,0
+int8,H,mask,NiferO,4,0,0,4,0,0
+int8,H,partial,Basile Morin,4,0,0,3,0,0
+int8,H,mask,Basile Morin,4,0,0,4,0,0
+int8,H,fixed,all,100,33,0,0,0,0
+int8,H,fixed,BA-2009-screen,32,10,0,0,0,0
+int8,H,fixed,BA-2009-auditorium,24,22,0,0,0,0
+int8,H,fixed,BA-2009-stage,12,1,0,0,0,0
+int8,H,fixed,London-2014-lectern,18,0,0,0,0,0
+int8,H,fixed,London-2014-panel,4,0,0,0,0,0
+int8,H,fixed,Alexandria-2008,6,0,0,0,0,0
+int8,H,fixed,BA-2009-wood,4,0,0,0,0,0

@@ -1,0 +1,8 @@
+*.onnx binary
+*.zip binary
+*.json -text
+*.tsv -text whitespace=-blank-at-eol
+*.csv -text
+*.py text eol=lf
+*.md text eol=lf
+*.sha256 -text

@@ -1,0 +1,15 @@
+pics/
+*.jpg
+*.webm
+*.pt
+*.onnx
+*.npz
+*.npy
+__pycache__/
+pool.json
+cats.json
+dev-pool.json
+dev-scenes/
+expanded-pool.json
+wm.json
+dev-v2.zip

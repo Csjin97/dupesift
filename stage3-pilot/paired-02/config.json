@@ -1,0 +1,18 @@
+{
+ "dev": "dev-20261227-speaker-02",
+ "seed": 20261227,
+ "input_hash": "35d600fa815cab523bc490a5025e44323092cefc4e6754e1fca4acb4eeac4478",
+ "initial": "97eab8f1977741c7963f299c25dd180e9b2c7fb052121f74badaafa1423d0bd4",
+ "teacher": "ba2f4cc45d90d4dbbb12a8f0bb164899c76413f15b1214123fdaa899ec4bf4a5",
+ "steps": [
+  5,
+  10,
+  15,
+  20
+ ],
+ "lr": 1e-05,
+ "margin": 0.35,
+ "negative_weight": 0.1,
+ "positive_weight": 0.75,
+ "selection": "min worst lost, sum lost, sum FP, steps; no iv if any lost or FP not lower in both"
+}
