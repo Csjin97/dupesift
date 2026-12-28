@@ -171,6 +171,21 @@
     max-width: 18rem;
   }
 
+  .panel details {
+    width: 100%;
+    max-width: 18rem;
+    font-size: var(--type-body-sm-size);
+    color: var(--color-body);
+  }
+
+  .panel summary {
+    display: inline-flex;
+    align-items: center;
+    min-height: 28px;
+    cursor: pointer;
+    color: var(--color-muted);
+  }
+
   .panel__disclaimer {
     margin: var(--space-xxs) 0 0;
     color: var(--color-muted);

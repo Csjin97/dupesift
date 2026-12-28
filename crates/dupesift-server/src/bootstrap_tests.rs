@@ -1604,8 +1604,13 @@ async fn format_3_db_requires_rebuild_gate_rejects_migrate_and_reindexes() {
         bootstrap::BootstrapPhase::AwaitingUpdateDecision
     );
     let plan = state.plan_id.read().await.clone().expect("rebuild plan_id");
+    let expected = format!(
+        "{}v{}-schema",
+        dupesift_daemon::fingerprint_profile::PLAN_PREFIX,
+        dupesift_daemon::update_sidecar::TargetContract::current_fingerprint_format()
+    );
     assert!(
-        plan.starts_with("plan-fp-rebuild-v6-schema"),
+        plan.starts_with(&expected),
         "unexpected rebuild plan_id: {plan}"
     );
 
@@ -1653,7 +1658,11 @@ async fn format_3_db_requires_rebuild_gate_rejects_migrate_and_reindexes() {
             .get(dupesift_daemon::fingerprint_profile::PROFILE_KEY)
             .unwrap()
             .as_deref(),
-        Some("6")
+        Some(
+            dupesift_daemon::update_sidecar::TargetContract::current_fingerprint_format()
+                .to_string()
+                .as_str()
+        )
     );
     assert!(
         !dupesift_daemon::fingerprint_profile::requires_rebuild(rebuilt_db.conn()).unwrap(),

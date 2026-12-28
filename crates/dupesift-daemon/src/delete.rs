@@ -130,6 +130,15 @@ pub trait FileRemover: Send + Sync {
         self.remove(path, mode)
     }
 
+    /// Whether a copy the delete keeps is a regular file of the indexed size on disk. A volume
+    /// that missed watcher events can keep a vanished file active in the DB; an ordinary delete
+    /// must not remove the last real copy on that belief. Any lookup error counts as absent.
+    fn kept_copy_present(&self, path: &Path, expected_size: i64) -> bool {
+        fs::metadata(path).is_ok_and(|meta| {
+            meta.is_file() && i64::try_from(meta.len()).ok() == Some(expected_size)
+        })
+    }
+
     fn remove_verified(
         &self,
         path: &Path,
@@ -1304,6 +1313,34 @@ impl<T: NativeTrash> FileRemover for NativeTrashBatch<T> {
     }
 }
 
+/// `trash::Error`'s Display prints its Debug form: original paths and whole trash item lists.
+/// These errors reach logs and replies, so keep only the kind (and the OS code and message).
+#[allow(clippy::needless_pass_by_value)] // the `map_err` adapter receives the error by value
+fn trash_io_error(error: trash::Error) -> io::Error {
+    match error {
+        trash::Error::Os { code, description } => {
+            io::Error::other(format!("trash OS error {code}: {description}"))
+        }
+        trash::Error::TargetedRoot => {
+            io::Error::new(io::ErrorKind::InvalidInput, "trash target is a root folder")
+        }
+        trash::Error::CouldNotAccess { .. } => {
+            io::Error::other("trash could not access the target")
+        }
+        trash::Error::CanonicalizePath { .. } => {
+            io::Error::other("trash could not canonicalize the target path")
+        }
+        trash::Error::RestoreCollision { .. } => io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "trash restore destination is occupied",
+        ),
+        trash::Error::RestoreTwins { .. } => {
+            io::Error::other("trash holds several items for one original path")
+        }
+        _ => io::Error::other("trash operation failed"),
+    }
+}
+
 struct OsNativeTrash;
 
 impl NativeTrash for OsNativeTrash {
@@ -1322,7 +1359,7 @@ impl NativeTrash for OsNativeTrash {
         {
             trash::os_limited::is_empty()
                 .map(drop)
-                .map_err(io::Error::other)
+                .map_err(trash_io_error)
         }
         #[cfg(not(any(
             target_os = "windows",
@@ -1349,7 +1386,7 @@ impl NativeTrash for OsNativeTrash {
             )
         ))]
         {
-            trash::os_limited::list().map_err(io::Error::other)
+            trash::os_limited::list().map_err(trash_io_error)
         }
         #[cfg(not(any(
             target_os = "windows",
@@ -1385,7 +1422,7 @@ impl NativeTrash for OsNativeTrash {
                     size: trash::TrashItemSize::Bytes(fs::metadata(&recycled.data)?.len()),
                 });
             }
-            trash::os_limited::metadata(item).map_err(io::Error::other)
+            trash::os_limited::metadata(item).map_err(trash_io_error)
         }
         #[cfg(not(any(
             target_os = "windows",
@@ -1406,7 +1443,7 @@ impl NativeTrash for OsNativeTrash {
     }
 
     fn delete(&self, path: &Path) -> io::Result<()> {
-        trash::delete(path).map_err(io::Error::other)
+        trash::delete(path).map_err(trash_io_error)
     }
 
     fn restore(&self, item: trash::TrashItem) -> io::Result<()> {
@@ -1426,7 +1463,7 @@ impl NativeTrash for OsNativeTrash {
             {
                 return Ok(());
             }
-            trash::os_limited::restore_all([item]).map_err(io::Error::other)
+            trash::os_limited::restore_all([item]).map_err(trash_io_error)
         }
         #[cfg(not(any(
             target_os = "windows",
@@ -2331,7 +2368,7 @@ impl FileRemover for OsFileRemover {
         let result = match mode {
             DeleteMode::Trash => {
                 // 1. 데스크톱 환경(Windows, macOS, Desktop Linux)의 네이티브 휴지통 먼저 시도
-                match trash::delete(path) {
+                match trash::delete(path).map_err(trash_io_error) {
                     Ok(()) => Ok(RemoveOutcome::Trashed),
                     Err(trash_err) => {
                         // 2. 데스크톱 휴지통이 실패하는 환경(Docker / Linux headless / Unraid NAS 등)에서는
@@ -2831,5 +2868,33 @@ mod tests {
             Some(expected),
             "delete::metadata_mtime_ns must agree with indexing::mtime_nanos for pre-1970 files"
         );
+    }
+
+    #[test]
+    fn trash_errors_reach_logs_without_paths() {
+        let secret = "/synthetic/private-folder/secret-title.mp4";
+        for error in [
+            trash::Error::CouldNotAccess {
+                target: secret.to_owned(),
+            },
+            trash::Error::CanonicalizePath {
+                original: PathBuf::from(secret),
+            },
+            trash::Error::RestoreCollision {
+                path: PathBuf::from(secret),
+                remaining_items: Vec::new(),
+            },
+            trash::Error::Unknown {
+                description: format!("failed on {secret}"),
+            },
+        ] {
+            let text = trash_io_error(error).to_string();
+            assert!(!text.contains("secret-title"), "{text}");
+        }
+        let collision = trash_io_error(trash::Error::RestoreCollision {
+            path: PathBuf::from(secret),
+            remaining_items: Vec::new(),
+        });
+        assert_eq!(collision.kind(), io::ErrorKind::AlreadyExists);
     }
 }

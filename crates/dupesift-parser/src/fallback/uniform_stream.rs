@@ -51,6 +51,8 @@ pub fn hw_decode_args(display_transform: bool) -> Option<(Vec<String>, bool)> {
 const INITIAL_SEEK_LEAD_IN_MS: u64 = 2_000;
 const MAX_SEEK_ATTEMPTS: usize = 4;
 const SEEK_CANCEL_POLL: Duration = Duration::from_millis(20);
+/// Exit poll after stdout EOF; a normal FFmpeg exits within a few ms, so keep it short.
+const CHILD_EXIT_POLL: Duration = Duration::from_millis(2);
 
 fn append_framecrc_output_args(args: &mut Vec<OsString>, max_frames: Option<u32>, dest: &str) {
     append_raw_gray_thread_limits(args);
@@ -605,12 +607,20 @@ fn near_start_once(
             }
         })();
 
-        let _ = finished.send(());
         if stopped_early || outcome.is_err() {
             let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
         }
         drop(stdout);
-        let status = child.lock().unwrap_or_else(PoisonError::into_inner).wait();
+        // The watchdog stays armed until the child has exited: one that hangs after closing
+        // stdout must still be killable (cancel, budget, stall) and must not hold its permit.
+        let status = super::wait_child_without_holding_lock(
+            &child,
+            cancel,
+            &kill,
+            CHILD_EXIT_POLL,
+            STALL_TIMEOUT,
+        );
+        let _ = finished.send(());
         let reason = killed_for
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -1246,13 +1256,20 @@ where
             buf = frame.pixels;
             emitted += 1;
         })();
-        let _ = finished.send(());
         // 끝까지 읽지 않았으면(예산·오류) 프로세스가 가득 찬 파이프에서 멈추지 않게 끝낸다.
         if !matches!(outcome, Ok(true)) {
             let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
         }
         drop(stdout);
-        let status = child.lock().unwrap_or_else(PoisonError::into_inner).wait();
+        // EOF 뒤 종료하지 않는 자식도 취소·예산·멈춤으로 끝낼 수 있게 감시 스레드를 종료 뒤에 멈춘다.
+        let status = super::wait_child_without_holding_lock(
+            &child,
+            cancel,
+            &kill,
+            CHILD_EXIT_POLL,
+            STALL_TIMEOUT,
+        );
+        let _ = finished.send(());
         if profiling {
             wait_finished = Some(Instant::now());
         }
@@ -1281,10 +1298,12 @@ where
             });
         }
         if reason.is_none() && !status.map_err(Error::Io)?.success() && emitted == 0 {
-            let tail = tail.lock().unwrap_or_else(PoisonError::into_inner).join();
+            let tail = tail
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .join_scrubbed(path);
             return Err(Error::Decode(format!(
-                "uniform stream decode failed: {}",
-                super::decode::scrub_input_path(&tail, path)
+                "uniform stream decode failed: {tail}"
             )));
         }
         Ok(emitted)

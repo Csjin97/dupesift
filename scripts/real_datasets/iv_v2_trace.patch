@@ -1,0 +1,235 @@
+diff --git a/crates/dupesift-daemon/src/precise/level1.rs b/crates/dupesift-daemon/src/precise/level1.rs
+index 6b8f3520..5518abb0 100644
+--- a/crates/dupesift-daemon/src/precise/level1.rs
++++ b/crates/dupesift-daemon/src/precise/level1.rs
+@@ -303,8 +303,16 @@ fn verify_pair_preloaded(
+     let alignment_started = Instant::now();
+     let audio_ev = audio_evidence_from_map(audio, a, b, hint);
+     let mut decision = decide_pair(a, sa, b, sb, hint, false, audio_ev.as_ref());
++    eprintln!("IV learned_candidate {} {}", a.0, b.0);
++    if decision.matched.is_some() {
++        eprintln!("IV learned_align {} {}", a.0, b.0);
++    }
++    if decision.accepted() {
++        eprintln!("IV learned_initial {} {}", a.0, b.0);
++    }
+     // Independently aligned audio blocks can survive both a severe crop and
+     // scene permutations. Keep the visual alignment and static veto mandatory.
++    let initially_accepted = decision.accepted();
+     if !decision.vetoed {
+         match edit_audio(audio.get(&a), audio.get(&b)) {
+             EditAudio::Minority
+@@ -367,6 +375,9 @@ fn verify_pair_preloaded(
+             decision.vetoed = true;
+         }
+     }
++    if initially_accepted && decision.vetoed {
++        eprintln!("IV audio_reject {} {}", a.0, b.0);
++    }
+     if decision.vetoed
+         && decision
+             .matched
+@@ -400,6 +411,9 @@ fn verify_pair_preloaded(
+         decision.vetoed = true;
+     }
+     let relation = learned_relation(a, b, version, &decision);
++    if decision.accepted() {
++        eprintln!("IV learned_gate {} {}", a.0, b.0);
++    }
+     add_elapsed_nanos(alignment_nanos, alignment_started);
+     Some(relation)
+ }
+@@ -1074,6 +1088,9 @@ pub(super) fn run_pass_with_revision_bumps(
+                 return Err(cancel_after_upserts(db, upserted_any));
+             }
+             recover_inset(db, &sequences, &audio, row)?;
++            if row.matched && !row.veto_hit {
++                eprintln!("IV recovered {} {}", row.file_a.0, row.file_b.0);
++            }
+         }
+         // The same backdrop can also dominate the learned embedding. Only
+         // read visual evidence for otherwise accepted silent pairs in this chunk.
+@@ -1226,6 +1243,26 @@ pub(super) fn run_pass_with_revision_bumps(
+     clippy::cast_sign_loss
+ )]
+ mod tests {
++
++    #[test]
++    fn iv_trace_learned() {
++        let scratch = std::env::temp_dir().join("iv-v2-replay.db");
++        let db = dupesift_db::open_file(&scratch).unwrap();
++        LearnedRelationsRepo::new(db.conn()).clear_all().unwrap();
++        let proj = crate::precise::pca::projection();
++        assert!(matches!(proj, Projection::Pca(_)));
++        let cfg = cfg(
++            &proj,
++            EvalOverrides {
++                backend: Some(Backend::Exact),
++                ..Default::default()
++            },
++        );
++        let result = run_pass(&Arc::new(Mutex::new(db)), &cfg, false, &|| false)
++            .unwrap()
++            .unwrap();
++        eprintln!("replay {result:?}");
++    }
+     use std::sync::atomic::{AtomicUsize, Ordering};
+
+     use dupesift_db::repo::{
+diff --git a/crates/dupesift-matcher/src/near.rs b/crates/dupesift-matcher/src/near.rs
+index eb68b50a..7d3df302 100644
+--- a/crates/dupesift-matcher/src/near.rs
++++ b/crates/dupesift-matcher/src/near.rs
+@@ -1547,6 +1547,7 @@ fn verify_near_edges(
+                     (edge.b, edge.a, hb, ha)
+                 };
+             let distance = verified_near_distance(ha, hb, scenes.get(&a), scenes.get(&b), params)?;
++            eprintln!("IV near_scene {} {}", a.0, b.0);
+             if audio_gate_data
+                 .as_ref()
+                 .is_some_and(|gate| gate.rejects_voted(a, b))
+@@ -2198,6 +2199,39 @@ pub fn matched_near_scene_pair_cancellable(
+ }
+ #[cfg(test)]
+ mod tests {
++
++    #[test]
++    fn iv_trace_near() {
++        let scratch = std::env::temp_dir().join("iv-v2-replay.db");
++        let db = dupesift_db::open_file(&scratch).unwrap();
++        let ids: std::collections::BTreeSet<_> = db
++            .conn()
++            .prepare("SELECT id FROM files WHERE path LIKE '%194067815-%'")
++            .unwrap()
++            .query_map([], |r| Ok(FileId(r.get(0)?)))
++            .unwrap()
++            .collect::<std::result::Result<_, _>>()
++            .unwrap();
++        assert_eq!(ids.len(), 30);
++        let params = LshParams::default();
++        let hashes = load_active_near_hashes(&FingerprintsRepo::new(db.conn())).unwrap();
++        let candidates =
++            plan_full_hashes(hashes.iter().map(|(&id, h)| (id, h.full)), params, false);
++        let mut edges: Vec<NearEdge> = candidates
++            .groups
++            .iter()
++            .flat_map(|g| g.edges.iter().copied())
++            .collect();
++        edges.extend(crop_candidate_edges(&hashes, params).0);
++        dedup_edges(&mut edges);
++        edges.retain(|e| ids.contains(&e.a) && ids.contains(&e.b));
++        for x in &edges {
++            eprintln!("IV near_candidate {} {}", x.a.0, x.b.0);
++        }
++        for x in verify_near_edges(&db, edges, params).unwrap() {
++            eprintln!("IV near_gate {} {}", x.a.0, x.b.0);
++        }
++    }
+     use super::*;
+
+     use dupesift_core::splitmix64;
+diff --git a/crates/dupesift-matcher/src/partial/durable.rs b/crates/dupesift-matcher/src/partial/durable.rs
+index 520b8d22..407b11de 100644
+--- a/crates/dupesift-matcher/src/partial/durable.rs
++++ b/crates/dupesift-matcher/src/partial/durable.rs
+@@ -1213,6 +1213,11 @@ impl PartialClipIndex {
+         // 비용이 파일 수의 제곱으로 늘었다(560개 처음 검사 약 54초, 2026-10-17).
+         let (partners, mirror_pairs) =
+             super::lsh::candidate_partners_with_mirrors(&present_changed, &subgraph, &mirrors);
++        for (a, bs) in &partners {
++            for b in bs {
++                eprintln!("IV partial_candidate {} {}", a.0, b.0);
++            }
++        }
+         let indexed = std::time::Instant::now();
+         // 처음 검사는 모든 파일 쪽에서 찾고, 같은 쌍의 결과는 번호가 큰 파일 쪽 것이 남는다(아래 반영 순서).
+         // 증분도 같게: 바뀐 파일과 바뀌지 않은 상대의 쌍은 상대 쪽에서도 찾는다. 한쪽에서만 찾을 수 있는
+@@ -1667,6 +1672,38 @@ pub fn rebuild_partial_clip_groups_from_fingerprints(
+
+ #[cfg(test)]
+ mod tests {
++
++    #[test]
++    fn iv_trace_partial() {
++        let scratch = std::env::temp_dir().join("iv-v2-replay.db");
++        let db = dupesift_db::open_file(&scratch).unwrap();
++        let ids: std::collections::BTreeSet<_> = db
++            .conn()
++            .prepare("SELECT id FROM files WHERE path LIKE '%194067815-%'")
++            .unwrap()
++            .query_map([], |r| Ok(FileId(r.get(0)?)))
++            .unwrap()
++            .collect::<std::result::Result<_, _>>()
++            .unwrap();
++        assert_eq!(ids.len(), 30);
++        let mut idx = PartialClipIndex::new_with_source(
++            crate::partial::partial_clip_params(),
++            BlobSource::Partial,
++        );
++        idx.discover_delta_db(&db, &ids, false, true).unwrap();
++        let matches = idx.matches();
++        idx.cache_audio(&db, &matches).unwrap();
++        for m in matches {
++            eprintln!("IV partial_scene {} {}", m.clip.0, m.alignment.source.0);
++            if !idx
++                .audio_gate_decisions
++                .at_offset(m.clip, m.alignment.source, m.alignment.source_offset)
++                .unwrap()
++            {
++                eprintln!("IV partial_gate {} {}", m.clip.0, m.alignment.source.0);
++            }
++        }
++    }
+     use super::*;
+     use crate::partial::{partial_clip_params, partial_clip_params_with, plan_partial_clips};
+
+diff --git a/crates/dupesift-matcher/src/whole.rs b/crates/dupesift-matcher/src/whole.rs
+index 17660bf8..569fee8a 100644
+--- a/crates/dupesift-matcher/src/whole.rs
++++ b/crates/dupesift-matcher/src/whole.rs
+@@ -2300,6 +2300,45 @@ pub fn matched_whole_scene_pair_cancellable(
+ }
+ #[cfg(test)]
+ mod tests {
++
++    #[test]
++    fn iv_trace_whole() {
++        let scratch = std::env::temp_dir().join("iv-v2-replay.db");
++        let db = dupesift_db::open_file(&scratch).unwrap();
++        let ids: std::collections::BTreeSet<_> = db
++            .conn()
++            .prepare("SELECT id FROM files WHERE path LIKE '%194067815-%'")
++            .unwrap()
++            .query_map([], |r| Ok(FileId(r.get(0)?)))
++            .unwrap()
++            .collect::<std::result::Result<_, _>>()
++            .unwrap();
++        assert_eq!(ids.len(), 30);
++        let params = WholeFileParams::default();
++        let (corpus, crops) = load_active_tier2_corpus(&db).unwrap();
++        let (files, _) = whole_index_files(&corpus, &crops, params);
++        let pairs = sampled_candidate_pairs(&corpus, &crops, &files, params, None);
++        let mut podium = std::collections::BTreeSet::new();
++        for (a, b) in pairs {
++            if ids.contains(&a) && ids.contains(&b) {
++                eprintln!("IV whole_candidate {} {}", a.0, b.0);
++                podium.insert((a, b));
++            }
++        }
++        let mut plan = plan_whole_file_matches(&verify_candidates(
++            &corpus,
++            &crops,
++            &union_candidates(podium),
++            params,
++        ));
++        for x in &plan.matches {
++            eprintln!("IV whole_scene {} {}", x.a.0, x.b.0);
++        }
++        filter_whole_plan_with_audio_gate(&db, &mut plan).unwrap();
++        for x in &plan.matches {
++            eprintln!("IV whole_gate {} {}", x.a.0, x.b.0);
++        }
++    }
+     use super::*;
+
+     #[test]

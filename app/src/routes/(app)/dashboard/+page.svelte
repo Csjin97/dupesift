@@ -772,9 +772,10 @@
           class="chip-btn"
           type="button"
           disabled={addingFolder}
+          aria-busy={addingFolder}
           onclick={() => void addFolderFromDashboard()}
         >
-          {addingFolder ? t("dashboard.folders_adding") : t("dashboard.folders_add")}
+          {t("dashboard.folders_add")}
         </button>
       </div>
       {#if folderActionMessage}
@@ -794,9 +795,10 @@
                 class="chip-btn"
                 type="button"
                 disabled={rescanningFolder !== null}
+                aria-busy={rescanningFolder === folder.rootPath}
                 onclick={() => void rescanFolderFromDashboard(folder.rootPath)}
               >
-                {rescanningFolder === folder.rootPath ? t("dashboard.folders_requesting") : t("dashboard.folders_rescan")}
+                {t("dashboard.folders_rescan")}
               </button>
             </dd>
             {#if totalFolderBytes > 0}
@@ -816,9 +818,10 @@
           class="btn btn--emphasis"
           type="button"
           disabled={addingFolder}
+          aria-busy={addingFolder}
           onclick={() => void addFolderFromDashboard()}
         >
-          {addingFolder ? t("dashboard.folders_adding") : t("dashboard.folders_add")}
+          {t("dashboard.folders_add")}
         </button>
       </div>
       <p class="folders__empty">{t("dashboard.folders_empty")}</p>
@@ -830,7 +833,7 @@
 
   <div class="dash__grid">
     <section class="panel"><h2 class="panel__title">{t("dashboard.panel_throughput")}</h2><p class="panel__value" class:panel__value--text={!speedKnown} data-testid="dashboard-speed">{speedText}</p><ProgressSparkline values={throughput} width={480} height={72} label={t("dashboard.sparkline_label")} /></section>
-    <section class="panel"><h2 class="panel__title">{t("dashboard.panel_resources")}</h2><dl class="panel__rows"><div><dt>{t("dashboard.cpu")}</dt><dd class:panel__idle={idle && view.cpuPermille === 0}>{formatNumber(view.cpuPermille / 10, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</dd></div><div><dt>{t("dashboard.memory")}</dt><dd class="num-unit">{formatBytes(view.rssBytes)}</dd></div><div><dt>{t("dashboard.last_activity")}</dt><dd>{activityText}</dd></div>{#if view.pendingBytes > 0}<div><dt>{t("dashboard.pending_bytes")}</dt><dd class="num-unit">{formatBytes(view.pendingBytes)}</dd></div>{/if}</dl></section>
+    <section class="panel"><h2 class="panel__title">{t("dashboard.panel_resources")}</h2><dl class="panel__rows"><div><dt>{t("dashboard.cpu")}</dt><dd class="panel__mono" class:panel__idle={idle && view.cpuPermille === 0}>{formatNumber(view.cpuPermille / 10, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</dd></div><div><dt>{t("dashboard.memory")}</dt><dd class="panel__mono num-unit">{formatBytes(view.rssBytes)}</dd></div><div><dt>{t("dashboard.last_activity")}</dt><dd>{activityText}</dd></div>{#if view.pendingBytes > 0}<div><dt>{t("dashboard.pending_bytes")}</dt><dd class="panel__mono num-unit">{formatBytes(view.pendingBytes)}</dd></div>{/if}</dl></section>
     <section class="panel">
       <h2 class="panel__title">{t("dashboard.panel_scan")}</h2>
       <dl class="panel__rows">
@@ -1143,7 +1146,8 @@
   .panel__rows { display: flex; flex-direction: column; gap: var(--space-xxs); margin: 0; }
   .panel__rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px var(--space-xs); }
   .panel__rows dt { font-size: var(--type-body-sm-size); color: var(--color-body); min-width: 0; }
-  .panel__rows dd { margin: 0; font-family: var(--font-mono); font-size: var(--type-title-sm-size); color: var(--color-body-strong); font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
+  .panel__rows dd { margin: 0; font-family: var(--font-sans); font-size: var(--type-title-sm-size); color: var(--color-body-strong); font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
+  .panel__rows dd.panel__mono { font-family: var(--font-mono); }
   .panel__rows > .panel__root { flex-wrap: wrap; }
   .panel__rows > .panel__row--current { flex-wrap: wrap; row-gap: 2px; }
   .panel__rows .panel__current-files {
@@ -1292,7 +1296,7 @@
 
   .folders__row dd {
     margin: 0;
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--type-body-sm-size);
     color: var(--color-body);
@@ -1303,6 +1307,10 @@
   .folders__files,
   .folders__bytes {
     min-width: 88px;
+  }
+
+  .folders__bytes {
+    font-family: var(--font-mono);
   }
 
   .folders__seen {

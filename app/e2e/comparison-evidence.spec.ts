@@ -18,6 +18,25 @@ test("comparison loading and late response cannot overwrite a keyboard-selected 
     await route.fulfill({ json: {
       left: { file_id: pair.left_file_id, timestamp_ms: 2000, thumbnail_revision: "left-2000" },
       right: { file_id: pair.right_file_id, timestamp_ms: first ? 7000 : 9000, thumbnail_revision: "right-scene" }, kind: "scene_match",
+      segments: [{
+        left_start_ms: 2000,
+        left_end_ms: 22000,
+        right_start_ms: first ? 7000 : 9000,
+        right_end_ms: first ? 27000 : 29000,
+        matched_scenes: 4,
+        total_scenes: 4,
+        intro_outro: false,
+      }],
+      summary: {
+        picture_source: "phash",
+        matched_scenes: 4,
+        total_scenes: 4,
+        audio_status: "unavailable",
+        continuity: "continuous",
+        max_gap_ms: 0,
+        static_background_caution: false,
+      },
+      differing_scenes: [],
     } }).catch(() => {});
     if (first) finishOld();
   });
@@ -47,7 +66,7 @@ test("comparison loading and late response cannot overwrite a keyboard-selected 
 });
 
 for (const viewport of viewports) {
-  for (const state of ["scene", "learned", "none", "error"] as const) {
+  for (const state of ["scene", "learned", "static_caution", "none", "error"] as const) {
     test(`comparison ${state} ${viewport.name}`, async ({ page }) => {
       await page.setViewportSize(viewport);
       await mockRpc(page, 3, { comparisonEvidence: state });
@@ -65,6 +84,16 @@ for (const viewport of viewports) {
         await expect(right).toContainText("00:07.000");
         await expect(left.locator("img")).toHaveAttribute("src", /timestamp_ms=2000/);
         await expect(right.locator("img")).toHaveAttribute("src", /timestamp_ms=7000/);
+        await expect(panel.getByTestId("dual-time-axis")).toBeVisible();
+        await expect(panel.getByTestId("evidence-summary")).toBeVisible();
+        // Segment jump updates both thumbnails in sync.
+        await panel.getByTestId("segment-jump-1").click();
+        await expect(left).toContainText("01:10.000");
+        await expect(right).toContainText("01:00.000");
+        await expect(left.locator("img")).toHaveAttribute("src", /timestamp_ms=70000/);
+        await expect(right.locator("img")).toHaveAttribute("src", /timestamp_ms=60000/);
+        // Reset back to segment 0 before switching comparison member.
+        await panel.getByTestId("segment-jump-0").click();
         const before = await right.locator("img").getAttribute("src");
         const leftName = await left.locator(".evidence__filename").innerText();
         const rightName = await right.locator(".evidence__filename").innerText();
@@ -82,6 +111,18 @@ for (const viewport of viewports) {
         expect(selected).toBe(true);
         await expect(right.locator("img")).not.toHaveAttribute("src", before!);
         await expect(right.locator("img")).toHaveAttribute("src", /timestamp_ms=7000/);
+      } else if (state === "static_caution") {
+        await expect(panel.getByTestId("static-background-caution")).toBeVisible();
+        await expect(panel.getByTestId("differing-scene-active")).toBeVisible();
+        const left = panel.getByTestId("comparison-frame-left");
+        const right = panel.getByTestId("comparison-frame-right");
+        await expect(left).toContainText("00:55.000");
+        await expect(right).toContainText("00:52.000");
+        await expect(left.locator("img")).toHaveAttribute("src", /timestamp_ms=55000/);
+        await expect(right.locator("img")).toHaveAttribute("src", /timestamp_ms=52000/);
+        await panel.getByTestId("differing-scene-btn-1").click();
+        await expect(left).toContainText("01:50.000");
+        await expect(right).toContainText("01:35.000");
       } else if (state === "learned") {
         await expect(page.getByTestId("evidence-learned-badge")).toHaveText("심층 분석으로 발견");
         const sceneCount = panel.getByText(/클립 장면 4개 중 3개 일치/);

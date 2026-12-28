@@ -64,9 +64,12 @@ fn to_u64(v: Option<i64>) -> u64 {
 }
 
 /// Pairs that share a pHash group (any trust).
-const PHASH_PAIR: &str = "EXISTS (SELECT 1 FROM duplicate_group_members ma \
-     JOIN duplicate_group_members mb ON mb.group_id = ma.group_id \
-     JOIN duplicate_groups g ON g.id = ma.group_id AND g.origin = 'phash' \
+/// Keep the file lookup first. Statistics gathered early in indexing can make
+/// the query planner scan every pHash group for each relation until the next ANALYZE.
+const REFRESH_PHASH: &str = "UPDATE learned_relations AS r SET phash_found = EXISTS (\
+     SELECT 1 FROM duplicate_group_members ma INDEXED BY idx_duplicate_group_members_file \
+     CROSS JOIN duplicate_group_members mb ON mb.group_id = ma.group_id \
+     CROSS JOIN duplicate_groups g ON g.id = ma.group_id AND g.origin = 'phash' \
      WHERE ma.file_id = r.file_a AND mb.file_id = r.file_b)";
 
 impl<'a> LearnedRelationsRepo<'a> {
@@ -224,6 +227,23 @@ impl<'a> LearnedRelationsRepo<'a> {
         Ok(groups)
     }
 
+    /// Opening vetoes share the flag with ordinary vetoes. Re-run the verifier
+    /// when witnesses leave instead of clearing a potentially unrelated veto.
+    pub fn vetoed_matches(&self, version: &str) -> Result<Vec<(FileId, FileId)>> {
+        self.conn
+            .prepare_cached(
+                "SELECT file_a, file_b FROM learned_relations
+             WHERE version = ?1 AND matched = 1 AND veto_hit = 1",
+            )
+            .map_err(map_err)?
+            .query_map([version], |row| {
+                Ok((FileId(row.get(0)?), FileId(row.get(1)?)))
+            })
+            .map_err(map_err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(map_err)
+    }
+
     /// Rejects a relation the way the veto does (the learned path keeps no group for it, and a later
     /// pHash relation of the pair gets `NEEDS_REVIEW`). Kept until the pair is verified again.
     pub fn reject(&self, a: FileId, b: FileId) -> Result<()> {
@@ -370,10 +390,19 @@ impl<'a> LearnedRelationsRepo<'a> {
     /// Atomic on its own (a savepoint, so it also nests inside a caller's transaction): the UI never
     /// sees half-rewritten learned groups, and a failure leaves the previous groups and grades.
     pub fn reconcile(&self, now: i64) -> Result<ReconcileOutcome> {
+        self.reconcile_with_publication(Some(now))
+    }
+
+    /// Refresh pHash evidence without exposing provisional learned-only matches.
+    pub fn reconcile_evidence(&self) -> Result<()> {
+        self.reconcile_with_publication(None).map(|_| ())
+    }
+
+    fn reconcile_with_publication(&self, publish_at: Option<i64>) -> Result<ReconcileOutcome> {
         self.conn
             .execute_batch("SAVEPOINT learned_reconcile")
             .map_err(map_err)?;
-        match self.reconcile_inner(now) {
+        match self.reconcile_inner(publish_at) {
             Ok(outcome) => {
                 self.conn
                     .execute_batch("RELEASE learned_reconcile")
@@ -393,13 +422,8 @@ impl<'a> LearnedRelationsRepo<'a> {
         clippy::too_many_lines,
         reason = "One reconcile step list; splitting it would scatter the grade/group invariants."
     )]
-    fn reconcile_inner(&self, now: i64) -> Result<ReconcileOutcome> {
-        self.conn
-            .execute(
-                &format!("UPDATE learned_relations AS r SET phash_found = {PHASH_PAIR}"),
-                [],
-            )
-            .map_err(map_err)?;
+    fn reconcile_inner(&self, publish_at: Option<i64>) -> Result<ReconcileOutcome> {
+        self.conn.execute(REFRESH_PHASH, []).map_err(map_err)?;
         let grade = "CASE WHEN phash_found = 0 THEN NULL WHEN matched = 1 AND veto_hit = 0 THEN 'CONFIRMED' ELSE 'NEEDS_REVIEW' END";
         let grade_changes = self
             .conn
@@ -410,6 +434,12 @@ impl<'a> LearnedRelationsRepo<'a> {
                 [],
             )
             .map_err(map_err)?;
+        let Some(now) = publish_at else {
+            if grade_changes > 0 {
+                SystemMetadataRepo::new(self.conn).bump_groups_revision()?;
+            }
+            return Ok(ReconcileOutcome::default());
+        };
         let mut desired = self.pairs(
             "SELECT file_a, file_b FROM learned_relations \
              WHERE matched = 1 AND veto_hit = 0 AND phash_found = 0 \
@@ -578,6 +608,30 @@ fn row_to_relation(row: &rusqlite::Row<'_>) -> rusqlite::Result<LearnedRelation>
 mod tests {
     use super::*;
     use crate::repo::{DuplicateGroupsRepo, SystemMetadataRepo};
+
+    #[test]
+    fn reconcile_cost_ignores_unrelated_groups_after_early_analyze() {
+        let db = crate::open_in_memory().unwrap();
+        let conn = db.conn();
+        let [a, b, c, d] = ["/s/a", "/s/b", "/s/c", "/s/d"].map(|n| file(conn, n));
+        LearnedRelationsRepo::new(conn)
+            .upsert(&relation(a, b, true, false), 1)
+            .unwrap();
+        phash_group(conn, TrustLevel::Possible, &[c, d]);
+        conn.execute_batch("ANALYZE duplicate_groups").unwrap();
+        let steps = || {
+            let mut stmt = conn.prepare(REFRESH_PHASH).unwrap();
+            stmt.execute([]).unwrap();
+            stmt.get_status(rusqlite::StatementStatus::VmStep)
+        };
+        let initial = steps();
+        for _ in 0..100 {
+            phash_group(conn, TrustLevel::Possible, &[c, d]);
+        }
+        let grown = steps();
+        eprintln!("VM steps {initial} -> {grown}");
+        assert!(grown <= initial * 2, "VM steps {initial} -> {grown}");
+    }
 
     fn file(conn: &Connection, name: &str) -> FileId {
         conn.execute(

@@ -69,6 +69,89 @@ fn concordant(a: &LearnedSequence, b: &LearnedSequence, pairs: &[(usize, usize)]
     vx.min(vy) > 0.0025 * n * n && n * xy - sx * sy > 0.90 * (vx * vy).sqrt()
 }
 
+// Chromaprint needs ~2.6 s of context. Ten valid hops fit entirely inside
+// four seconds. Use the same 87.5% agreement as the longer edit check.
+fn local_sound(a: &AudioFingerprint, b: &AudioFingerprint, i: usize, j: usize) -> bool {
+    const WORDS: usize = 10;
+    let window = |track: &AudioFingerprint, start: usize| {
+        let samples = u64::try_from(start).ok()? * SAMPLE_RATE;
+        let first = usize::try_from((samples + HOP_SAMPLES / 2) / HOP_SAMPLES).ok()?;
+        let range = first..first + WORDS;
+        if !track.valid.get(range.clone())?.iter().all(|v| *v) {
+            return None;
+        }
+        <[u32; WORDS]>::try_from(track.words.get(range)?).ok()
+    };
+    let (Some(x), Some(y)) = (window(a, i), window(b, j)) else {
+        return false;
+    };
+    x.windows(2).any(|w| w[0] != w[1])
+        && y.windows(2).any(|w| w[0] != w[1])
+        && x.into_iter()
+            .zip(y)
+            .map(|(l, r)| (l ^ r).count_ones())
+            .sum::<u32>()
+            <= 40 // four differing bits per word
+}
+
+/// Recover an interior edit too brief to explain the full clip. Both cuts
+/// must be visible and a single offset must explain picture, motion and audio.
+#[must_use]
+pub fn short_insert(
+    a: Track<'_>,
+    b: Track<'_>,
+    fa: &AudioFingerprint,
+    fb: &AudioFingerprint,
+) -> Option<LearnedMatch> {
+    use crate::learned_verify::AUDIO_BOOST_SAMPLE_THRESHOLD;
+    let n = a.1.len();
+    if !(6..=20).contains(&n) || n != b.1.len() || a.1.dims() != b.1.dims() {
+        return None;
+    }
+    let (clip, source, u, v) = if ordered(a, b) {
+        (a, b, fa, fb)
+    } else {
+        (b, a, fb, fa)
+    };
+    let (x, y) = (clip.1, source.1);
+    let agrees = |i, j| {
+        x.is_informative_at(i)
+            && y.is_informative_at(j)
+            && x.cosine(i, y, j) >= AUDIO_BOOST_SAMPLE_THRESHOLD
+    };
+    let mut found = None;
+    for i in 1..n - 4 {
+        for j in 1..n - 4 {
+            if !agrees(i, j) || agrees(i - 1, j - 1) || !local_sound(u, v, i, j) {
+                continue;
+            }
+            let len = (0..n - i.max(j))
+                .take_while(|&k| agrees(i + k, j + k))
+                .count();
+            if len < 4 || i.max(j) + len == n {
+                continue;
+            }
+            let (dx, dy) = (x.differences(), y.differences());
+            if (0..len - 1)
+                .filter(|&k| dx.cosine(i + k, &dy, j + k) >= 0.30)
+                .count()
+                < 2
+            {
+                continue;
+            }
+            if found.is_some() {
+                return None;
+            }
+            found = relation(
+                clip,
+                source,
+                &(0..len).map(|k| (i + k, j + k)).collect::<Vec<_>>(),
+            );
+        }
+    }
+    found
+}
+
 fn excerpt(
     a: Track<'_>,
     b: Track<'_>,

@@ -29,6 +29,7 @@ const EMPTY: ReviewBanner = {
 };
 
 let saved: ReviewBanner = EMPTY;
+let pendingPolicyCleanup = false;
 
 export const reviewBannerStore = {
   get(): ReviewBanner {
@@ -39,5 +40,14 @@ export const reviewBannerStore = {
   },
   reset(): void {
     saved = EMPTY;
+    pendingPolicyCleanup = false;
+  },
+  requestPolicyCleanup(): void {
+    pendingPolicyCleanup = true;
+  },
+  consumePolicyCleanup(): boolean {
+    if (!pendingPolicyCleanup) return false;
+    pendingPolicyCleanup = false;
+    return true;
   },
 };

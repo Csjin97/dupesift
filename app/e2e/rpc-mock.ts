@@ -137,7 +137,7 @@ export async function mockRpc(
     redownloads?: MockRedownload[];
     conflicts?: MockCrossGroupConflict[];
     onCrossGroupConflicts?: (groupIds: number[]) => void;
-    comparisonEvidence?: "scene" | "learned" | "none" | "error";
+    comparisonEvidence?: "scene" | "learned" | "static_caution" | "none" | "error";
     partialClipCount?: number;
     extraSimilarByFileId?: ReadonlyMap<number, number>;
   },
@@ -508,13 +508,97 @@ export async function mockRpc(
           await route.fulfill({ status: 500, json: { error: "synthetic evidence failure" } });
           return;
         }
-        out = options?.comparisonEvidence === "scene" || options?.comparisonEvidence === "learned" ? {
-          left: { file_id: body.left_file_id, timestamp_ms: 2000, thumbnail_revision: "synthetic-v3-left-2000" },
-          right: { file_id: body.right_file_id, timestamp_ms: 7000, thumbnail_revision: "synthetic-v3-right-7000" },
-          ...(options.comparisonEvidence === "learned"
-            ? { kind: "learned_alignment", alignment: { left_end_ms: 5000, right_end_ms: 10000, matched_scenes: 3, clip_scenes: 4 } }
-            : { kind: "scene_match" }),
-        } : null;
+        out =
+          options?.comparisonEvidence === "scene" ||
+          options?.comparisonEvidence === "learned" ||
+          options?.comparisonEvidence === "static_caution"
+            ? {
+                left: {
+                  file_id: body.left_file_id,
+                  timestamp_ms: 2000,
+                  thumbnail_revision: "synthetic-v3-left-2000",
+                },
+                right: {
+                  file_id: body.right_file_id,
+                  timestamp_ms: 7000,
+                  thumbnail_revision: "synthetic-v3-right-7000",
+                },
+                ...(options.comparisonEvidence === "learned"
+                  ? {
+                      kind: "learned_alignment",
+                      alignment: {
+                        left_end_ms: 5000,
+                        right_end_ms: 10000,
+                        matched_scenes: 3,
+                        clip_scenes: 4,
+                      },
+                    }
+                  : { kind: "scene_match" }),
+                segments:
+                  options.comparisonEvidence === "learned"
+                    ? [
+                        {
+                          left_start_ms: 2000,
+                          left_end_ms: 5000,
+                          right_start_ms: 7000,
+                          right_end_ms: 10000,
+                          matched_scenes: 3,
+                          total_scenes: 4,
+                          intro_outro: false,
+                        },
+                      ]
+                    : [
+                        {
+                          left_start_ms: 2000,
+                          left_end_ms: 42000,
+                          right_start_ms: 7000,
+                          right_end_ms: 47000,
+                          matched_scenes: 5,
+                          total_scenes: 6,
+                          intro_outro: false,
+                        },
+                        {
+                          left_start_ms: 70000,
+                          left_end_ms: 100000,
+                          right_start_ms: 60000,
+                          right_end_ms: 90000,
+                          matched_scenes: 4,
+                          total_scenes: 4,
+                          intro_outro: false,
+                        },
+                      ],
+                summary: {
+                  picture_source: options.comparisonEvidence === "learned" ? "learned" : "phash",
+                  matched_scenes: options.comparisonEvidence === "learned" ? 3 : 9,
+                  total_scenes: options.comparisonEvidence === "learned" ? 4 : 10,
+                  audio_status:
+                    options.comparisonEvidence === "static_caution" ? "mismatch" : "confirmed",
+                  audio_similarity_x1000:
+                    options.comparisonEvidence === "static_caution" ? 180 : 910,
+                  continuity:
+                    options.comparisonEvidence === "learned" ? "continuous" : "fragmented",
+                  max_gap_ms: options.comparisonEvidence === "learned" ? 0 : 28000,
+                  static_background_caution: options.comparisonEvidence === "static_caution",
+                },
+                differing_scenes:
+                  options.comparisonEvidence === "static_caution"
+                    ? [
+                        {
+                          left_timestamp_ms: 55000,
+                          right_timestamp_ms: 52000,
+                          left_thumbnail_revision: "synthetic-diff-l0",
+                          right_thumbnail_revision: "synthetic-diff-r0",
+                        },
+                        {
+                          left_timestamp_ms: 110000,
+                          right_timestamp_ms: 95000,
+                          left_thumbnail_revision: "synthetic-diff-l1",
+                          right_thumbnail_revision: "synthetic-diff-r1",
+                        },
+                      ]
+                    : [],
+              }
+            : null;
         break;
     }
     await route.fulfill({ json: out });

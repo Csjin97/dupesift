@@ -1634,13 +1634,16 @@ pub async fn handle_thumbnail_binary(
             StatusCode::NOT_MODIFIED.into_response()
         }
         Ok(dupesift_daemon::ThumbnailBinaryOutcome::Ok { bytes, etag }) => {
+            let has_rev = query.get("rev").is_some_and(|v| !v.is_empty());
+            let cache_control = if timestamp_ms.is_some() && !has_rev {
+                HeaderValue::from_static("private, no-cache")
+            } else {
+                HeaderValue::from_static("private, max-age=86400")
+            };
             let mut builder = Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"))
-                .header(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static("private, max-age=86400"),
-                );
+                .header(header::CACHE_CONTROL, cache_control);
             if let Ok(etag_val) = HeaderValue::from_str(&format!("\"{etag}\"")) {
                 builder = builder.header(header::ETAG, etag_val);
             }
@@ -3264,5 +3267,115 @@ mod tests {
         };
         let value = serde_json::to_value(&member).unwrap();
         assert_eq!(value["extra_similar_count"], serde_json::json!(2));
+    }
+
+    #[tokio::test]
+    async fn timestamped_thumbnail_cache_control_requires_revalidation_without_rev() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let file_path = temp.path().join("scrub.mp4");
+        std::fs::write(&file_path, b"synthetic-video").expect("write video");
+        let meta = std::fs::metadata(&file_path).expect("meta");
+        let mtime_ns = dupesift_core::metadata_mtime_nanos(&meta).expect("mtime");
+        let size_bytes = i64::try_from(meta.len()).expect("size");
+        let norm_path = dupesift_core::NormalizedPath::new(&file_path);
+
+        let db = dupesift_db::open_in_memory().expect("open db");
+        let file_id = dupesift_db::repo::FilesRepo::new(db.conn())
+            .insert(&dupesift_db::repo::NewFile {
+                path: norm_path.clone(),
+                size_bytes,
+                mtime_ns,
+                duration: Some(dupesift_core::types::VideoDuration::from_millis(60_000)),
+                ..Default::default()
+            })
+            .expect("insert file")
+            .0;
+
+        let thumbnails = Arc::new(
+            dupesift_daemon::ThumbnailProvider::new(temp.path().join("thumbs"), None)
+                .with_test_decode_hook(|| Ok(vec![0xFF, 0xD8, 0xFF, 0xD9])),
+        );
+        let shutdown = dupesift_daemon::ShutdownToken::new();
+        let handler = Arc::new(
+            dupesift_daemon::DaemonRequestHandler::new(
+                Arc::new(std::sync::Mutex::new(db)),
+                shutdown.clone(),
+                "scan".to_owned(),
+                Arc::new(dupesift_daemon::OsFileRemover),
+            )
+            .with_thumbnails(thumbnails),
+        );
+        let engine_status = Arc::new(tokio::sync::RwLock::new(crate::engine::EngineStatus {
+            state: crate::engine::EngineState::Running,
+            message: None,
+            ffmpeg_available: true,
+            db_accessible: true,
+        }));
+        let state = ServerState::new(
+            handler,
+            shutdown,
+            engine_status,
+            None,
+            temp.path().to_path_buf(),
+        );
+
+        // 1) Timestamped scrub thumbnail without `rev` must force revalidation (`no-cache`).
+        let mut query_no_rev = std::collections::HashMap::new();
+        query_no_rev.insert("timestamp_ms".to_owned(), "2000".to_owned());
+        let resp_no_rev = handle_thumbnail_binary(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(file_id),
+            Query(query_no_rev),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(resp_no_rev.status(), StatusCode::OK);
+        assert_eq!(
+            resp_no_rev.headers().get(header::CACHE_CONTROL),
+            Some(&HeaderValue::from_static("private, no-cache"))
+        );
+        assert!(resp_no_rev.headers().get(header::ETAG).is_some());
+
+        // 2) Timestamped thumbnail with valid `rev` remains cacheable for 24h.
+        let key = dupesift_daemon::thumbnails::thumbnail_key(
+            norm_path.as_str(),
+            size_bytes,
+            mtime_ns,
+            None,
+            None,
+        );
+        let frame = dupesift_daemon::thumbnails::ThumbnailFrame::for_request(Some(2000), 60_000)
+            .with_source_revision(size_bytes, mtime_ns);
+        let rev = dupesift_daemon::thumbnails::thumbnail_revision(&key, frame);
+        let mut query_with_rev = std::collections::HashMap::new();
+        query_with_rev.insert("timestamp_ms".to_owned(), "2000".to_owned());
+        query_with_rev.insert("rev".to_owned(), rev);
+        let resp_with_rev = handle_thumbnail_binary(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(file_id),
+            Query(query_with_rev),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(resp_with_rev.status(), StatusCode::OK);
+        assert_eq!(
+            resp_with_rev.headers().get(header::CACHE_CONTROL),
+            Some(&HeaderValue::from_static("private, max-age=86400"))
+        );
+        assert!(resp_with_rev.headers().get(header::ETAG).is_some());
+
+        // 3) Representative thumbnail (no timestamp_ms) retains max-age=86400.
+        let resp_rep = handle_thumbnail_binary(
+            axum::extract::State(state),
+            axum::extract::Path(file_id),
+            Query(std::collections::HashMap::new()),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(resp_rep.status(), StatusCode::OK);
+        assert_eq!(
+            resp_rep.headers().get(header::CACHE_CONTROL),
+            Some(&HeaderValue::from_static("private, max-age=86400"))
+        );
     }
 }

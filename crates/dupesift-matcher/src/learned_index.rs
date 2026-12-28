@@ -262,12 +262,27 @@ pub trait WindowSearch: Send + Sync {
         let Some(windows) = self.windows_of(file) else {
             return Vec::new();
         };
-        self.query(&windows, params.threshold, params.per_file_top_k, &|o| {
-            o != file
-        })
-        .iter()
-        .map(|hit| hit.candidate(file))
-        .collect()
+        // Cold routing ranks only higher IDs. Lower IDs therefore have their own
+        // budgets and must not consume this file's top K (or be cut off by it).
+        let k = params.per_file_top_k;
+        let count = self.file_count();
+        let mut higher = 0;
+        self.query(&windows, params.threshold, count, &|o| o != file)
+            .iter()
+            .filter(|hit| {
+                if hit.file > file {
+                    higher += 1;
+                    return higher <= k;
+                }
+                count <= k.saturating_add(1)
+                    || self.windows_of(hit.file).is_some_and(|peer| {
+                        self.query(&peer, params.threshold, k, &|o| o > hit.file)
+                            .iter()
+                            .any(|other| other.file == file)
+                    })
+            })
+            .map(|hit| hit.candidate(file))
+            .collect()
     }
 
     /// Route L candidates over all indexed pairs (cold path). Each file queries its higher-id
@@ -1131,6 +1146,23 @@ mod tests {
             .step_by(2)
             .map(|k| (FileId(k as i64 - 1), FileId(k as i64)))
             .collect()
+    }
+
+    #[test]
+    fn incremental_high_id_keeps_reverse_top_k() {
+        let mut index = WindowIndex::new("test", 8);
+        for (id, mut row) in [(1, vec![1., 0.]), (2, vec![0.6, 0.8]), (3, vec![0.8, 0.6])] {
+            row.resize(8, 0.);
+            index.insert(FileId(id), &Windows::quantize(&[row]));
+        }
+        let mut params = Level1Params::for_library(3);
+        params.per_file_top_k = 1;
+        let cold = index.all_candidates(&params, &|| false);
+        assert_eq!(cold.len(), 2);
+        assert_eq!(
+            pair_recall(&cold, &index.candidates_for(FileId(3), &params)),
+            (2, 2)
+        );
     }
 
     #[test]

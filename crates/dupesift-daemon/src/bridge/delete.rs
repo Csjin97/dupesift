@@ -58,8 +58,9 @@ impl DaemonRequestHandler {
             .map(|file| (file.id, file.path.as_str().to_owned()))
             .collect();
         let now = unix_now();
+        // The journal must be on disk before any original is staged.
         let batch_id = match self.with_db_mut(|db| {
-            db.transaction(|conn| {
+            db.durable_transaction(|conn| {
                 DeleteJournalRepo::new(conn).record_redownload_pending(
                     journal_mode(mode),
                     &pending,
@@ -117,6 +118,7 @@ impl DaemonRequestHandler {
             };
             match removal {
                 Ok(outcome) => {
+                    self.mark_disposed(batch_id, file.id);
                     if let Some(staged) = staged.as_ref() {
                         crate::delete::cleanup_delete_stage(staged);
                     }
@@ -149,7 +151,9 @@ impl DaemonRequestHandler {
                 }
             }
         }
-        if recovery_pending {
+        // As in a group delete: files that left disk are committed even when another file could
+        // not be put back.
+        if recovery_pending && removed.is_empty() {
             return delete_failed_with_code(
                 format!(
                     "삭제 중 복구할 수 없는 오류가 발생했습니다. 저널을 보존했습니다: {}",
@@ -185,13 +189,21 @@ impl DaemonRequestHandler {
                         entries.push((*id, file.path.as_str().to_owned(), BatchFileRole::Deleted));
                     }
                 }
-                DeleteJournalRepo::new(conn)
-                    .finalize_committed(batch_id, true, &entries)
-                    .map(|()| affected)
+                let journal = DeleteJournalRepo::new(conn);
+                let commit_batch_id = if recovery_pending {
+                    let id = journal.record_redownload_pending(journal_mode(mode), &[], now)?;
+                    journal.retain_unrestored(batch_id, &removed)?;
+                    id
+                } else {
+                    batch_id
+                };
+                journal
+                    .finalize_committed(commit_batch_id, true, &entries)
+                    .map(|()| (commit_batch_id, affected))
             })
         });
-        let affected = match finalized {
-            Ok(affected) => affected,
+        let (batch_id, affected) = match finalized {
+            Ok(finalized) => finalized,
             Err(err) => return internal(&err),
         };
         self.refresh_best_copies_after_commit(now, &affected, batch_id);
@@ -275,6 +287,24 @@ impl DaemonRequestHandler {
                     targets.push((*id, record.path.clone(), record.size_bytes, record.mtime_ns));
                 }
             }
+            // Link mode verifies its keeper below; an ordinary delete needs at least one kept
+            // member that is really on disk, or it would remove the last copy.
+            if link_kind.is_none() {
+                let mut kept_on_disk = false;
+                for id in members.iter().filter(|id| !to_delete.contains(id)) {
+                    if let Some(record) = files.get(*id)?
+                        && self
+                            .remover
+                            .kept_copy_present(&record.path.to_native_path(), record.size_bytes)
+                    {
+                        kept_on_disk = true;
+                        break;
+                    }
+                }
+                if !kept_on_disk {
+                    return Ok(Err(DeleteReject::DeleteAll));
+                }
+            }
             let keeper = if link_kind.is_some() {
                 let keeper = best
                     .filter(|id| !to_delete.contains(id))
@@ -350,8 +380,9 @@ impl DaemonRequestHandler {
             .iter()
             .map(|(id, path, _, _)| (*id, path.as_str().to_owned()))
             .collect();
+        // The journal must be on disk before any original is staged.
         let pending = self.with_db_mut(|db| {
-            db.transaction(|conn| {
+            db.durable_transaction(|conn| {
                 let journal = DeleteJournalRepo::new(conn);
                 let id = journal.record_pending(
                     group_id,
@@ -425,6 +456,7 @@ impl DaemonRequestHandler {
             };
             match removal {
                 Ok(outcome) => {
+                    self.mark_disposed(pending_batch_id, *id);
                     if let Some(staged) = staged.as_ref() {
                         crate::delete::cleanup_delete_stage(staged);
                     }
@@ -512,7 +544,9 @@ impl DaemonRequestHandler {
                 }
             }
         }
-        if recovery_pending {
+        // Files that did leave disk are committed below even when another file could not be
+        // put back; only a batch with nothing removed returns here with its journal intact.
+        if recovery_pending && removed.is_empty() {
             return delete_failed_with_code(
                 format!(
                     "삭제 중 복구할 수 없는 오류가 발생했습니다. 저널을 보존했습니다: {}",
@@ -587,9 +621,31 @@ impl DaemonRequestHandler {
                     }
                 }
                 affected.insert(group_id);
-                DeleteJournalRepo::new(conn)
-                    .finalize_committed(pending_batch_id, !survives, &journal_files)
-                    .map(|()| (pending_batch_id, affected))
+                let journal = DeleteJournalRepo::new(conn);
+                // Unrecovered files keep the pending batch: their staged copies are keyed by
+                // its id and the next reconcile settles them. The removed files commit as a
+                // batch of their own.
+                let commit_batch_id = if recovery_pending {
+                    let id = journal.record_pending(
+                        group_id,
+                        trust,
+                        non_transitive,
+                        keeper.as_ref().map(|(id, _, _, _)| *id).or(best),
+                        journal_mode(mode),
+                        &[],
+                        now,
+                    )?;
+                    if let Some(kind) = link_kind {
+                        journal.set_link_kind(id, journal_link_kind(kind))?;
+                    }
+                    journal.retain_unrestored(pending_batch_id, &removed)?;
+                    id
+                } else {
+                    pending_batch_id
+                };
+                journal
+                    .finalize_committed(commit_batch_id, !survives, &journal_files)
+                    .map(|()| (commit_batch_id, affected))
             })
         });
         let (batch_id, affected) = match journaled {
@@ -701,6 +757,19 @@ impl DaemonRequestHandler {
             self.with_db_mut(|db| assign_best_copies_for_groups(db, now, affected).map(|_| ()))
         {
             tracing::error!(%error, batch_id, "best-copy refresh after a committed delete failed");
+        }
+    }
+
+    /// Records in the pending journal that `file_id` was disposed of, so a later reconcile may
+    /// treat its vanished original as deleted. A failed write only leaves the file unsettled for
+    /// reconcile (the safe side), so it is logged rather than failing the delete.
+    fn mark_disposed(&self, batch_id: i64, file_id: FileId) {
+        if let Err(error) = self.with_db_mut(|db| {
+            db.transaction(|conn| {
+                DeleteJournalRepo::new(conn).mark_disposed(batch_id, file_id, unix_now())
+            })
+        }) {
+            tracing::warn!(%error, batch_id, file_id = file_id.0, "could not record a disposed delete target");
         }
     }
 
@@ -1161,138 +1230,244 @@ fn ipc_link_kind(kind: dupesift_db::repo::DeleteBatchLinkKind) -> dupesift_ipc::
     }
 }
 
-#[allow(clippy::too_many_lines)]
+/// Settles every pending delete batch. A batch that cannot be settled now (offline volume,
+/// occupied recovery path, unreadable link) keeps its journal and does not stop the others or
+/// the best-copy reassignment; the first such error is returned after all batches ran.
 pub fn reconcile_pending_deletes(db: &mut Database, now: i64) -> Result<usize> {
     let pending = DeleteJournalRepo::new(db.conn()).list_pending()?;
     let mut finalized = 0usize;
     let mut affected_groups = BTreeSet::new();
+    let mut first_error = None;
     for batch in pending {
-        let keeper = if batch.link_kind.is_some() {
-            let members = DuplicateGroupsRepo::new(db.conn()).list_members(batch.group_id)?;
-            let selected: BTreeSet<_> = batch.files.iter().map(|file| file.file_id).collect();
-            let keeper = batch
-                .best_file_id
-                .filter(|id| !selected.contains(id))
-                .or_else(|| members.into_iter().find(|id| !selected.contains(id)));
-            keeper
-                .map(|id| FilesRepo::new(db.conn()).get(id))
-                .transpose()?
-                .flatten()
-                .map(|file| file.path.to_native_path())
-        } else {
-            None
-        };
-        let mut absent = Vec::new();
-        for file in batch
-            .files
-            .iter()
-            .filter(|file| file.role == BatchFileRole::Deleted)
-        {
-            let Some(record) = FilesRepo::new(db.conn()).get(file.file_id)? else {
-                continue;
-            };
-            let original = record.path.to_native_path();
-            let recovery = crate::delete::delete_stage_path(&original, batch.id)?;
-            let original_present = original.try_exists()?;
-            if recovery != original && recovery.try_exists()? {
-                if original_present {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::AlreadyExists,
-                        "delete recovery target is occupied; preserving pending journal",
-                    )
-                    .into());
-                }
-                crate::delete::restore_staged_without_overwrite(&recovery, &original)?;
-                crate::delete::cleanup_delete_stage(&recovery);
-                continue;
+        match reconcile_pending_batch(db, &batch, now) {
+            Ok(Some(batch_affected)) => {
+                affected_groups.extend(batch_affected);
+                finalized += 1;
             }
-            let replacement_present =
-                batch
-                    .link_kind
-                    .zip(keeper.as_ref())
-                    .is_some_and(|(kind, keeper)| {
-                        crate::delete::link_targets(&original, keeper, ipc_link_kind(kind))
-                            .unwrap_or(false)
-                    });
-            if !original_present {
-                // A disconnected volume can hide both the original and the staged copy.
-                // Only infer deletion while the containing directory is accessible.
-                let parent = original.parent().ok_or_else(|| {
-                    std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing delete parent")
-                })?;
-                if !std::fs::metadata(parent)?.is_dir() {
-                    return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory).into());
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(batch_id = batch.id, %error, "pending delete batch left for a later reconcile");
+                if first_error.is_none() {
+                    first_error = Some(error);
                 }
-            }
-            if !original_present || replacement_present {
-                absent.push((file.file_id, file.path.clone()));
             }
         }
-        if absent.is_empty() {
-            db.transaction(|conn| DeleteJournalRepo::new(conn).remove(batch.id))?;
-            continue;
-        }
-        let deleted: Vec<_> = absent.iter().map(|(id, _)| *id).collect();
-        let batch_affected = db.transaction(|conn| {
-            let files = FilesRepo::new(conn);
-            if batch.kind == dupesift_db::repo::DeleteBatchKind::Redownload {
-                let affected = remove_deleted_from_groups(conn, &deleted, now)?;
-                bump_revision_for_redownload_list(conn, &affected)?;
-                for &id in &deleted {
-                    files.mark_deleted(id, now)?;
-                }
-                let entries: Vec<_> = absent
-                    .iter()
-                    .map(|(id, path)| (*id, path.clone(), BatchFileRole::Deleted))
-                    .collect();
-                return DeleteJournalRepo::new(conn)
-                    .finalize_committed(batch.id, true, &entries)
-                    .map(|()| affected);
-            }
-            let groups = DuplicateGroupsRepo::new(conn);
-            let absent_set: BTreeSet<_> = deleted.iter().copied().collect();
-            let survivors: Vec<FileId> = groups
-                .list_members(batch.group_id)?
-                .into_iter()
-                .filter(|id| !absent_set.contains(id))
-                .collect();
-            let mut journal_files: Vec<(FileId, String, BatchFileRole)> = absent
-                .iter()
-                .map(|(id, path)| (*id, path.clone(), BatchFileRole::Deleted))
-                .collect();
-            for id in &survivors {
-                if let Some(record) = files.get(*id)? {
-                    journal_files.push((
-                        *id,
-                        record.path.as_str().to_owned(),
-                        BatchFileRole::Survivor,
-                    ));
-                }
-            }
-            for &id in &deleted {
-                files.mark_deleted(id, now)?;
-            }
-            let mut affected = remove_deleted_from_groups(conn, &deleted, now)?;
-            let groups_changed = !affected.is_empty();
-            let group_dropped = survivors.len() < 2;
-            if group_dropped && groups.get(batch.group_id)?.is_some() {
-                groups.delete(batch.group_id)?;
-                if !groups_changed {
-                    SystemMetadataRepo::new(conn).bump_groups_revision()?;
-                }
-            }
-            affected.insert(batch.group_id);
-            DeleteJournalRepo::new(conn)
-                .finalize_committed(batch.id, group_dropped, &journal_files)
-                .map(|()| affected)
-        })?;
-        affected_groups.extend(batch_affected);
-        finalized += 1;
     }
     if finalized > 0 {
         assign_best_copies_for_groups(db, now, &affected_groups)?;
     }
-    Ok(finalized)
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(finalized),
+    }
+}
+
+/// Returns the groups a finalized batch changed, or `None` when the batch was rolled back.
+#[allow(clippy::too_many_lines)]
+fn reconcile_pending_batch(
+    db: &mut Database,
+    batch: &dupesift_db::repo::DeleteBatch,
+    now: i64,
+) -> Result<Option<BTreeSet<i64>>> {
+    let keeper = if batch.link_kind.is_some() {
+        let members = DuplicateGroupsRepo::new(db.conn()).list_members(batch.group_id)?;
+        let selected: BTreeSet<_> = batch.files.iter().map(|file| file.file_id).collect();
+        let keeper = batch
+            .best_file_id
+            .filter(|id| !selected.contains(id))
+            .or_else(|| members.into_iter().find(|id| !selected.contains(id)));
+        keeper
+            .map(|id| FilesRepo::new(db.conn()).get(id))
+            .transpose()?
+            .flatten()
+            .map(|file| file.path.to_native_path())
+    } else {
+        None
+    };
+    let disposed = DeleteJournalRepo::new(db.conn()).disposed_files(batch.id)?;
+    let mut unsettled: Vec<FileId> = Vec::new();
+    let mut absent = Vec::new();
+    let mut stages = Vec::new();
+    for file in batch
+        .files
+        .iter()
+        .filter(|file| file.role == BatchFileRole::Deleted)
+    {
+        let Some(record) = FilesRepo::new(db.conn()).get(file.file_id)? else {
+            continue;
+        };
+        let original = record.path.to_native_path();
+        let recovery = crate::delete::delete_stage_path(&original, batch.id)?;
+        let original_present = original.try_exists()?;
+        if recovery != original && recovery.try_exists()? {
+            if original_present {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "delete recovery target is occupied; preserving pending journal",
+                )
+                .into());
+            }
+            crate::delete::restore_staged_without_overwrite(&recovery, &original)?;
+            crate::delete::cleanup_delete_stage(&recovery);
+            continue;
+        }
+        // A present original may be the replacement link. A lookup that fails (or a keeper
+        // that cannot be found) cannot tell the two apart, so the journal must survive it.
+        let replacement_present = match (batch.link_kind, original_present) {
+            (Some(kind), true) => {
+                let keeper = keeper.as_ref().ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "link replacement keeper is unknown; preserving pending journal",
+                    )
+                })?;
+                crate::delete::link_targets(&original, keeper, ipc_link_kind(kind))?
+            }
+            _ => false,
+        };
+        if !original_present {
+            // A disconnected volume can hide both the original and the staged copy.
+            // Only infer deletion while the containing directory is accessible.
+            let parent = original.parent().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing delete parent")
+            })?;
+            if !std::fs::metadata(parent)?.is_dir() {
+                return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory).into());
+            }
+            // A readable parent is still not proof: on a pooled share (Unraid shfs) the parent
+            // lists from another disk while the disk holding the original and its staged copy
+            // is offline. Without a recorded disposal the file stays pending.
+            if !disposed.contains(&file.file_id) {
+                unsettled.push(file.file_id);
+                continue;
+            }
+        }
+        if !original_present || replacement_present {
+            absent.push((file.file_id, file.path.clone()));
+        }
+        stages.push(recovery);
+    }
+    // Files settled now leave this batch; unsettled ones keep its id (their staged copies are
+    // keyed by it) and absent ones commit under a batch of their own.
+    let settled: Vec<FileId> = batch
+        .files
+        .iter()
+        .filter(|file| file.role == BatchFileRole::Deleted && !unsettled.contains(&file.file_id))
+        .map(|file| file.file_id)
+        .collect();
+    if absent.is_empty() {
+        db.transaction(|conn| {
+            let journal = DeleteJournalRepo::new(conn);
+            if unsettled.is_empty() {
+                journal.remove(batch.id)
+            } else {
+                journal.retain_unrestored(batch.id, &settled)
+            }
+        })?;
+        cleanup_delete_stages(&stages);
+        if !unsettled.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "delete target vanished without a recorded disposal; preserving pending journal",
+            )
+            .into());
+        }
+        return Ok(None);
+    }
+    if !unsettled.is_empty() {
+        tracing::warn!(
+            batch_id = batch.id,
+            unsettled = unsettled.len(),
+            "delete targets vanished without a recorded disposal; keeping them pending"
+        );
+    }
+    let deleted: Vec<_> = absent.iter().map(|(id, _)| *id).collect();
+    let batch_affected = db.transaction(|conn| {
+        let files = FilesRepo::new(conn);
+        let journal = DeleteJournalRepo::new(conn);
+        let commit_batch_id = if unsettled.is_empty() {
+            batch.id
+        } else {
+            let id = if batch.kind == dupesift_db::repo::DeleteBatchKind::Redownload {
+                journal.record_redownload_pending(batch.mode, &[], batch.created_at)?
+            } else {
+                journal.record_pending(
+                    batch.group_id,
+                    batch.trust_level,
+                    batch.non_transitive,
+                    batch.best_file_id,
+                    batch.mode,
+                    &[],
+                    batch.created_at,
+                )?
+            };
+            if let Some(kind) = batch.link_kind {
+                journal.set_link_kind(id, kind)?;
+            }
+            journal.retain_unrestored(batch.id, &settled)?;
+            id
+        };
+        if batch.kind == dupesift_db::repo::DeleteBatchKind::Redownload {
+            let affected = remove_deleted_from_groups(conn, &deleted, now)?;
+            bump_revision_for_redownload_list(conn, &affected)?;
+            for &id in &deleted {
+                files.mark_deleted(id, now)?;
+            }
+            let entries: Vec<_> = absent
+                .iter()
+                .map(|(id, path)| (*id, path.clone(), BatchFileRole::Deleted))
+                .collect();
+            return journal
+                .finalize_committed(commit_batch_id, true, &entries)
+                .map(|()| affected);
+        }
+        let groups = DuplicateGroupsRepo::new(conn);
+        let absent_set: BTreeSet<_> = deleted.iter().copied().collect();
+        let survivors: Vec<FileId> = groups
+            .list_members(batch.group_id)?
+            .into_iter()
+            .filter(|id| !absent_set.contains(id))
+            .collect();
+        let mut journal_files: Vec<(FileId, String, BatchFileRole)> = absent
+            .iter()
+            .map(|(id, path)| (*id, path.clone(), BatchFileRole::Deleted))
+            .collect();
+        for id in &survivors {
+            if let Some(record) = files.get(*id)? {
+                journal_files.push((
+                    *id,
+                    record.path.as_str().to_owned(),
+                    BatchFileRole::Survivor,
+                ));
+            }
+        }
+        for &id in &deleted {
+            files.mark_deleted(id, now)?;
+        }
+        let mut affected = remove_deleted_from_groups(conn, &deleted, now)?;
+        let groups_changed = !affected.is_empty();
+        let group_dropped = survivors.len() < 2;
+        if group_dropped && groups.get(batch.group_id)?.is_some() {
+            groups.delete(batch.group_id)?;
+            if !groups_changed {
+                SystemMetadataRepo::new(conn).bump_groups_revision()?;
+            }
+        }
+        affected.insert(batch.group_id);
+        journal
+            .finalize_committed(commit_batch_id, group_dropped, &journal_files)
+            .map(|()| affected)
+    })?;
+    cleanup_delete_stages(&stages);
+    Ok(Some(batch_affected))
+}
+
+/// Removes the batch's staging directories once the journal no longer needs them. Only empty
+/// directories go (`cleanup_delete_stage` keeps any that still hold a file).
+fn cleanup_delete_stages(stages: &[std::path::PathBuf]) {
+    for stage in stages {
+        crate::delete::cleanup_delete_stage(stage);
+    }
 }
 
 /// near(`VERY_LIKELY`, `non_transitive = 0`) 그룹에서 파일이 빠질 때 남은 구성원을 재매칭 큐에

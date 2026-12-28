@@ -5,6 +5,7 @@ import CommandPalette from "./CommandPalette.svelte";
 import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
 import { progressStore } from "#lib/stores/progressStore.svelte.ts";
 import { errorStore } from "#lib/stores/errorStore.svelte.ts";
+import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
 import * as settingsModule from "#lib/data/settings.ts";
 import * as rpcModule from "#lib/ipc/rpc.ts";
 
@@ -30,6 +31,7 @@ describe("CommandPalette", () => {
     settingsStore.reset();
     progressStore.clearSnapshot();
     errorStore.dismissAll();
+    reviewBannerStore.reset();
   });
 
   afterEach(() => {
@@ -110,5 +112,14 @@ describe("CommandPalette", () => {
     expect(refreshSpy).toHaveBeenCalledTimes(1);
     expect(errorStore.notices).toHaveLength(1);
     expect(errorStore.notices[0].severity).toBe("success");
+  });
+
+  it("AG-3: records a pending policy cleanup request when review route listener is not yet mounted", async () => {
+    render(CommandPalette, { props: { open: true } });
+    await fireEvent.click(screen.getByTestId("cmd-item-action-policy-cleanup"));
+
+    await waitFor(() => expect(mockGoto).toHaveBeenCalledWith("/"));
+    expect(reviewBannerStore.consumePolicyCleanup()).toBe(true);
+    expect(reviewBannerStore.consumePolicyCleanup()).toBe(false);
   });
 });

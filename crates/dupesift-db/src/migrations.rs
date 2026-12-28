@@ -40,6 +40,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "clear_legacy_audio",
         sql: include_str!("schema/v005.sql"),
     },
+    Migration {
+        version: 6,
+        name: "delete_disposed_at",
+        sql: include_str!("schema/v006.sql"),
+    },
 ];
 
 pub const LATEST_VERSION: u32 = latest_version_const();

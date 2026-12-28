@@ -61,4 +61,15 @@ describe("ProtocolGate", () => {
     expect(ev.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(dialog);
   });
+
+  it("AG-7: renders foreign-product guidance instead of version mismatch when another app answers on the port", () => {
+    render(ProtocolGate, {
+      props: { ping: interpretPong(EXPECTED_PROTOCOL_VERSION, "other-service") },
+    });
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByText("다른 프로그램이 응답하고 있습니다")).toBeInTheDocument();
+    expect(screen.getByText(/other-service/)).toBeInTheDocument();
+    expect(screen.queryByText("프로토콜 버전 불일치")).toBeNull();
+  });
 });

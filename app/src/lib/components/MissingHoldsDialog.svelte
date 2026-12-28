@@ -32,6 +32,7 @@
   let loading = $state(false);
   const showLoading = delayedFlag(() => loading);
   let resolvingKey = $state<string | null>(null);
+  let resolvingAction = $state<MissingHoldAction | null>(null);
   let staleNotice = $state("");
   let errorMessage = $state("");
   let refreshSeq = 0;
@@ -70,6 +71,7 @@
 
   async function resolve(hold: MissingHold, action: MissingHoldAction): Promise<void> {
     resolvingKey = hold.dirKey;
+    resolvingAction = action;
     errorMessage = "";
     staleNotice = "";
     try {
@@ -86,6 +88,7 @@
       }
     } finally {
       resolvingKey = null;
+      resolvingAction = null;
     }
   }
 </script>
@@ -145,6 +148,7 @@
                     type="button"
                     class="btn btn--outline"
                     disabled={resolvingKey !== null}
+                    aria-busy={resolvingKey === hold.dirKey && resolvingAction === "confirm_removed"}
                     onclick={() => void resolve(hold, "confirm_removed")}
                     data-testid="missing-hold-confirm-removed"
                   >
@@ -157,6 +161,7 @@
                     type="button"
                     class="btn btn--emphasis"
                     disabled={resolvingKey !== null}
+                    aria-busy={resolvingKey === hold.dirKey && resolvingAction === "keep"}
                     onclick={() => void resolve(hold, "keep")}
                     data-testid="missing-hold-keep"
                   >

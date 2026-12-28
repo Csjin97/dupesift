@@ -45,6 +45,11 @@ impl FileRemover for RecordingRemover {
             .push((path.to_string_lossy().into_owned(), mode));
         Ok(RemoveOutcome::PermanentlyDeleted)
     }
+
+    // The seeded groups use synthetic paths with no file behind them.
+    fn kept_copy_present(&self, _path: &Path, _expected_size: i64) -> bool {
+        true
+    }
 }
 
 fn list_snapshots(dir: &Path) -> Vec<std::path::PathBuf> {

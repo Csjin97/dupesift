@@ -58,7 +58,14 @@ def read_manifest(path: Path, *, training_only: bool = False) -> list[ManifestEn
     entries: list[ManifestEntry] = []
     identifiers: set[str] = set()
     for cache_index, row in enumerate(read_jsonl(path)):
-        if training_only and not bool(row.get("training_inclusion", True)):
+        # bool("false") is True: a hand-edited string must not let an excluded row into training.
+        inclusion = row.get("training_inclusion", True)
+        if training_only and not isinstance(inclusion, bool):
+            raise ValueError(
+                f"{path}: row {cache_index} training_inclusion must be true or false, "
+                f"got {inclusion!r}"
+            )
+        if training_only and not inclusion:
             continue
         raw = row.get("path")
         if not isinstance(raw, str) or not raw:

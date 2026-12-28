@@ -17,7 +17,7 @@
 //!   `learned_relations` and
 //!   [`LearnedRelationsRepo::reconcile`] turns learned-only relations into learned groups and grades
 //!   pHash relations. A cancelled pass marks nothing verified, so the next pass redoes its files.
-//! - Shared openings: after the reconcile, every learned-only relation is checked against the pass
+//! - Shared openings: before group publication, every learned-only relation is checked against the pass
 //!   index ([`dupesift_matcher::learned_opening`]); a segment that at least three episodes continue
 //!   differently is a series opening or closing and the relation is rejected like a veto hit.
 
@@ -70,7 +70,7 @@ const OPENING_CHUNK: usize = VERIFY_CHUNK;
 pub fn relation_version(model_id: &str, projection: &Projection, threshold: f32) -> String {
     let audio_gate_version = dupesift_matcher::audio_gate::VERSION;
     format!(
-        "{}/l1t{threshold:.3}/{VERIFY_LAYOUT}/{OPENING_LAYOUT}/audio={AUDIO_PROFILE}/ag={audio_gate_version}/pip1/excerpt1/panels2/leader4/changes1",
+        "{}/l1t{threshold:.3}/{VERIFY_LAYOUT}/{OPENING_LAYOUT}/audio={AUDIO_PROFILE}/ag={audio_gate_version}/pip1/excerpt1/panels2/leader4/changes2",
         index_version(model_id, projection.id())
     )
 }
@@ -385,7 +385,8 @@ fn verify_pair_preloaded(
     }
     recurrence::refine_leader((a, sa), (b, sb), &mut decision);
     if decision.matched.is_none() && !decision.vetoed {
-        decision.matched = recurrence::changes::verify((a, sa), (b, sb), hint);
+        decision.matched = recurrence::changes::verify((a, sa), (b, sb), hint)
+            .or_else(|| recurrence::short_insert((a, sa), (b, sb), audio.get(&a)?, audio.get(&b)?));
     }
     if decision.accepted()
         && let Some(hit) = &decision.matched
@@ -598,6 +599,7 @@ fn judge_opening_chunk(
 ) -> Result<Vec<(FileId, FileId)>> {
     let clips: Vec<FileId> = chunk.iter().map(|(clip, _)| *clip).collect();
     let memo = Mutex::new(load_sequences(db, cfg.model_id, &clips)?);
+    let read_error = std::sync::OnceLock::new();
     // Hit files are read on first use, not in a second batch: a batch read stalls every worker,
     // while single reads overlap other workers' index searches (batch: 6 threads 4.0-4.3 s
     // against 3.4-3.5 s, 11,224-file bench).
@@ -605,8 +607,11 @@ fn judge_opening_chunk(
         if let Some(seq) = memo.lock().unwrap_or_else(PoisonError::into_inner).get(&f) {
             return seq.clone();
         }
-        // A read error leaves the file out of this judgement, as before.
-        let seq = load_sequence(db, cfg.model_id, f).ok()?;
+        let seq = load_sequence(db, cfg.model_id, f)
+            .map_err(|err| {
+                let _ = read_error.set(err);
+            })
+            .ok()?;
         memo.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(f, seq.clone());
@@ -664,6 +669,9 @@ fn judge_opening_chunk(
         })
         .map(|(r, _)| (r.file_a, r.file_b))
         .collect();
+    if let Some(err) = read_error.into_inner() {
+        return Err(err);
+    }
     openings.sort_unstable();
     Ok(openings)
 }
@@ -825,14 +833,10 @@ fn shared_openings(
 /// The error of a pass cancelled during verification. When rows were already stored, the grade
 /// evidence and learned groups are reconciled first so no row keeps an empty grade; nothing is marked
 /// verified. A reconcile failure is logged and the next pass reconciles again.
-fn cancel_after_upserts(
-    db: &Arc<Mutex<Database>>,
-    cfg: &PassConfig<'_>,
-    upserted_any: bool,
-) -> Error {
+fn cancel_after_upserts(db: &Arc<Mutex<Database>>, upserted_any: bool) -> Error {
     if upserted_any {
         let guard = lock(db);
-        if let Err(error) = LearnedRelationsRepo::new(guard.conn()).reconcile((cfg.now)()) {
+        if let Err(error) = LearnedRelationsRepo::new(guard.conn()).reconcile_evidence() {
             tracing::warn!(%error, "precise scan reconcile after a cancelled pass failed");
         }
     }
@@ -864,9 +868,17 @@ pub fn run_pass(
         .map(|(outcome, _bumps)| outcome)
 }
 
-#[allow(clippy::too_many_lines)]
+const ROUTING_HISTORY: &str = "learned_routing_history";
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct RoutingHistory {
+    files: usize,
+    hot: std::collections::BTreeSet<(u16, u16)>,
+}
+
 /// Runs one pass and also reports how many `groups_revision` increments its own `reconcile` calls
 /// performed, so callers tracking `groups_revision` do not re-trigger on their own reconcile bump.
+#[allow(clippy::too_many_lines)]
 pub(super) fn run_pass_with_revision_bumps(
     db: &Arc<Mutex<Database>>,
     cfg: &PassConfig<'_>,
@@ -876,24 +888,27 @@ pub(super) fn run_pass_with_revision_bumps(
     let mut self_bumps = 0u64;
     let threshold = cfg.overrides.level1_params(0).threshold;
     let version = relation_version(cfg.model_id, cfg.projection, threshold);
-    let (markers, dirty, cold, removed) = {
+    let (markers, dirty, cold, removed, mut history) = {
         let guard = lock(db);
         let repo = LearnedRelationsRepo::new(guard.conn());
         let removed = repo.delete_other_versions(&version)?;
         let dirty = repo.dirty_files(cfg.model_id, &version)?;
-        // Only index construction and marking dirty files need this snapshot.
-        let markers: Vec<(FileId, i64)> = if dirty.is_empty() {
-            Vec::new()
-        } else {
-            LearnedEmbeddingsRepo::new(guard.conn())
-                .done_markers(cfg.model_id)?
-                .into_iter()
-                .map(|m| (m.file_id, m.created_at))
-                .collect()
-        };
+        let markers: Vec<(FileId, i64)> = LearnedEmbeddingsRepo::new(guard.conn())
+            .done_markers(cfg.model_id)?
+            .into_iter()
+            .map(|m| (m.file_id, m.created_at))
+            .collect();
         let cold = !repo.any_verified(&version)?;
-        (markers, dirty, cold, removed)
+        let history: RoutingHistory = SystemMetadataRepo::new(guard.conn())
+            .get(ROUTING_HISTORY)?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        (markers, dirty, cold, removed, history)
     };
+    // New files cannot remove a witness. Count only unchanged files so a
+    // replacement or a simultaneous addition cannot mask a departure.
+    let lost_witness = markers.len().saturating_sub(dirty.len()) < history.files;
+    let rebuild_index = !dirty.is_empty() || lost_witness;
     if removed > 0 {
         tracing::info!(removed, %version, "precise scan relation version changed; re-verifying");
     }
@@ -903,7 +918,7 @@ pub(super) fn run_pass_with_revision_bumps(
             .phash_pairs_without_result(cfg.model_id, 1)?
             .len()
     };
-    if dirty.is_empty() && pending_phash == 0 && removed == 0 {
+    if !rebuild_index && pending_phash == 0 && removed == 0 {
         if reconcile_anyway {
             let guard = lock(db);
             reconcile_counting_bump(guard.conn(), (cfg.now)(), &mut self_bumps)?;
@@ -921,7 +936,7 @@ pub(super) fn run_pass_with_revision_bumps(
     // Kept until the end of the pass for the shared-opening check.
     let mut pass_index: Option<Box<dyn WindowSearch>> = None;
     let pass_started = Instant::now();
-    if !dirty.is_empty() {
+    if rebuild_index {
         let index_started = Instant::now();
         let mut timing = IndexBuildTiming::default();
         let mut tracks = Vec::new();
@@ -972,7 +987,13 @@ pub(super) fn run_pass_with_revision_bumps(
             .iter()
             .copied()
             .collect::<std::collections::BTreeSet<_>>();
-        learned.extend(recurrence::changes::candidates(&tracks, &dirty_set));
+        let (changes, hot) =
+            recurrence::changes::candidates_with_history(&tracks, &dirty_set, &history.hot);
+        learned.extend(changes);
+        history = RoutingHistory {
+            files: markers.len(),
+            hot,
+        };
         drop(tracks);
         // Incremental passes vote only the pairs of the dirty files (same candidates as filtering
         // the whole-library route).
@@ -1017,13 +1038,18 @@ pub(super) fn run_pass_with_revision_bumps(
     for pair in phash_pairs {
         work.entry(pair).or_insert(None);
     }
+    if lost_witness && !cold {
+        for pair in LearnedRelationsRepo::new(lock(db).conn()).vetoed_matches(&version)? {
+            work.entry(pair).or_insert(None);
+        }
+    }
     let work: Vec<((FileId, FileId), Option<i64>)> = work.into_iter().collect();
     let mut upserted_any = false;
     let verify_db_read_nanos = AtomicU64::new(0);
     let verify_alignment_nanos = AtomicU64::new(0);
     for chunk in work.chunks(VERIFY_CHUNK) {
         if cancelled() {
-            return Err(cancel_after_upserts(db, cfg, upserted_any));
+            return Err(cancel_after_upserts(db, upserted_any));
         }
         let files: Vec<FileId> = chunk.iter().flat_map(|&((a, b), _)| [a, b]).collect();
         let read_started = Instant::now();
@@ -1046,7 +1072,7 @@ pub(super) fn run_pass_with_revision_bumps(
             .collect();
         for row in &mut rows {
             if cancelled() {
-                return Err(cancel_after_upserts(db, cfg, upserted_any));
+                return Err(cancel_after_upserts(db, upserted_any));
             }
             recover_inset(db, &sequences, &audio, row)?;
         }
@@ -1101,16 +1127,22 @@ pub(super) fn run_pass_with_revision_bumps(
         outcome.veto_hits += rows.iter().filter(|r| r.veto_hit).count();
     }
     if cancelled() {
-        return Err(cancel_after_upserts(db, cfg, upserted_any));
+        return Err(cancel_after_upserts(db, upserted_any));
     }
-    // Order: reconcile (shared-opening judging reads the reconciled pHash evidence), then judge shared
-    // openings, then mark the dirty files verified. If judging fails the files stay dirty and the
-    // next pass judges again instead of keeping a false relation.
+    // Opening judgement needs current pHash evidence. Publish groups only
+    // in the transaction that applies its vetoes and marks files verified.
     let created: BTreeMap<FileId, i64> = markers.into_iter().collect();
     let now = (cfg.now)();
     let reconcile_started = Instant::now();
-    outcome.reconcile =
-        lock(db).transaction(|conn| reconcile_counting_bump(conn, now, &mut self_bumps))?;
+    if pass_index.is_some() {
+        lock(db).transaction(|conn| {
+            let meta = SystemMetadataRepo::new(conn);
+            let before = meta.groups_revision()?;
+            LearnedRelationsRepo::new(conn).reconcile_evidence()?;
+            self_bumps += meta.groups_revision()?.saturating_sub(before);
+            Ok(())
+        })?;
+    }
     outcome.reconcile_ms =
         u64::try_from(reconcile_started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut recovered = Vec::new();
@@ -1145,7 +1177,7 @@ pub(super) fn run_pass_with_revision_bumps(
     }
     let mut guard = lock(db);
     let reconcile_started = Instant::now();
-    let after = guard.transaction(|conn| {
+    outcome.reconcile = guard.transaction(|conn| {
         let repo = LearnedRelationsRepo::new(conn);
         for row in &recovered {
             repo.upsert(row, now)?;
@@ -1153,22 +1185,20 @@ pub(super) fn run_pass_with_revision_bumps(
         for &(a, b) in &openings {
             repo.reject(a, b)?;
         }
+        if rebuild_index {
+            let encoded =
+                serde_json::to_string(&history).map_err(|e| Error::Serialization(e.to_string()))?;
+            SystemMetadataRepo::new(conn).set(ROUTING_HISTORY, &encoded)?;
+        }
         for f in &dirty {
             if let Some(&at) = created.get(f) {
                 repo.mark_verified(*f, &version, at)?;
             }
         }
-        if !openings.is_empty() || !recovered.is_empty() {
-            reconcile_counting_bump(conn, now, &mut self_bumps).map(Some)
-        } else {
-            Ok(None)
-        }
+        reconcile_counting_bump(conn, now, &mut self_bumps)
     })?;
-    if let Some(reconcile) = after {
-        outcome.reconcile = reconcile;
-        outcome.reconcile_ms +=
-            u64::try_from(reconcile_started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    }
+    outcome.reconcile_ms +=
+        u64::try_from(reconcile_started.elapsed().as_millis()).unwrap_or(u64::MAX);
     outcome.verify_db_read_ms = nanos_to_ms(verify_db_read_nanos.load(Ordering::Relaxed));
     outcome.verify_alignment_ms = nanos_to_ms(verify_alignment_nanos.load(Ordering::Relaxed));
     tracing::debug!(
@@ -1209,6 +1239,61 @@ mod tests {
     use crate::precise::model::{EMBEDDING_DIMS, MODEL_ID};
 
     const D: usize = EMBEDDING_DIMS;
+
+    #[test]
+    fn short_internal_copy_requires_local_audio_and_motion() {
+        let (a, b) = (FileId(1), FileId(2));
+        let mut left = rows(101, 12);
+        let mut right = rows(102, 12);
+        right[2..6].clone_from_slice(&left[3..7]);
+        let mut x = AudioFingerprint {
+            duration_ms: 12000,
+            words: (0u32..76).map(|i| i.wrapping_mul(0x9E37_79B9)).collect(),
+            valid: vec![true; 76],
+        };
+        let mut y = x.clone();
+        y.words.iter_mut().for_each(|w| *w = !*w);
+        let check = |l: &[Vec<f32>], r: &[Vec<f32>], u: &AudioFingerprint, v: &AudioFingerprint| {
+            let sequences = HashMap::from([
+                (a, LearnedSequence::from_f32_rows(l, D)),
+                (b, LearnedSequence::from_f32_rows(r, D)),
+            ]);
+            let audio = HashMap::from([(a, u.clone()), (b, v.clone())]);
+            verify_pair_preloaded(
+                &sequences,
+                &audio,
+                &HashMap::new(),
+                "test",
+                (a, b),
+                None,
+                &AtomicU64::new(0),
+            )
+            .unwrap()
+        };
+        assert!(!check(&left, &right, &x, &y).matched);
+        y.words[16..28].copy_from_slice(&x.words[24..36]);
+        let found = check(&left, &right, &x, &y);
+        assert!(found.matched && !found.veto_hit);
+        let span = found.span.unwrap();
+        assert_eq!(
+            (
+                span.clip_start_ms.min(span.source_start_ms),
+                span.clip_start_ms.max(span.source_start_ms)
+            ),
+            (2000, 3000)
+        );
+        assert!(check(&right, &left, &y, &x).matched);
+        let mut truncated = y.clone();
+        truncated.words.truncate(20);
+        assert!(!check(&left, &right, &x, &truncated).matched);
+        x.valid.fill(false);
+        assert!(!check(&left, &right, &x, &y).matched);
+        x.valid.fill(true);
+        let still = left[3].clone();
+        left[3..7].fill(still.clone());
+        right[2..6].fill(still);
+        assert!(!check(&left, &right, &x, &y).matched);
+    }
 
     #[test]
     fn widespread_audio_rescues_weak_visual_copies_but_not_audio_alone() {
@@ -1704,6 +1789,86 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_opening_pass_never_publishes_unjudged_groups() {
+        let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
+        let cfg = cfg(&Projection::Identity, EvalOverrides::default());
+        for n in 1..=3 {
+            opening_episode(lock(&db).conn(), n);
+        }
+        let cancel = || {
+            lock(&db)
+                .conn()
+                .query_row("SELECT EXISTS(SELECT 1 FROM learned_relations)", [], |r| {
+                    r.get::<_, bool>(0)
+                })
+                .unwrap()
+        };
+        assert!(matches!(
+            run_pass(&db, &cfg, false, &cancel),
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(learned_groups(lock(&db).conn()), 0);
+        assert_eq!(
+            run_pass(&db, &cfg, false, &|| false)
+                .unwrap()
+                .unwrap()
+                .shared_openings,
+            3
+        );
+    }
+
+    #[test]
+    fn opening_hit_read_error_aborts_judgement() {
+        let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
+        let cfg = cfg(&Projection::Identity, EvalOverrides::default());
+        let [a, b, c] = [1, 2, 3].map(|n| opening_episode(lock(&db).conn(), n));
+        let index = build_index(
+            &db,
+            &cfg,
+            &[(a, 10), (b, 10), (c, 10)],
+            &|| false,
+            &mut IndexBuildTiming::default(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let cancel = || {
+            lock(&db)
+                .conn()
+                .query_row("SELECT EXISTS(SELECT 1 FROM learned_relations)", [], |r| {
+                    r.get::<_, bool>(0)
+                })
+                .unwrap()
+        };
+        assert!(matches!(
+            run_pass(&db, &cfg, false, &cancel),
+            Err(Error::Cancelled)
+        ));
+        let row = LearnedRelationsRepo::new(lock(&db).conn())
+            .get(a, b)
+            .unwrap()
+            .unwrap();
+        // Inject a conversion failure only in the on-demand hit read.
+        let guard = lock(&db);
+        guard
+            .conn()
+            .pragma_update(None, "ignore_check_constraints", true)
+            .unwrap();
+        guard
+            .conn()
+            .execute(
+                "UPDATE learned_embeddings SET sample_count=4294967296 WHERE file_id=?1",
+                [c.0],
+            )
+            .unwrap();
+        guard
+            .conn()
+            .pragma_update(None, "ignore_check_constraints", false)
+            .unwrap();
+        drop(guard);
+        assert!(shared_openings(&db, &cfg, &[row], index.as_ref()).is_err());
+    }
+
+    #[test]
     fn shared_opening_is_rejected_once_a_third_episode_shows_it() {
         let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
         let projection = Projection::Identity;
@@ -1723,6 +1888,91 @@ mod tests {
         assert_eq!(out.shared_openings, 3, "{out:?}");
         assert_eq!(learned_groups(lock(&db).conn()), 0);
         assert_eq!(out.reconcile.learned_groups, 0);
+    }
+
+    #[test]
+    fn opening_veto_expires_when_third_episode_leaves() {
+        let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
+        let cfg = cfg(&Projection::Identity, EvalOverrides::default());
+        let pass = || {
+            run_pass(&db, &cfg, true, &|| false).unwrap();
+        };
+        let pairs = || {
+            let guard = lock(&db);
+            let mut stmt = guard
+                .conn()
+                .prepare("SELECT file_a,file_b FROM similarity_edges ORDER BY file_a,file_b")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        for n in 1..=2 {
+            opening_episode(lock(&db).conn(), n);
+        }
+        pass();
+        let fresh = pairs();
+        assert_eq!(fresh.len(), 1);
+        let third = opening_episode(lock(&db).conn(), 3);
+        pass();
+        assert!(pairs().is_empty());
+        lock(&db)
+            .conn()
+            .execute("DELETE FROM learned_embeddings WHERE file_id=?1", [third.0])
+            .unwrap();
+        pass();
+        assert_eq!(pairs(), fresh);
+    }
+
+    #[test]
+    fn replacing_last_hot_window_recovers_clean_pair() {
+        let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
+        let cfg = cfg(&Projection::Identity, EvalOverrides::default());
+        let samples = |axis: usize| {
+            let mut angle = 0_f32;
+            [
+                0_f32, 0.1, 0.7, 0.2, 0.3, 0.9, 0.4, 0.8, 0.2, 0.1, 0.5, 0.6, 0.1, 0.2, 0.4, 0.1,
+                0.5,
+            ]
+            .into_iter()
+            .map(|energy| {
+                angle += (1. - energy / 2.).acos();
+                let mut row = vec![0.; D];
+                row[axis] = angle.cos();
+                row[axis + 1] = angle.sin();
+                row
+            })
+            .collect::<Vec<_>>()
+        };
+        let ids: Vec<_> = (0..17)
+            .map(|n| {
+                add_file(
+                    lock(&db).conn(),
+                    &format!("/s/{n}.mp4"),
+                    &samples(if n == 1 { 2 } else { 0 }),
+                    10,
+                )
+            })
+            .collect();
+        let found = || {
+            LearnedRelationsRepo::new(lock(&db).conn())
+                .get(ids[0], ids[1])
+                .unwrap()
+                .is_some()
+        };
+        run_pass(&db, &cfg, false, &|| false).unwrap();
+        assert!(!found());
+        store(lock(&db).conn(), ids[16], &rows(73, 17), 20);
+        run_pass(&db, &cfg, false, &|| false).unwrap();
+        let incremental = found();
+        lock(&db)
+            .conn()
+            .execute("DELETE FROM learned_verified", [])
+            .unwrap();
+        run_pass(&db, &cfg, false, &|| false).unwrap();
+        assert!(found());
+        assert_eq!(incremental, found());
     }
 
     #[test]

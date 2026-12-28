@@ -2993,4 +2993,114 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     );
     vi.mocked(conflictsCache.fetchClusterCrossGroupConflicts).mockResolvedValue([]);
   });
+
+  it("AG-1: 일괄 삭제에서 임시 정책을 변경해 서버 보관 추천 파일을 지울 때 confirmBest=true로 전송한다", async () => {
+    const c1: ContentCluster = {
+      clusterId: 1,
+      representativeTrust: "VERY_LIKELY",
+      bestFileId: 11,
+      groupBest: [
+        {
+          groupId: 1,
+          byMode: {
+            archival: 11,
+            space_saving: 12,
+            max_quality: 11,
+            min_size: 12,
+            compatible: 11,
+            max_resolution: 11,
+          },
+          reasonByMode: {
+            archival: "pixels",
+            space_saving: "size",
+            max_quality: "pixels",
+            min_size: "size",
+            compatible: "pixels",
+            max_resolution: "pixels",
+          },
+        },
+      ],
+      members: [
+        {
+          ...cluster1.members[0],
+          fileId: 11,
+          groupId: 1,
+          trust: "VERY_LIKELY",
+          sizeBytes: 4_000_000,
+        },
+        {
+          ...cluster1.members[1],
+          fileId: 12,
+          groupId: 1,
+          trust: "VERY_LIKELY",
+          sizeBytes: 1_000_000,
+        },
+      ],
+    };
+    mocks.countClusters.mockResolvedValue(1);
+    mocks.listClusters.mockResolvedValue([c1]);
+    mocks.bulkDeleteFiles.mockResolvedValue([
+      { ok: true, removedFileIds: [11], reclaimedBytes: 4_000_000, detail: "deleted", rejectCode: null },
+    ]);
+
+    render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+
+    await fireEvent.click(screen.getByTestId("select-all-checkbox"));
+    await fireEvent.click(screen.getByTestId("bulk-delete-trash"));
+
+    const dialog = await screen.findByRole("dialog");
+    await fireEvent.change(within(dialog).getByTestId("bulk-policy-select"), {
+      target: { value: "min_size" },
+    });
+    await fireEvent.click(within(dialog).getByRole("button", { name: /휴지통으로 이동 \(1개 그룹\)/ }));
+
+    await waitFor(() => expect(mocks.bulkDeleteFiles).toHaveBeenCalledTimes(1));
+    expect(mocks.bulkDeleteFiles).toHaveBeenCalledWith(
+      [{ groupId: 1, fileIds: [11], confirmBest: true }],
+      "trash",
+    );
+  });
+
+  it("AG-3: 초기 목록 로딩 중에 dupesift:open-policy-cleanup 이벤트를 받아도 로딩 완료 후 일괄 삭제 대화상자를 연다", async () => {
+    let resolveList!: (clusters: ContentCluster[]) => void;
+    mocks.countClusters.mockResolvedValue(1);
+    mocks.listClusters.mockReturnValueOnce(
+      new Promise<ContentCluster[]>((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+
+    render(Page);
+    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(1));
+
+    // Fire command palette event while initial listClusters is still pending
+    window.dispatchEvent(new CustomEvent("dupesift:open-policy-cleanup", { cancelable: true }));
+
+    // Complete initial load
+    resolveList([cluster1]);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByTestId("bulk-policy-select")).toBeInTheDocument();
+  });
+
+  it("AG-3: 마운트 전 예약된 정책 일괄 정리 요청을 초기 목록 로딩 완료 후 소비해 대화상자를 연다", async () => {
+    let resolveList!: (clusters: ContentCluster[]) => void;
+    mocks.countClusters.mockResolvedValue(1);
+    mocks.listClusters.mockReturnValueOnce(
+      new Promise<ContentCluster[]>((resolve) => {
+        resolveList = resolve;
+      }),
+    );
+
+    reviewBannerStore.requestPolicyCleanup();
+    render(Page);
+    await waitFor(() => expect(mocks.listClusters).toHaveBeenCalledTimes(1));
+
+    resolveList([cluster1]);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByTestId("bulk-policy-select")).toBeInTheDocument();
+    expect(reviewBannerStore.consumePolicyCleanup()).toBe(false);
+  });
 });

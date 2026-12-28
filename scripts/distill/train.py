@@ -18,7 +18,7 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader
 
-from common import EMBEDDING_DIMS, read_manifest, seed_everything
+from common import EMBEDDING_DIMS, read_manifest, seed_everything, sha256
 from data import DistillationDataset, TeacherCache
 from hard_negatives import load_hard_negatives
 from memory_bank import EmbeddingMemoryBank
@@ -196,6 +196,10 @@ RESUME_IDENTITY_KEYS = (
     "qat",
     "bn_folded",
     "hard_negatives",
+    # Content, not names: a re-cached teacher keeps its folder name and an edited pair list
+    # keeps its file name and often its pair count.
+    "teacher_model_sha256",
+    "hard_negatives_sha256",
 )
 
 
@@ -406,7 +410,13 @@ def train(args: argparse.Namespace) -> dict:
         raise ValueError(f"evaluation sources in training manifest: {sorted(invalid_sources)}")
     if not args.allow_noncommercial_training_data:
         for entry in entries:
-            if entry.metadata.get("commercial_use_allowed") is False:
+            commercial = entry.metadata.get("commercial_use_allowed")
+            if not isinstance(commercial, bool):
+                raise ValueError(
+                    f"training row {entry.identifier} (manifest row {entry.cache_index}) needs "
+                    f"commercial_use_allowed true or false, got {commercial!r}"
+                )
+            if commercial is False:
                 raise ValueError(
                     f"commercial-ineligible row is marked for training: "
                     f"{entry.identifier}; release models require --training-inclusion false"
@@ -479,6 +489,8 @@ def train(args: argparse.Namespace) -> dict:
         "teacher_cache": args.cache_dir.resolve().name,
         "manifest": manifest_path.name,
         "manifest_sha256": cache.metadata["manifest_sha256"],
+        "teacher_model_sha256": cache.metadata.get("model_sha256"),
+        "hard_negatives_sha256": sha256(args.hard_negatives) if args.hard_negatives else None,
         "max_images": args.max_images,
         "attacks": not args.no_attacks,
         "memory_bank_size": args.memory_bank_size,

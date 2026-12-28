@@ -808,8 +808,8 @@ dialog::backdrop {
   }
 }
 
-/* 터치 포인터 환경에서는 컨트롤 최소 44px 터치 영역을 보장한다(DESIGN.md / WCAG 2.5.5). */
-@media (pointer: coarse) {
+/* 터치 포인터 및 720px 이하 모바일 화면에서는 컨트롤 최소 44px 터치 영역을 보장한다(DESIGN.md / WCAG 2.5.5). */
+@media (pointer: coarse), (max-width: 720px) {
   .btn,
   .btn--ghost,
   .input,

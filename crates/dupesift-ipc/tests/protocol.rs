@@ -653,12 +653,14 @@ fn cluster_changes_round_trip() {
 #[test]
 fn protocol_v58_version_and_comparison_evidence_contract() {
     use dupesift_ipc::protocol::{
-        ComparisonEvidenceKind, ComparisonFramePair, ComparisonFrameSide, LogFilterStatus,
-        LogLevel, MAX_SAFE_TIMESTAMP_MS, PROTOCOL_VERSION, is_valid_timestamp_ms,
+        AlignmentContinuity, AudioMatchStatus, ComparisonEvidenceKind, ComparisonEvidenceSummary,
+        ComparisonFramePair, ComparisonFrameSide, ComparisonSceneSample, ComparisonSegment,
+        LogFilterStatus, LogLevel, MAX_SAFE_TIMESTAMP_MS, PROTOCOL_VERSION, PictureMatchSource,
+        is_valid_timestamp_ms,
     };
 
     // The production compatibility gate is covered by app/src/daemon.test.ts.
-    assert_eq!(PROTOCOL_VERSION, 73);
+    assert_eq!(PROTOCOL_VERSION, 74);
     round_trip_request(&Request::ClusterTabCounts {
         trust: None,
         review: dupesift_ipc::protocol::ReviewStatus::Unreviewed,
@@ -716,6 +718,31 @@ fn protocol_v58_version_and_comparison_evidence_contract() {
         },
         kind: ComparisonEvidenceKind::SceneMatch,
         alignment: None,
+        segments: vec![ComparisonSegment {
+            left_start_ms: 2_000,
+            left_end_ms: 12_000,
+            right_start_ms: 7_000,
+            right_end_ms: 17_000,
+            matched_scenes: 5,
+            total_scenes: 6,
+            intro_outro: false,
+        }],
+        summary: ComparisonEvidenceSummary {
+            picture_source: PictureMatchSource::Phash,
+            matched_scenes: 5,
+            total_scenes: 6,
+            audio_status: AudioMatchStatus::Confirmed,
+            audio_similarity_x1000: Some(912),
+            continuity: AlignmentContinuity::Continuous,
+            max_gap_ms: 2_000,
+            static_background_caution: true,
+        },
+        differing_scenes: vec![ComparisonSceneSample {
+            left_timestamp_ms: 24_000,
+            right_timestamp_ms: 29_000,
+            left_thumbnail_revision: "rev-left-24000".to_owned(),
+            right_thumbnail_revision: "rev-right-29000".to_owned(),
+        }],
     })));
     round_trip_response(&Response::Settings {
         settings: DaemonSettings {

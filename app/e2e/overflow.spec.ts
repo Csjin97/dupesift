@@ -276,6 +276,28 @@ async function mockOverflowStressRpc(page: Page): Promise<void> {
           right: { file_id: 1001, timestamp_ms: 7000, thumbnail_revision: "stress-right" },
           kind: "learned_alignment",
           alignment: { left_end_ms: 5000, right_end_ms: 10000, matched_scenes: 3, clip_scenes: 4 },
+          segments: [
+            {
+              left_start_ms: 2000,
+              left_end_ms: 5000,
+              right_start_ms: 7000,
+              right_end_ms: 10000,
+              matched_scenes: 3,
+              total_scenes: 4,
+              intro_outro: false,
+            },
+          ],
+          summary: {
+            picture_source: "learned",
+            matched_scenes: 3,
+            total_scenes: 4,
+            audio_status: "confirmed",
+            audio_similarity_x1000: 870,
+            continuity: "continuous",
+            max_gap_ms: 0,
+            static_background_caution: false,
+          },
+          differing_scenes: [],
         };
         break;
       case "folder_stats": body = folders; break;

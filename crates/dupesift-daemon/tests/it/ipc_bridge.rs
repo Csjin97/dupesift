@@ -209,6 +209,11 @@ impl FileRemover for RecordingRemover {
             DeleteMode::Permanent => RemoveOutcome::PermanentlyDeleted,
         })
     }
+
+    // Groups seeded for this fake use synthetic paths with no file behind them.
+    fn kept_copy_present(&self, _path: &Path, _expected_size: i64) -> bool {
+        true
+    }
 }
 
 struct HardDeleteFallbackRemover;
@@ -217,6 +222,10 @@ impl FileRemover for HardDeleteFallbackRemover {
     fn remove(&self, _path: &Path, _mode: DeleteMode) -> std::io::Result<RemoveOutcome> {
         Ok(RemoveOutcome::PermanentlyDeleted)
     }
+
+    fn kept_copy_present(&self, _path: &Path, _expected_size: i64) -> bool {
+        true
+    }
 }
 
 struct AlwaysAbsentRemover;
@@ -224,6 +233,10 @@ struct AlwaysAbsentRemover;
 impl FileRemover for AlwaysAbsentRemover {
     fn remove(&self, _path: &Path, _mode: DeleteMode) -> std::io::Result<RemoveOutcome> {
         Ok(RemoveOutcome::AlreadyAbsent)
+    }
+
+    fn kept_copy_present(&self, _path: &Path, _expected_size: i64) -> bool {
+        true
     }
 }
 
@@ -5748,6 +5761,152 @@ fn seed_real_group(db: &Database, specs: &[(&std::path::Path, i64, bool)]) {
         }
     }
     repo.set_best(gid, best, T0 + 1).expect("set best");
+}
+
+/// Permanent delete that loses one file: its staged copy disappears and the remove fails, so
+/// the staging rollback cannot put it back (`recovered == false`).
+struct LosingRemover {
+    victim: &'static str,
+    side: PathBuf,
+}
+
+impl FileRemover for LosingRemover {
+    fn remove(&self, path: &Path, _mode: DeleteMode) -> std::io::Result<RemoveOutcome> {
+        if path.file_name().is_some_and(|name| name == self.victim) {
+            std::fs::rename(path, &self.side)?;
+            return Err(std::io::Error::other("synthetic lost file"));
+        }
+        std::fs::remove_file(path)?;
+        Ok(RemoveOutcome::PermanentlyDeleted)
+    }
+}
+
+/// One file that could not be put back used to return before the DB commit, so a file that
+/// really was deleted in the same request stayed listed (and grouped) until the next start.
+#[tokio::test]
+async fn unrecovered_file_does_not_hold_back_files_already_removed() {
+    use dupesift_db::repo::{BatchFileRole, DeleteJournalRepo};
+
+    let files = tempfile::tempdir().expect("files dir");
+    let keep = files.path().join("best.mp4");
+    let deleted_copy = files.path().join("dupe1.mp4");
+    let lost = files.path().join("dupe2.mp4");
+    for p in [&keep, &deleted_copy, &lost] {
+        std::fs::write(p, b"payload").expect("write file");
+    }
+    let remover = Arc::new(LosingRemover {
+        victim: "dupe2.mp4",
+        side: files.path().join("elsewhere.bin"),
+    });
+    let h = spawn_seeded_with(remover, |db| {
+        seed_real_group(
+            db,
+            &[
+                (&keep, 7, true),
+                (&deleted_copy, 7, false),
+                (&lost, 7, false),
+            ],
+        );
+    });
+    let mut client = InProcessClient::new(h.handler.clone());
+
+    match client
+        .request(&Request::Action(Action::DeletePermanent(DeleteRequest {
+            group_id: 1,
+            file_ids: vec![2, 3],
+            confirm_best: false,
+        })))
+        .await
+        .expect("delete")
+    {
+        Response::Delete(r) => {
+            assert_eq!(r.removed_file_ids, vec![2], "{}", r.detail);
+            assert!(r.batch_id.is_some());
+        }
+        other => panic!("expected Delete, got {other:?}"),
+    }
+    assert!(!deleted_copy.exists());
+
+    let db = dupesift_db::open_file(&h.dir.path().join("dupesift.db")).unwrap();
+    let files_repo = FilesRepo::new(db.conn());
+    assert!(
+        files_repo
+            .get(FileId(2))
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some()
+    );
+    assert!(
+        files_repo
+            .get(FileId(3))
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_none()
+    );
+    let journal = DeleteJournalRepo::new(db.conn());
+    let pending = journal.list_pending().unwrap();
+    assert_eq!(
+        pending.len(),
+        1,
+        "the unrecovered file keeps its recovery journal"
+    );
+    let pending_files: Vec<FileId> = pending[0].files.iter().map(|f| f.file_id).collect();
+    assert_eq!(pending_files, vec![FileId(3)]);
+    let committed = journal.last().unwrap().expect("removed file committed");
+    let deleted: Vec<FileId> = committed
+        .files
+        .iter()
+        .filter(|f| f.role == BatchFileRole::Deleted)
+        .map(|f| f.file_id)
+        .collect();
+    assert_eq!(deleted, vec![FileId(2)]);
+    h.shutdown.trigger();
+}
+
+/// A kept copy that left disk without a watcher event (NAS) is still active in the DB. An
+/// ordinary delete of the remaining member would remove the last real copy, so it is rejected.
+#[tokio::test]
+async fn ordinary_delete_rejects_when_no_kept_copy_is_on_disk() {
+    let files = tempfile::tempdir().expect("files dir");
+    let keep = files.path().join("best.mp4");
+    let dupe = files.path().join("dupe.mp4");
+    for p in [&keep, &dupe] {
+        std::fs::write(p, b"payload").expect("write file");
+    }
+    let h = spawn_seeded_with(Arc::new(OsFileRemover), |db| {
+        seed_real_group(db, &[(&keep, 7, true), (&dupe, 7, false)]);
+    });
+    std::fs::remove_file(&keep).expect("kept copy vanishes behind the watcher's back");
+    let mut client = InProcessClient::new(h.handler.clone());
+
+    for permanent in [false, true] {
+        let request = DeleteRequest {
+            group_id: 1,
+            file_ids: vec![2],
+            confirm_best: false,
+        };
+        let action = if permanent {
+            Action::DeletePermanent(request)
+        } else {
+            Action::MoveToTrash(request)
+        };
+        match client
+            .request(&Request::Action(action))
+            .await
+            .expect("delete")
+        {
+            Response::Delete(r) => {
+                assert!(!r.ok, "must not delete the last copy: {}", r.detail);
+                assert_eq!(r.reject_code.as_deref(), Some("DELETE_ALL"));
+                assert!(r.removed_file_ids.is_empty());
+            }
+            other => panic!("expected Delete, got {other:?}"),
+        }
+    }
+    assert!(dupe.exists(), "the only copy left on disk is untouched");
+    h.shutdown.trigger();
 }
 
 #[tokio::test]

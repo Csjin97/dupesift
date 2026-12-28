@@ -137,18 +137,26 @@ impl RunController {
             .store(state_to_u8(RunState::Idle), Ordering::Release);
     }
 
-    /// Aborted reset rollback: restores the previous `RunState` and indexing gate if
-    /// the controller is still in `Stopping`.
+    /// Aborted reset rollback: restores the previous `RunState` and indexing gate while the
+    /// stop still belongs to the reset: the controller is in `Stopping`, or the run loop has
+    /// already finished that stop (`Idle`) and nothing started since (`stop_generation`, the
+    /// generation read right after `stop_all`).
     pub(crate) fn restore_after_aborted_stop(
         &self,
         prev_state: RunState,
         prev_indexing_enabled: bool,
+        stop_generation: u64,
     ) {
         let _transition = self
             .transition
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if u8_to_state(self.state.load(Ordering::Acquire)) != RunState::Stopping {
+        let owned = match u8_to_state(self.state.load(Ordering::Acquire)) {
+            RunState::Stopping => true,
+            RunState::Idle => self.generation.load(Ordering::Acquire) == stop_generation,
+            RunState::Running | RunState::Paused => false,
+        };
+        if !owned {
             return;
         }
         self.state.store(state_to_u8(prev_state), Ordering::Release);
@@ -221,6 +229,37 @@ mod tests {
         assert!(throttle.indexing_enabled());
         let _command = controller.command_guard().unwrap();
         assert!(controller.command_guard().is_none());
+    }
+
+    /// A reset that times out after the run loop already finished its stop (`Idle`) used to
+    /// leave indexing closed while the scan executor resumed. The stop still belongs to the
+    /// reset, so the previous state comes back; a start after it owns the state instead.
+    #[test]
+    fn aborted_reset_restores_a_stop_the_run_loop_already_finished() {
+        let throttle = Arc::new(ThrottleControl::default());
+        let controller = RunController::new_idle(Arc::clone(&throttle));
+        assert!(controller.start_all());
+        controller.stop_all();
+        let stop_generation = controller.snapshot().1;
+        controller.finish_stop();
+        controller.restore_after_aborted_stop(RunState::Running, true, stop_generation);
+        assert_eq!(controller.state(), RunState::Running);
+        assert!(throttle.indexing_enabled());
+
+        controller.stop_all();
+        let stop_generation = controller.snapshot().1;
+        controller.finish_stop();
+        assert!(controller.start_all());
+        assert!(controller.pause_all());
+        controller.stop_all();
+        controller.finish_stop();
+        controller.restore_after_aborted_stop(RunState::Running, true, stop_generation);
+        assert_eq!(
+            controller.state(),
+            RunState::Idle,
+            "a later start/stop is not the reset's to undo"
+        );
+        assert!(!throttle.indexing_enabled());
     }
 
     #[test]

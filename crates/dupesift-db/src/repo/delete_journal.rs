@@ -240,6 +240,35 @@ impl<'a> DeleteJournalRepo<'a> {
         Ok(batch_id)
     }
 
+    /// Records that a pending batch's file was actually disposed of. Recovery treats a vanished
+    /// original as deleted only after this (see v006): absence alone can be an offline pool disk.
+    pub fn mark_disposed(&self, batch_id: i64, file_id: FileId, at: i64) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "UPDATE delete_batch_files SET disposed_at = ?3 \
+                 WHERE batch_id = ?1 AND file_id = ?2 AND role = 'DELETED'",
+            )
+            .map_err(map_err)?
+            .execute(params![batch_id, file_id.0, at])
+            .map_err(map_err)?;
+        Ok(())
+    }
+
+    /// Files of `batch_id` whose disposal was recorded.
+    pub fn disposed_files(&self, batch_id: i64) -> Result<std::collections::BTreeSet<FileId>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT file_id FROM delete_batch_files \
+                 WHERE batch_id = ?1 AND role = 'DELETED' AND disposed_at IS NOT NULL",
+            )
+            .map_err(map_err)?;
+        let rows = stmt
+            .query_map(params![batch_id], |row| row.get::<_, i64>(0).map(FileId))
+            .map_err(map_err)?;
+        rows.collect::<std::result::Result<_, _>>().map_err(map_err)
+    }
+
     pub fn mark_undone(&self, batch_id: i64, undone_at: i64) -> Result<()> {
         self.conn.prepare_cached(
             "UPDATE delete_batches SET undone_at = ?1 WHERE id = ?2 AND batch_kind = 'REDOWNLOAD'",

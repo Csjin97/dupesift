@@ -1810,7 +1810,13 @@
     bulkDialogOpen = true;
   }
 
+  let unmounted = false;
+
   async function openPolicyBulkCleanup(): Promise<void> {
+    while (reloadInFlight) {
+      await reloadInFlight;
+    }
+    if (unmounted) return;
     if (bulkSelectedIds.size > 0) {
       await openBulkDialog("trash");
       return;
@@ -1935,7 +1941,7 @@
     let totalReclaimed = 0;
     let anyFailed = false;
 
-    const requests = buildBulkDeleteRequests(plan, bulkConflicts, bulkPolicy);
+    const requests = buildBulkDeleteRequests(plan, bulkConflicts, bulkPolicy, activeBestCopyMode);
 
     let firstFailureDetail = "";
     // The server handles each group request on its own, so sending them in chunks deletes the
@@ -2262,12 +2268,21 @@
   onMount(() => {
     void settingsStore.load().catch((err) => warnCode("settings load failed", err));
     void reload();
-    if (typeof window === "undefined") return;
-    const onOpenPolicyCleanup = (): void => {
+    if (typeof window === "undefined") {
+      return () => {
+        unmounted = true;
+      };
+    }
+    const onOpenPolicyCleanup = (event: Event): void => {
+      event.preventDefault();
       void openPolicyBulkCleanup();
     };
     window.addEventListener("dupesift:open-policy-cleanup", onOpenPolicyCleanup);
+    if (reviewBannerStore.consumePolicyCleanup()) {
+      void openPolicyBulkCleanup();
+    }
     return () => {
+      unmounted = true;
       window.removeEventListener("dupesift:open-policy-cleanup", onOpenPolicyCleanup);
     };
   });
@@ -3089,7 +3104,7 @@
   .review__load-all {
     min-height: 36px;
     padding: 4px var(--space-xs);
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--type-body-sm-size);
     max-width: 100%;
@@ -3187,8 +3202,11 @@
     flex-basis: 100%;
     padding-top: var(--space-xxxs);
   }
+  .review__more-filters:not([open]) .review__more-panel {
+    display: none;
+  }
   .review__hidden-note {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--type-caption-size);
     color: var(--color-muted-soft);
@@ -3455,6 +3473,7 @@
       display: none;
     }
     .review__tabs:not(.review__tabs--status) .tab {
+      flex-shrink: 0;
       padding: 4px 8px;
       gap: 3px;
       font-size: var(--type-caption-size);

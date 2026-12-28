@@ -1484,6 +1484,46 @@ function validateLogFilterStatus(
 const COMPARISON_EVIDENCE_KINDS = ["scene_match", "learned_alignment"] as const;
 export type WireComparisonEvidenceKind = (typeof COMPARISON_EVIDENCE_KINDS)[number];
 
+const PICTURE_MATCH_SOURCES = ["phash", "learned", "both"] as const;
+export type WirePictureMatchSource = (typeof PICTURE_MATCH_SOURCES)[number];
+
+const AUDIO_MATCH_STATUSES = ["confirmed", "mismatch", "unavailable"] as const;
+export type WireAudioMatchStatus = (typeof AUDIO_MATCH_STATUSES)[number];
+
+const ALIGNMENT_CONTINUITIES = ["continuous", "fragmented", "none"] as const;
+export type WireAlignmentContinuity = (typeof ALIGNMENT_CONTINUITIES)[number];
+
+const MAX_COMPARISON_SEGMENTS = 200;
+const MAX_DIFFERING_SCENES = 3;
+
+export interface WireComparisonSegment {
+  left_start_ms: number;
+  left_end_ms: number;
+  right_start_ms: number;
+  right_end_ms: number;
+  matched_scenes: number;
+  total_scenes: number;
+  intro_outro: boolean;
+}
+
+export interface WireComparisonEvidenceSummary {
+  picture_source: WirePictureMatchSource;
+  matched_scenes: number;
+  total_scenes: number;
+  audio_status: WireAudioMatchStatus;
+  audio_similarity_x1000?: number | null;
+  continuity: WireAlignmentContinuity;
+  max_gap_ms: number;
+  static_background_caution: boolean;
+}
+
+export interface WireComparisonSceneSample {
+  left_timestamp_ms: number;
+  right_timestamp_ms: number;
+  left_thumbnail_revision: string;
+  right_thumbnail_revision: string;
+}
+
 export interface WireComparisonFrameSide {
   file_id: number;
   timestamp_ms: number;
@@ -1495,6 +1535,104 @@ export interface WireComparisonFramePair {
   right: WireComparisonFrameSide;
   kind: WireComparisonEvidenceKind;
   alignment?: WireComparisonAlignment;
+  segments: WireComparisonSegment[];
+  summary: WireComparisonEvidenceSummary;
+  differing_scenes: WireComparisonSceneSample[];
+}
+
+function expectNonNegativeSafeInt(cmd: string, field: string, v: unknown): number {
+  const n = expectNumber(cmd, field, v);
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new IpcValidationError(cmd, field, v);
+  }
+  return n;
+}
+
+function validateComparisonSegment(
+  cmd: string,
+  field: string,
+  raw: unknown,
+): WireComparisonSegment {
+  const o = expectObject(cmd, field, raw);
+  const left_start_ms = expectTimestampMs(cmd, `${field}.left_start_ms`, o.left_start_ms);
+  const left_end_ms = expectTimestampMs(cmd, `${field}.left_end_ms`, o.left_end_ms);
+  const right_start_ms = expectTimestampMs(cmd, `${field}.right_start_ms`, o.right_start_ms);
+  const right_end_ms = expectTimestampMs(cmd, `${field}.right_end_ms`, o.right_end_ms);
+  const matched_scenes = expectNonNegativeSafeInt(cmd, `${field}.matched_scenes`, o.matched_scenes);
+  const total_scenes = expectNonNegativeSafeInt(cmd, `${field}.total_scenes`, o.total_scenes);
+  const intro_outro =
+    o.intro_outro === undefined ? false : expectBoolean(cmd, `${field}.intro_outro`, o.intro_outro);
+  if (
+    left_end_ms < left_start_ms ||
+    right_end_ms < right_start_ms ||
+    total_scenes < matched_scenes
+  ) {
+    throw new IpcValidationError(cmd, field, o);
+  }
+  return {
+    left_start_ms,
+    left_end_ms,
+    right_start_ms,
+    right_end_ms,
+    matched_scenes,
+    total_scenes,
+    intro_outro,
+  };
+}
+
+function validateComparisonSummary(
+  cmd: string,
+  raw: unknown,
+): WireComparisonEvidenceSummary {
+  const o = expectObject(cmd, "summary", raw);
+  const picture_source = expectOneOf(cmd, "summary.picture_source", o.picture_source, PICTURE_MATCH_SOURCES);
+  const matched_scenes = expectNonNegativeSafeInt(cmd, "summary.matched_scenes", o.matched_scenes);
+  const total_scenes = expectNonNegativeSafeInt(cmd, "summary.total_scenes", o.total_scenes);
+  if (total_scenes < matched_scenes) {
+    throw new IpcValidationError(cmd, "summary.total_scenes", total_scenes);
+  }
+  const audio_status = expectOneOf(cmd, "summary.audio_status", o.audio_status, AUDIO_MATCH_STATUSES);
+  let audio_similarity_x1000: number | null | undefined;
+  if (o.audio_similarity_x1000 !== undefined && o.audio_similarity_x1000 !== null) {
+    const sim = expectNonNegativeSafeInt(cmd, "summary.audio_similarity_x1000", o.audio_similarity_x1000);
+    if (sim > 1000) {
+      throw new IpcValidationError(cmd, "summary.audio_similarity_x1000", sim);
+    }
+    audio_similarity_x1000 = sim;
+  } else if (o.audio_similarity_x1000 === null) {
+    audio_similarity_x1000 = null;
+  }
+  const continuity = expectOneOf(cmd, "summary.continuity", o.continuity, ALIGNMENT_CONTINUITIES);
+  const max_gap_ms = expectTimestampMs(cmd, "summary.max_gap_ms", o.max_gap_ms);
+  const static_background_caution = expectBoolean(
+    cmd,
+    "summary.static_background_caution",
+    o.static_background_caution,
+  );
+  return {
+    picture_source,
+    matched_scenes,
+    total_scenes,
+    audio_status,
+    ...(audio_similarity_x1000 !== undefined ? { audio_similarity_x1000 } : {}),
+    continuity,
+    max_gap_ms,
+    static_background_caution,
+  };
+}
+
+function validateComparisonSceneSample(
+  cmd: string,
+  field: string,
+  raw: unknown,
+): WireComparisonSceneSample {
+  const o = expectObject(cmd, field, raw);
+  return {
+    left_timestamp_ms: expectTimestampMs(cmd, `${field}.left_timestamp_ms`, o.left_timestamp_ms),
+    right_timestamp_ms: expectTimestampMs(cmd, `${field}.right_timestamp_ms`, o.right_timestamp_ms),
+    left_thumbnail_revision: expectString(cmd, `${field}.left_thumbnail_revision`, o.left_thumbnail_revision),
+    right_thumbnail_revision: expectString(cmd, `${field}.right_thumbnail_revision`, o.right_thumbnail_revision),
+  };
 }
 
 function validateComparisonFrameSide(
@@ -1529,6 +1667,22 @@ export function validateComparisonEvidence(
     throw new IpcValidationError(cmd, "pair", [left.file_id, right.file_id]);
   }
   const kind = expectOneOf(cmd, "kind", o.kind, COMPARISON_EVIDENCE_KINDS);
+  const rawSegments = expectArray(cmd, "segments", o.segments);
+  if (rawSegments.length > MAX_COMPARISON_SEGMENTS) {
+    throw new IpcValidationError(cmd, "segments", rawSegments.length);
+  }
+  const segments = rawSegments.map((seg, i) =>
+    validateComparisonSegment(cmd, `segments[${i}]`, seg),
+  );
+  const summary = validateComparisonSummary(cmd, o.summary);
+  const rawDiffering = expectArray(cmd, "differing_scenes", o.differing_scenes);
+  if (rawDiffering.length > MAX_DIFFERING_SCENES) {
+    throw new IpcValidationError(cmd, "differing_scenes", rawDiffering.length);
+  }
+  const differing_scenes = rawDiffering.map((sample, i) =>
+    validateComparisonSceneSample(cmd, `differing_scenes[${i}]`, sample),
+  );
+
   if (kind === "learned_alignment") {
     const extent = expectObject(cmd, "alignment", o.alignment);
     const left_end_ms = expectTimestampMs(cmd, "left_end_ms", extent.left_end_ms);
@@ -1540,13 +1694,24 @@ export function validateComparisonEvidence(
         matched_scenes <= 0 || clip_scenes < matched_scenes) {
       throw new IpcValidationError(cmd, "alignment", extent);
     }
-    return { left, right, kind, alignment: { left_end_ms, right_end_ms, matched_scenes, clip_scenes } };
+    return {
+      left,
+      right,
+      kind,
+      alignment: { left_end_ms, right_end_ms, matched_scenes, clip_scenes },
+      segments,
+      summary,
+      differing_scenes,
+    };
   }
   if (o.alignment != null) throw new IpcValidationError(cmd, "alignment", o.alignment);
   return {
     left,
     right,
     kind,
+    segments,
+    summary,
+    differing_scenes,
   };
 }
 

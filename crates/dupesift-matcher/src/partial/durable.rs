@@ -1095,7 +1095,18 @@ impl PartialClipIndex {
 
         let stored = SystemMetadataRepo::new(db.conn()).get(COLD_CHECKPOINT_KEY)?;
         let resume_after_page = match stored.as_deref().and_then(parse_cold_checkpoint) {
-            Some((last_page, ck_count)) if ck_count == id_count => Some(last_page),
+            Some((last_page, ck_count))
+                if ck_count == id_count && last_page < id_count.div_ceil(page) =>
+            {
+                // An addition can mask a deletion and shift a file into a completed page.
+                let done = (last_page + 1).saturating_mul(page).min(id_count);
+                PartialMihRepo::new(db.conn())
+                    .load_all_scene_counts()?
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .eq(ids[..done].iter().copied())
+                    .then_some(last_page)
+            }
             _ => None,
         };
 
@@ -2587,6 +2598,39 @@ mod tests {
             .count();
         assert_eq!(possible, full.matches.len(), "one group per planted match");
         assert_eq!(outcome.groups_created, full.matches.len());
+    }
+
+    #[test]
+    fn resumed_membership_swap_preserves_pairs_on_next_addition() {
+        let params = AnchorParams::default();
+        let (mut db, corpus) = seed_db(&planted_corpus(2));
+        let [first, _, replacement, clip] = std::array::from_fn(|i| corpus[i].0);
+        let hide = |db: &Database, id: FileId, value: Option<i64>| {
+            db.conn()
+                .execute("UPDATE files SET deleted_at=?1 WHERE id=?2", (value, id.0))
+                .unwrap();
+        };
+        hide(&db, replacement, Some(1));
+        hide(&db, clip, Some(1));
+        PartialClipIndex::new(params)
+            .cold_build_paged(&mut db, 1)
+            .unwrap();
+        hide(&db, first, Some(1));
+        hide(&db, replacement, None);
+        let mut resumed = PartialClipIndex::new(params);
+        resumed.cold_build_paged(&mut db, 1).unwrap();
+        resumed.write_to_db(&mut db, 2).unwrap();
+        hide(&db, clip, None);
+        resumed
+            .apply_change_from_db(&db, &BTreeSet::from([clip]))
+            .unwrap();
+        let full = plan_partial_clips(corpus.into_iter().filter(|(id, _)| *id != first), params);
+        assert!(
+            full.matches
+                .iter()
+                .any(|m| m.clip == clip && m.alignment.source == replacement)
+        );
+        assert_eq!(resumed.matches(), full.matches);
     }
 
     #[test]

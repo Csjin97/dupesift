@@ -469,7 +469,7 @@ export class RpcDataSource implements DataSource {
     timestampMs?: number,
   ): string | null {
     let query = "";
-    if (revision !== undefined) {
+    if (revision !== undefined && revision !== "") {
       query = `rev=${encodeURIComponent(revision)}`;
     }
     if (timestampMs !== undefined) {
@@ -522,6 +522,34 @@ export class RpcDataSource implements DataSource {
             clipScenes: wire.alignment.clip_scenes,
           }
         : undefined,
+      segments: wire.segments.map((s) => ({
+        leftStartMs: s.left_start_ms,
+        leftEndMs: s.left_end_ms,
+        rightStartMs: s.right_start_ms,
+        rightEndMs: s.right_end_ms,
+        matchedScenes: s.matched_scenes,
+        totalScenes: s.total_scenes,
+        introOutro: s.intro_outro,
+      })),
+      summary: {
+        pictureSource: wire.summary.picture_source,
+        matchedScenes: wire.summary.matched_scenes,
+        totalScenes: wire.summary.total_scenes,
+        audioStatus: wire.summary.audio_status,
+        ...(wire.summary.audio_similarity_x1000 !== undefined &&
+        wire.summary.audio_similarity_x1000 !== null
+          ? { audioSimilarityX1000: wire.summary.audio_similarity_x1000 }
+          : {}),
+        continuity: wire.summary.continuity,
+        maxGapMs: wire.summary.max_gap_ms,
+        staticBackgroundCaution: wire.summary.static_background_caution,
+      },
+      differingScenes: wire.differing_scenes.map((sample) => ({
+        leftTimestampMs: sample.left_timestamp_ms,
+        rightTimestampMs: sample.right_timestamp_ms,
+        leftThumbnailRevision: sample.left_thumbnail_revision,
+        rightThumbnailRevision: sample.right_thumbnail_revision,
+      })),
     };
   }
 

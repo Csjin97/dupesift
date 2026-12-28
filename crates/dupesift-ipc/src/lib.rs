@@ -15,14 +15,16 @@ pub fn api_token_from_env() -> Option<String> {
 }
 
 pub use protocol::{
-    Action, ActionResult, BestCopyMode, BestCopyReason, ClipOverlap, ClusterLocation,
-    ClusterMemberDetail, ClusterStats, ClusterSummary, ClusterTabCounts, ComparisonEvidenceKind,
-    ComparisonFramePair, ComparisonFrameSide, CpuThrottle, CrossGroupConflict, DaemonSettings,
-    DeleteRequest, DeleteResult, FailedTask, FileDetail, FolderMatchMode, FolderStat, GroupBest,
-    GroupRole, HwaccelDevice, IpcError, IpcErrorKind, LearnedGrade, LearnedPairGrade, LinkKind,
-    LogFilterLevel, LogFilterStatus, LogLevel, MAX_SAFE_TIMESTAMP_MS, MissingHold,
-    MissingHoldAction, ModeBestIds, ModeBestReasons, ParamMap, PrecisePhase, ProgressSnapshot,
-    Redownload, Request, Response, RootProgress, TrustLevel, UndoResult, is_valid_timestamp_ms,
+    Action, ActionResult, AlignmentContinuity, AudioMatchStatus, BestCopyMode, BestCopyReason,
+    ClipOverlap, ClusterLocation, ClusterMemberDetail, ClusterStats, ClusterSummary,
+    ClusterTabCounts, ComparisonEvidenceKind, ComparisonEvidenceSummary, ComparisonFramePair,
+    ComparisonFrameSide, ComparisonSceneSample, ComparisonSegment, CpuThrottle, CrossGroupConflict,
+    DaemonSettings, DeleteRequest, DeleteResult, FailedTask, FileDetail, FolderMatchMode,
+    FolderStat, GroupBest, GroupRole, HwaccelDevice, IpcError, IpcErrorKind, LearnedGrade,
+    LearnedPairGrade, LinkKind, LogFilterLevel, LogFilterStatus, LogLevel, MAX_SAFE_TIMESTAMP_MS,
+    MissingHold, MissingHoldAction, ModeBestIds, ModeBestReasons, ParamMap, PictureMatchSource,
+    PrecisePhase, ProgressSnapshot, Redownload, Request, Response, RootProgress, TrustLevel,
+    UndoResult, is_valid_timestamp_ms,
 };
 
 pub trait RequestHandler: Send + Sync + 'static {

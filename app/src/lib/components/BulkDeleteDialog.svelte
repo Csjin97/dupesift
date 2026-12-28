@@ -47,6 +47,7 @@
   let excludeConflicts = $state(false);
   let manualExcludedIds = $state.raw<ReadonlySet<number>>(new Set());
   let wasOpen = false;
+  let prevMode: DeleteMode | null = null;
 
   $effect.pre(() => {
     // Acknowledgement applies only to the currently selected operation and plan snapshot.
@@ -58,9 +59,14 @@
         previewOffset = 0;
         excludeConflicts = false;
         manualExcludedIds = new Set();
+        // Permanent deletion cannot be undone, so its file list starts open.
+        showDetails = mode === "permanent";
+      } else if (prevMode !== mode) {
+        showDetails = mode === "permanent";
       }
-      // Permanent deletion cannot be undone, so its file list starts open.
-      showDetails = mode === "permanent";
+      prevMode = mode;
+    } else {
+      prevMode = null;
     }
     wasOpen = open;
   });
@@ -668,7 +674,7 @@
     padding: 4px var(--space-xs);
     font-size: var(--type-caption-size);
   }
-  @media (pointer: coarse) {
+  @media (pointer: coarse), (max-width: 720px) {
     .dlg__pager-btn,
     .dlg__exclude-btn,
     .dlg__group-toggle {

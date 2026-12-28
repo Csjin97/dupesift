@@ -82,6 +82,12 @@ def build_cache(args: argparse.Namespace) -> dict:
             if previous.get(key) != metadata[key]:
                 raise ValueError(f"teacher cache metadata differs for {key}")
     else:
+        # Shards without metadata come from an unknown teacher; skipping them as complete
+        # would mix their vectors into this cache.
+        if any(args.cache_dir.glob("shard-*.npy")):
+            raise ValueError(
+                "teacher cache folder has shards but no metadata.json; use an empty folder"
+            )
         write_json_atomic(metadata_path, metadata)
 
     runner = OnnxRunner(model, args.device, args.intra_threads)

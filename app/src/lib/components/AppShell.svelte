@@ -77,11 +77,13 @@
 
   let wasDisconnected = false;
   let pingInFlight = false;
+  let lastPingAttemptedAt: number | null = null;
 
   // BND-03: progressStore 폴링과 통합하여 연결 상태를 감시 (3초 중복 pingDaemon 폴링 제거)
   onMount(() => {
     progressStore.start();
     pingInFlight = true;
+    lastPingAttemptedAt = progressStore.lastSuccessAt;
     void pingDaemon().then((r) => {
       pingInFlight = false;
       pingAttempted = true;
@@ -97,12 +99,15 @@
     if (isShuttingDown || shutdownDone) return;
     if (progressStore.consecutiveErrors > 0) {
       wasDisconnected = true;
+      lastPingAttemptedAt = null;
     } else if (
       (wasDisconnected || !daemonPing.ok) &&
       progressStore.lastSuccessAt !== null &&
+      progressStore.lastSuccessAt !== lastPingAttemptedAt &&
       !pingInFlight
     ) {
       wasDisconnected = false;
+      lastPingAttemptedAt = progressStore.lastSuccessAt;
       pingInFlight = true;
       void pingDaemon().then((r) => {
         pingInFlight = false;

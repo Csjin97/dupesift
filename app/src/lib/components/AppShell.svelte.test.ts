@@ -101,6 +101,19 @@ describe("AppShell ping and progress integration (BND-03, Item 13)", () => {
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
+  it("AG-2: does not spin in a tight pingDaemon loop when ping keeps failing while progress succeeds", async () => {
+    const spy = vi
+      .spyOn(rpcModule, "pingDaemon")
+      .mockResolvedValue({ ok: false, error: "ping failed" });
+
+    render(AppShell);
+    await waitFor(() => expect(progressStore.lastSuccessAt).not.toBeNull());
+    // Flush several microtask/macrotask cycles to ensure no continuous retry loop
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(spy.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+
   it("renders skip link, labeled primary nav, aria-current on active link, and focusable main", () => {
     vi.spyOn(rpcModule, "pingDaemon").mockResolvedValue({
       ok: true,

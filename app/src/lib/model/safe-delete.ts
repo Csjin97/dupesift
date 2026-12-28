@@ -527,8 +527,13 @@ function buildClusterDeleteRequestsIndexed(
   fileIds: Iterable<number>,
   conflictsByFileId: ReadonlyMap<number, readonly CrossGroupConflict[]>,
   bestCopyMode: BestCopyMode = "archival",
+  serverBestCopyMode?: BestCopyMode,
 ): Array<{ groupId: number; fileIds: number[]; confirmBest: boolean }> {
   const best = resolveBestFileId(clusterAsGroup(cluster), bestCopyMode, bestCopyMode);
+  const serverBest =
+    serverBestCopyMode && serverBestCopyMode !== bestCopyMode
+      ? resolveBestFileId(clusterAsGroup(cluster), serverBestCopyMode, serverBestCopyMode)
+      : null;
   const groupIdByFileId = new Map<number, number>();
   for (let i = 0; i < cluster.members.length; i += 1) {
     const member = cluster.members[i];
@@ -558,9 +563,16 @@ function buildClusterDeleteRequestsIndexed(
     const subGroupBest = subGroup
       ? resolveBestFileId(subGroup, bestCopyMode, bestCopyMode)
       : null;
+    const serverSubGroupBest =
+      subGroup && serverBestCopyMode && serverBestCopyMode !== bestCopyMode
+        ? resolveBestFileId(subGroup, serverBestCopyMode, serverBestCopyMode)
+        : null;
     const touchesBest =
+      (cluster.bestFileId !== null && ids.includes(cluster.bestFileId)) ||
       (best !== null && ids.includes(best)) ||
+      (serverBest !== null && ids.includes(serverBest)) ||
       (subGroupBest !== null && ids.includes(subGroupBest)) ||
+      (serverSubGroupBest !== null && ids.includes(serverSubGroupBest)) ||
       ids.some((id) => hasBestConflict(conflictsByFileId, id));
     return {
       groupId,
@@ -575,12 +587,14 @@ export function buildClusterDeleteRequests(
   fileIds: Iterable<number>,
   conflicts?: readonly CrossGroupConflict[],
   bestCopyMode: BestCopyMode = "archival",
+  serverBestCopyMode?: BestCopyMode,
 ): Array<{ groupId: number; fileIds: number[]; confirmBest: boolean }> {
   return buildClusterDeleteRequestsIndexed(
     cluster,
     fileIds,
     indexConflictsByFileId(conflicts),
     bestCopyMode,
+    serverBestCopyMode,
   );
 }
 
@@ -588,6 +602,7 @@ export function buildBulkDeleteRequests(
   plan: BulkDeletionPlan,
   conflicts?: readonly CrossGroupConflict[],
   bestCopyMode: BestCopyMode = "archival",
+  serverBestCopyMode?: BestCopyMode,
 ): Array<{ groupId: number; fileIds: number[]; confirmBest: boolean }> {
   const conflictsByFileId = indexConflictsByFileId(conflicts);
   const assignedFileIds = new Set<number>();
@@ -607,6 +622,7 @@ export function buildBulkDeleteRequests(
         uniqueSelected,
         conflictsByFileId,
         bestCopyMode,
+        serverBestCopyMode,
       ),
     );
   }

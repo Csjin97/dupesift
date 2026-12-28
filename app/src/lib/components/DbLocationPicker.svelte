@@ -3,7 +3,13 @@
   import type { WireDbLocation } from "#lib/ipc/validate.ts";
   import { t, translateServerError } from "#lib/i18n/index.ts";
 
-  let { location }: { location: WireDbLocation | undefined } = $props();
+  let {
+    location,
+    onauthrequired,
+  }: {
+    location: WireDbLocation | undefined;
+    onauthrequired?: () => void;
+  } = $props();
 
   let path = $state("");
   let busy = $state(false);
@@ -18,6 +24,9 @@
   async function run(action: "inspect" | "select") {
     const candidate = path.trim();
     if (busy || !candidate) return;
+    if (action === "inspect") {
+      inspected = null;
+    }
     busy = true;
     errorText = "";
     try {
@@ -25,6 +34,10 @@
       if (action === "select") saved = result;
       else inspected = result;
     } catch (cause) {
+      if (cause instanceof BootstrapError && cause.status === 401) {
+        onauthrequired?.();
+        return;
+      }
       errorText =
         cause instanceof BootstrapError && cause.message
           ? cause.message

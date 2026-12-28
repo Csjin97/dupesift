@@ -161,6 +161,37 @@ fn is_ffmpeg_program(program: &std::ffi::OsStr) -> bool {
     })
 }
 
+/// Waits for `child` to exit without holding its mutex across blocking waits, so a watchdog can
+/// still take the lock and kill a child that hangs after closing stdout. Cancel and a missed
+/// exit deadline (`max_wait`) kill through `kill` ("cancelled" / "stalled").
+pub fn wait_child_without_holding_lock(
+    child: &Mutex<Child>,
+    cancel: Cancel<'_>,
+    kill: &dyn Fn(&'static str),
+    poll: Duration,
+    max_wait: Duration,
+) -> io::Result<std::process::ExitStatus> {
+    let wait_started = Instant::now();
+    let poll = poll.max(Duration::from_millis(1));
+    let mut kill_sent = false;
+    loop {
+        let exited = child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .try_wait()?;
+        if let Some(status) = exited {
+            return Ok(status);
+        }
+        if cancel.fired() {
+            kill("cancelled");
+        } else if !kill_sent && wait_started.elapsed() > max_wait {
+            kill_sent = true;
+            kill("stalled");
+        }
+        std::thread::sleep(poll);
+    }
+}
+
 /// Spawns an FFmpeg/FFprobe child after applying the common console and observer policy.
 pub fn spawn_fallback_child(cmd: &mut Command) -> io::Result<Child> {
     hide_console_window(cmd);
@@ -334,6 +365,59 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    /// A child that closed stdout but never exits (the uniform stream paths waited on it with
+    /// the watchdog already stopped and the child mutex held) is killed on cancel.
+    #[test]
+    fn child_hanging_after_stdout_eof_is_killed_on_cancel() {
+        #[cfg(windows)]
+        let mut command = Command::new("ping");
+        #[cfg(windows)]
+        command.args(["-n", "30", "127.0.0.1"]);
+        #[cfg(unix)]
+        let mut command = Command::new("sleep");
+        #[cfg(unix)]
+        command.arg("30");
+        let child = Mutex::new(
+            command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let pause = AtomicBool::new(false);
+        let reason = Mutex::new(None::<&'static str>);
+        let kill = |why: &'static str| {
+            let mut slot = reason.lock().unwrap();
+            if slot.is_none() {
+                *slot = Some(why);
+            }
+            drop(slot);
+            let _ = child.lock().unwrap_or_else(PoisonError::into_inner).kill();
+        };
+        let started = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(50));
+                pause.store(true, Ordering::Relaxed);
+            });
+            let cancel = Cancel {
+                pause: Some(&pause),
+                ..Cancel::default()
+            };
+            wait_child_without_holding_lock(
+                &child,
+                cancel,
+                &kill,
+                Duration::from_millis(2),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        });
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(*reason.lock().unwrap(), Some("cancelled"));
+    }
 
     #[test]
     fn stderr_is_bounded_and_drained_to_eof() {

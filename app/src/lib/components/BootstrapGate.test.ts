@@ -410,3 +410,66 @@ it("translates stored BootstrapGate error keys reactively when locale switches t
     await localeStore.reset("ko");
   }
 });
+
+it("AG-8: DbLocationPicker 요청이 401을 받으면 토큰 입력 화면으로 전환한다", async () => {
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url === "/api/bootstrap/state") return Response.json(foreignState("default"));
+    if (url === "/api/bootstrap/db-location/inspect") {
+      return new Response("", { status: 401 });
+    }
+    return new Response("", { status: 404 });
+  });
+
+  render(Harness);
+  await fireEvent.input(await screen.findByLabelText(/새 라이브러리 위치/), {
+    target: { value: "/synthetic/library" },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "확인" }));
+
+  await screen.findByLabelText("API 토큰");
+  expect(screen.getByRole("alert")).toHaveTextContent("연결하려면 유효한 API 토큰이 필요합니다.");
+});
+
+it("CX-N2: 같은 경로를 다시 검사하면 이전 inspected 상태를 지우고 확인 버튼에만 aria-busy를 표시하며 실패 시 사용 버튼을 막는다", async () => {
+  let inspectCalls = 0;
+  let rejectSecondInspect!: (err: Error) => void;
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url === "/api/bootstrap/state") return Response.json(foreignState("default"));
+    if (url === "/api/bootstrap/db-location/inspect") {
+      inspectCalls += 1;
+      if (inspectCalls === 1) {
+        return Response.json({
+          path: "/synthetic/library/dupesift.db",
+          code: "db_location.new",
+          params: {},
+          selectable: true,
+        });
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        rejectSecondInspect = reject;
+      });
+    }
+    return new Response("", { status: 404 });
+  });
+
+  render(Harness);
+  await fireEvent.input(await screen.findByLabelText(/새 라이브러리 위치/), {
+    target: { value: "/synthetic/library" },
+  });
+  const checkBtn = screen.getByRole("button", { name: "확인" });
+  const useBtn = screen.getByRole("button", { name: "이 위치 사용" });
+
+  await fireEvent.click(checkBtn);
+  await waitFor(() => expect(useBtn).toBeEnabled());
+
+  // Re-inspect same path: Check button becomes busy, Use button is not busy and disabled
+  await fireEvent.click(checkBtn);
+  expect(checkBtn).toHaveAttribute("aria-busy", "true");
+  expect(useBtn).toHaveAttribute("aria-busy", "false");
+  expect(useBtn).toBeDisabled();
+
+  // If second inspect fails, stale selectable=true must not re-enable Use button
+  rejectSecondInspect(new Error("network down"));
+  await screen.findByRole("alert");
+  expect(useBtn).toBeDisabled();
+});

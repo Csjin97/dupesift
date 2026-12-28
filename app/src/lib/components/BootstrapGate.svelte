@@ -162,6 +162,13 @@
     }
   }
 
+  function requireAuthFromPicker(): void {
+    clearTimeout(timer);
+    poll?.abort();
+    needsAuth = true;
+    setErrorKey("bootstrap.token_required");
+  }
+
   onMount(() => {
     active = true;
     const handleAuthRequired = () => {
@@ -258,7 +265,7 @@
         <h2>{t("bootstrap.recovery_title")}</h2>
         {#if getSnapshotMessage(snapshot)}<p class="startup__reason">{getSnapshotMessage(snapshot)}</p>{/if}
         {#if snapshot.code === "storage.foreign_database"}
-          <DbLocationPicker location={snapshot.db_location} />
+          <DbLocationPicker location={snapshot.db_location} onauthrequired={requireAuthFromPicker} />
         {:else if snapshot.retry_available && snapshot.plan_id && snapshot.operation_id}
           <p>{t("bootstrap.recovery_has_record")}</p>
           <button class="btn btn--emphasis" aria-busy={submitting === "retry"} disabled={busy} onclick={() => submit("retry")}>{t("bootstrap.retry_btn")}</button>

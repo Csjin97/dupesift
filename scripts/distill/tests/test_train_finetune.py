@@ -140,6 +140,27 @@ class FineTuneSmokeTests(unittest.TestCase):
             without_negatives = qat_resume[: qat_resume.index("--hard-negatives")]
             with self.assertRaisesRegex(ValueError, r"settings differ: .*'hard_negatives'"):
                 run(without_negatives)
+            # A re-cached teacher in the same folder, or a pair list edited under the same
+            # file name and pair count, is a different objective as well.
+            metadata_path = cache / "metadata.json"
+            original_metadata = metadata_path.read_text(encoding="utf-8")
+            metadata = json.loads(original_metadata)
+            metadata["model_sha256"] = "0" * 64
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"settings differ: .*'teacher_model_sha256'"):
+                run(qat_resume)
+            metadata_path.write_text(original_metadata, encoding="utf-8")
+            original_pairs = pairs.read_text(encoding="utf-8")
+            pairs.write_text(
+                "".join(
+                    json.dumps({"anchor": f"s{shot}-0", "negative": f"s{shot}-92"}) + "\n"
+                    for shot in range(2)
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, r"settings differ: .*'hard_negatives_sha256'"):
+                run(qat_resume)
+            pairs.write_text(original_pairs, encoding="utf-8")
             # The same settings continue the run and keep its origin.
             resumed = run([*qat_resume, "--epochs", "2"])
             self.assertGreater(resumed["global_step"], result["global_step"])
@@ -168,6 +189,33 @@ class FineTuneSmokeTests(unittest.TestCase):
                     ]
                 )
             gc.collect()
+
+    def test_non_boolean_commercial_flag_is_refused_before_training(self):
+        # `is False` let the string "false" (or a missing flag) through to release training.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest, cache, _ = make_fixture(root)
+            for value in ("false", None):
+                rows = [json.loads(line) for line in manifest.read_text().splitlines()]
+                for row in rows:
+                    row.pop("commercial_use_allowed", None)
+                    if value is not None:
+                        row["commercial_use_allowed"] = value
+                manifest.write_text(
+                    "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+                )
+                metadata_path = cache / "metadata.json"
+                metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+                metadata["manifest_sha256"] = sha256(manifest)
+                metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "commercial_use_allowed"):
+                    run(
+                        [
+                            "--manifest", str(manifest), "--cache-dir", str(cache),
+                            "--preset", "smoke", "--device", "cpu", "--num-workers", "0",
+                            "--output-dir", str(root / "out"),
+                        ]
+                    )
 
     def test_fp32_fine_tune_folds_batch_norm_and_keeps_start_weights(self):
         with tempfile.TemporaryDirectory() as temporary:

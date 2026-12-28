@@ -33,6 +33,7 @@
   } from "#lib/ipc/rpc.ts";
   import { shutdownStore } from "#lib/stores/shutdownStore.svelte.ts";
   import { progressStore } from "#lib/stores/progressStore.svelte.ts";
+  import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
   import { normalizeError } from "#lib/errors/normalizeError.ts";
   import { formatNumber } from "#lib/model/format.ts";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
@@ -477,6 +478,7 @@
       paused = true;
       await invokeRunCommand("reset");
       progressStore.clearSnapshot();
+      reviewBannerStore.reset();
       await reloadSettings();
       rescanMessage = t("options.reset_done");
     } catch (err) {
@@ -1063,6 +1065,7 @@
                   type="button"
                   data-testid="precise-pause-resume"
                   disabled={pauseBusy}
+                  aria-busy={pauseBusy}
                   onclick={togglePause}
                 >
                   {isPrecisePaused ? t("options.precise_resume") : t("options.precise_pause")}

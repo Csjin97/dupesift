@@ -66,7 +66,7 @@ pub const LEARNED_BRIDGED_MIN_BASE_DENSE_MS: u64 = 10_000;
 /// required when an alignment relies on gaps beyond `partial_clip_params().max_missed_scenes()`.
 pub const LEARNED_BRIDGED_MIN_DENSITY_X1000: u32 = 120;
 /// Version of the verification rule; part of the learned relation version.
-pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer2";
+pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer3/insert1";
 
 /// Votes a bucket needs before it is verified: an offset with fewer matching sample pairs cannot
 /// reach the three matched samples the partial parameters require.
@@ -438,14 +438,40 @@ pub fn synchronized_changes(left: &LearnedSequence, right: &LearnedSequence) -> 
     unique * 5 >= a.len() * 3
 }
 
+// With fewer than ten samples a real excerpt may have only a few transitions.
+// Demand motion evidence only if appearance alone supports multiple time shifts.
+fn competing_offsets(a: &LearnedSequence, b: &LearnedSequence) -> bool {
+    let mut votes = [0u8; 17]; // offsets -8..=8 for equal lengths up to nine
+    let mut supported = 0;
+    for i in 0..a.len() {
+        for j in 0..b.len() {
+            if a.is_informative_at(i)
+                && b.is_informative_at(j)
+                && a.cosine(i, b, j) >= SAMPLE_THRESHOLD
+            {
+                let count = &mut votes[i + b.len() - 1 - j];
+                *count += 1;
+                if usize::from(*count) == MIN_BUCKET_VOTES {
+                    supported += 1;
+                    if supported == 2 {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 // Short talking-head excerpts may have continuously changing hashes but
 // unrelated motion. Look for three changes agreeing at one time shift.
 fn unrelated_short_motion(a: &LearnedSequence, b: &LearnedSequence) -> bool {
-    if !(10..=45).contains(&a.len())
+    if !(4..=45).contains(&a.len())
         || a.len() != b.len()
         || !a.has_phashes()
         || !b.has_phashes()
         || a.sample_phashes() == b.sample_phashes()
+        || (a.len() < 10 && !competing_offsets(a, b))
     {
         return false;
     }
@@ -1185,6 +1211,55 @@ mod tests {
         let with_phash = decide_pair(FileId(1), &a, FileId(2), &b, Some(0), true, None);
         assert!(!with_phash.vetoed, "never vetoes a relation pHash found");
         assert!(with_phash.accepted());
+    }
+
+    #[test]
+    fn a_single_short_offset_does_not_need_three_matching_changes() {
+        let a = unit_rows(21, 6);
+        let mut b = unit_rows(22, 6);
+        b[1..4].clone_from_slice(&a[1..4]);
+        let hashes: Vec<_> = (1..=6u64)
+            .map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            .collect();
+        let a = seq(&a, Some(hashes.clone()));
+        let b = seq(&b, Some(hashes.into_iter().rev().collect()));
+        assert!(!competing_offsets(&a, &b));
+        assert!(!unrelated_short_motion(&a, &b));
+    }
+
+    #[test]
+    fn short_insert_needs_explained_time_not_just_three_frames() {
+        let rows = unit_rows(91, 12);
+        let a = seq(&rows, None);
+        for n in [4, 5, 6] {
+            let mut background = unit_rows(92, 12);
+            background[2..2 + n].clone_from_slice(&rows[3..3 + n]);
+            let b = seq(&background, None);
+            // The 12 samples span 11 intervals; only 5/11 meets the 380 per mille bar.
+            assert_eq!(
+                verify_learned_pair(FileId(1), &a, FileId(2), &b, Some(-1000)).is_some(),
+                n == 6
+            );
+        }
+    }
+
+    #[test]
+    fn short_repeated_background_needs_matching_changes() {
+        let (left, right) = static_pair(30);
+        let hashes: Vec<_> = (1..=6u64)
+            .map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            .collect();
+        let shifted: Vec<_> = hashes.iter().rev().copied().collect();
+        let a = seq(&left[..6], Some(hashes));
+        let b = seq(&right[..6], Some(shifted.clone()));
+        let copy = seq(&left[..6], Some(shifted));
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            let decision = decide_pair(FileId(1), x, FileId(2), y, Some(0), false, None);
+            assert!(decision.matched.is_some());
+            assert!(decision.vetoed);
+        }
+        assert!(decide_pair(FileId(1), &a, FileId(2), &copy, Some(0), false, None).accepted());
+        assert!(decide_pair(FileId(1), &a, FileId(2), &b, Some(0), true, None).accepted());
     }
 
     #[test]

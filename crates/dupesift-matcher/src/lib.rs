@@ -45,6 +45,7 @@ pub mod audio_gate;
 pub mod candidate;
 pub mod cluster;
 mod disjoint_set;
+pub mod evidence;
 pub mod exact;
 pub mod learned;
 pub mod learned_index;

@@ -72,6 +72,16 @@ fn key(x: &[f32]) -> Option<(u16, u16)> {
 /// including on incremental passes, so hot keys cannot cause quadratic work.
 #[must_use]
 pub fn candidates(tracks: &[(FileId, Vec<f32>)], dirty: &BTreeSet<FileId>) -> Vec<Candidate> {
+    candidates_with_history(tracks, dirty, &BTreeSet::new()).0
+}
+
+/// A previously saturated bin may now admit pairs with two unchanged endpoints.
+#[must_use]
+pub fn candidates_with_history(
+    tracks: &[(FileId, Vec<f32>)],
+    dirty: &BTreeSet<FileId>,
+    previous_hot: &BTreeSet<(u16, u16)>,
+) -> (Vec<Candidate>, BTreeSet<(u16, u16)>) {
     const LIMIT: usize = 16;
     let mut bins = HashMap::new();
     for (file, track) in tracks {
@@ -85,10 +95,16 @@ pub fn candidates(tracks: &[(FileId, Vec<f32>)], dirty: &BTreeSet<FileId>) -> Ve
         }
     }
     let mut result = Vec::new();
-    for bin in bins.values().filter(|v| v.len() <= LIMIT) {
+    let mut hot = BTreeSet::new();
+    for (key, bin) in &bins {
+        if bin.len() > LIMIT {
+            hot.insert(*key);
+            continue;
+        }
+        let reopened = previous_hot.contains(key);
         for (i, &(a, t, x)) in bin.iter().enumerate() {
             for &(b, u, y) in &bin[..i] {
-                if a == b || !(dirty.contains(&a) || dirty.contains(&b)) {
+                if a == b || !(reopened || dirty.contains(&a) || dirty.contains(&b)) {
                     continue;
                 }
                 let score = correlation(&x[..12], &y[..12]);
@@ -109,7 +125,7 @@ pub fn candidates(tracks: &[(FileId, Vec<f32>)], dirty: &BTreeSet<FileId>) -> Ve
         }
     }
     result.sort_unstable_by_key(|c| (c.a, c.b, c.offset_hint_ms));
-    result
+    (result, hot)
 }
 
 fn strength(s: &LearnedSequence, i: usize, k: usize) -> f32 {

@@ -114,6 +114,23 @@ class StageForPreciseEvalTests(unittest.TestCase):
             self.assertEqual(manifest["input"]["size"], 224)
             self.assertFalse((out_dir / DEFAULT_PCA_FILE.name).exists())
 
+    def test_stage_model_records_custom_tensor_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_onnx = root / "student.onnx"
+            src_onnx.write_bytes(b"payload")
+
+            with mock.patch(
+                "stage_for_precise_eval.OnnxRunner",
+                return_value=_FakeRunner(
+                    ("batch", 3, 256, 256), input_name="image", output_name="descriptor"
+                ),
+            ):
+                manifest = stage_model(src_onnx, root / "staged", model_id="student_v1", no_pca=True)
+
+            self.assertEqual(manifest["input"]["name"], "image")
+            self.assertEqual(manifest["output"], {"name": "descriptor", "dims": 512})
+
     def test_stage_model_rejects_bad_model_id_or_io(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

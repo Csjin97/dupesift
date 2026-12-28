@@ -244,4 +244,44 @@ describe("BulkDeleteDialog cross-group conflict", () => {
     expect(onconfirm).toHaveBeenCalledTimes(1);
     expect([...(onconfirm.mock.calls[0][0] as ReadonlySet<number>)]).toEqual([1]);
   });
+
+  it("AG-4: keeps details expanded while resetting acknowledgement when plan changes in-place", async () => {
+    const nextPlan = {
+      ...plan,
+      reclaimedBytes: 2048,
+      toDelete: [{ ...plan.toDelete[0], sizeBytes: 2048 }],
+    };
+    const conflict = {
+      fileId: 2,
+      path: "/v/dup.mp4",
+      memberships: [{ groupId: 99, trust: "EXACT" as const, isBest: true }],
+    };
+    const { rerender } = render(BulkDeleteDialog, {
+      props: {
+        open: true,
+        plan,
+        mode: "trash",
+        conflicts: [conflict],
+        onconfirm: vi.fn(),
+      },
+    });
+
+    await fireEvent.click(screen.getByRole("button", { name: t("bulk_dialog.toggle_details_expand") }));
+    expect(document.querySelector(".dlg__bulk-preview")).toBeInTheDocument();
+
+    const checkbox = screen.getByLabelText(/보관 추천 경고를 확인/) as HTMLInputElement;
+    await fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(true);
+
+    await rerender({
+      open: true,
+      plan: nextPlan,
+      mode: "trash",
+      conflicts: [conflict],
+      onconfirm: vi.fn(),
+    });
+
+    expect(document.querySelector(".dlg__bulk-preview")).toBeInTheDocument();
+    expect((screen.getByLabelText(/보관 추천 경고를 확인/) as HTMLInputElement).checked).toBe(false);
+  });
 });

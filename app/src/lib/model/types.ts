@@ -251,6 +251,38 @@ export interface LearnedPairGrade {
 
 export type ComparisonEvidenceKind = "scene_match" | "learned_alignment";
 
+export type PictureMatchSource = "phash" | "learned" | "both";
+export type AudioMatchStatus = "confirmed" | "mismatch" | "unavailable";
+export type AlignmentContinuity = "continuous" | "fragmented" | "none";
+
+export interface ComparisonSegment {
+  leftStartMs: number;
+  leftEndMs: number;
+  rightStartMs: number;
+  rightEndMs: number;
+  matchedScenes: number;
+  totalScenes: number;
+  introOutro: boolean;
+}
+
+export interface ComparisonEvidenceSummary {
+  pictureSource: PictureMatchSource;
+  matchedScenes: number;
+  totalScenes: number;
+  audioStatus: AudioMatchStatus;
+  audioSimilarityX1000?: number;
+  continuity: AlignmentContinuity;
+  maxGapMs: number;
+  staticBackgroundCaution: boolean;
+}
+
+export interface ComparisonSceneSample {
+  leftTimestampMs: number;
+  rightTimestampMs: number;
+  leftThumbnailRevision: string;
+  rightThumbnailRevision: string;
+}
+
 export interface ComparisonFrameSide {
   fileId: number;
   timestampMs: number;
@@ -269,6 +301,9 @@ export interface ComparisonFramePair {
   right: ComparisonFrameSide;
   kind: ComparisonEvidenceKind;
   alignment?: ComparisonAlignment;
+  segments: ComparisonSegment[];
+  summary: ComparisonEvidenceSummary;
+  differingScenes: ComparisonSceneSample[];
 }
 
 export interface DirectoryEntry {

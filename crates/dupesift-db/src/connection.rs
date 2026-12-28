@@ -291,6 +291,28 @@ impl Database {
         Ok(outcome)
     }
 
+    /// `transaction`과 같지만 커밋이 디스크에 닿은 뒤에 돌아온다. 연결 기본값
+    /// `synchronous=NORMAL`의 WAL 커밋은 프로세스 종료에는 살아남지만 정전·OS 중단에는
+    /// 잃을 수 있다. 커밋 직후 파일 시스템을 바꾸는 쓰기(예: 원본을 스테이징으로 옮기기 전의
+    /// 삭제 journal)는 이 경로로 커밋해야 복구가 journal을 찾는다.
+    #[track_caller]
+    pub fn durable_transaction<T, F>(&mut self, f: F) -> Result<T>
+    where
+        F: FnOnce(&Connection) -> Result<T>,
+    {
+        self.conn
+            .pragma_update(None, "synchronous", "FULL")
+            .map_err(map_err)?;
+        let outcome = self.transaction(f);
+        let restored = self
+            .conn
+            .pragma_update(None, "synchronous", "NORMAL")
+            .map_err(map_err);
+        let outcome = outcome?;
+        restored?;
+        Ok(outcome)
+    }
+
     /// 여러 SQL문에 걸친 읽기를 하나의 일관된 스냅샷으로 묶는다. 명시적 트랜잭션
     /// 없이 개별 문을 그대로 실행하면 WAL 모드의 statement-단위 autocommit
     /// 경계마다 새 스냅샷을 잡기 때문에, 두 문 사이에 라이터가 커밋하면 찢어진
@@ -754,6 +776,33 @@ pub fn map_err(err: rusqlite::Error) -> Error {
 mod tests {
     use super::*;
     use crate::open_file;
+
+    #[test]
+    fn durable_transaction_commits_with_full_sync_and_restores_normal() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = open_file(&dir.path().join("durable.db")).unwrap();
+        let sync = |conn: &Connection| -> i64 {
+            conn.pragma_query_value(None, "synchronous", |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(sync(db.conn()), 1, "connections default to NORMAL");
+        db.durable_transaction(|conn| {
+            crate::repo::SystemMetadataRepo::new(conn).set("durable", "1")
+        })
+        .unwrap();
+        assert_eq!(sync(db.conn()), 1, "NORMAL is restored after the commit");
+        let failed =
+            db.durable_transaction(|_| Err::<(), _>(Error::Database("synthetic failure".into())));
+        assert!(failed.is_err());
+        assert_eq!(sync(db.conn()), 1, "NORMAL is restored after a failure");
+        assert_eq!(
+            crate::repo::SystemMetadataRepo::new(db.conn())
+                .get("durable")
+                .unwrap()
+                .as_deref(),
+            Some("1")
+        );
+    }
 
     #[test]
     fn savepoint_rolls_back_only_the_failed_step() {

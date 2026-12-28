@@ -185,6 +185,20 @@ class DataPipelineTests(unittest.TestCase):
             np.testing.assert_allclose(dataset[0]["teacher_anchor"], expected[1])
             dataset.cache.close()
 
+    def test_training_only_manifest_refuses_a_non_boolean_inclusion_flag(self):
+        # bool("false") is True: the excluded row used to enter training.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manifest, _, _ = self.make_fixture(root, frames=2)
+            rows = [json.loads(line) for line in manifest.read_text().splitlines()]
+            rows[0]["training_inclusion"] = "false"
+            manifest.write_text(
+                "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "training_inclusion"):
+                read_manifest(manifest, training_only=True)
+            self.assertEqual(len(read_manifest(manifest)), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

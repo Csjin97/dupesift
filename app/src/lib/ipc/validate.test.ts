@@ -1193,6 +1193,28 @@ describe("validateComparisonEvidence", () => {
     left: { file_id: 10, timestamp_ms: 2000, thumbnail_revision: "rev-l" },
     right: { file_id: 20, timestamp_ms: 7000, thumbnail_revision: "rev-r" },
     kind: "scene_match",
+    segments: [
+      {
+        left_start_ms: 2000,
+        left_end_ms: 12000,
+        right_start_ms: 7000,
+        right_end_ms: 17000,
+        matched_scenes: 5,
+        total_scenes: 6,
+        intro_outro: false,
+      },
+    ],
+    summary: {
+      picture_source: "phash",
+      matched_scenes: 5,
+      total_scenes: 6,
+      audio_status: "confirmed",
+      audio_similarity_x1000: 880,
+      continuity: "continuous",
+      max_gap_ms: 1000,
+      static_background_caution: false,
+    },
+    differing_scenes: [],
   };
 
   it("requires ordered ranges and scene counts on learned evidence", () => {
@@ -1213,6 +1235,62 @@ describe("validateComparisonEvidence", () => {
         right: { ...validPair.right, timestamp_ms: Number.MAX_SAFE_INTEGER },
       }),
     ).toBeTruthy();
+  });
+
+  it("validates v74 segments, summary enums, and differing_scenes bounds", () => {
+    const withDiff = {
+      ...validPair,
+      summary: { ...validPair.summary, static_background_caution: true },
+      differing_scenes: [
+        {
+          left_timestamp_ms: 15000,
+          right_timestamp_ms: 20000,
+          left_thumbnail_revision: "diff-l",
+          right_thumbnail_revision: "diff-r",
+        },
+      ],
+    };
+    expect(validateComparisonEvidence("comparison_evidence", withDiff)).toEqual(withDiff);
+
+    // Reversed segment range
+    expect(() =>
+      validateComparisonEvidence("comparison_evidence", {
+        ...validPair,
+        segments: [{ ...validPair.segments[0], left_end_ms: 1000 }],
+      }),
+    ).toThrow(IpcValidationError);
+    // matched_scenes > total_scenes
+    expect(() =>
+      validateComparisonEvidence("comparison_evidence", {
+        ...validPair,
+        segments: [{ ...validPair.segments[0], matched_scenes: 7, total_scenes: 6 }],
+      }),
+    ).toThrow(IpcValidationError);
+    // Invalid summary enum / out-of-range audio_similarity_x1000
+    expect(() =>
+      validateComparisonEvidence("comparison_evidence", {
+        ...validPair,
+        summary: { ...validPair.summary, audio_status: "maybe" },
+      }),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateComparisonEvidence("comparison_evidence", {
+        ...validPair,
+        summary: { ...validPair.summary, audio_similarity_x1000: 1001 },
+      }),
+    ).toThrow(IpcValidationError);
+    // > 3 differing_scenes
+    expect(() =>
+      validateComparisonEvidence("comparison_evidence", {
+        ...validPair,
+        differing_scenes: Array.from({ length: 4 }, (_, i) => ({
+          left_timestamp_ms: i * 5000,
+          right_timestamp_ms: i * 5000,
+          left_thumbnail_revision: `l${i}`,
+          right_thumbnail_revision: `r${i}`,
+        })),
+      }),
+    ).toThrow(IpcValidationError);
   });
 
   it("rejects unknown kind, missing fields, and unsafe/negative/non-integer timestamps", () => {

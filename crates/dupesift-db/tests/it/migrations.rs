@@ -541,6 +541,59 @@ fn v004_database_promotes_to_v005_clearing_untagged_audio() {
     assert_eq!(audio(3), None);
 }
 
+/// A released v004 database promotes through v006: delete journal rows written before v006 are
+/// marked disposed (`disposed_at = 0`) so their recovery keeps the old absence-based inference,
+/// while rows written afterwards start undisposed.
+#[test]
+fn v004_database_promotes_to_v006_marking_existing_delete_rows_disposed() {
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("v004-delete.db");
+    {
+        let mut conn = rusqlite::Connection::open(&path).expect("open raw");
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        dupesift_db::test_support::run_migrations_set(&mut conn, &MIGRATIONS[..4]).expect("v004");
+        conn.execute_batch(
+            "INSERT INTO files(path,path_key,size_bytes,mtime_ns,first_seen_at,last_seen_at,content_hash) \
+                VALUES('/synthetic/a.mp4','/synthetic/a.mp4',100,1,1,1,zeroblob(32)); \
+             INSERT INTO delete_batches(group_id,trust_level,non_transitive,best_file_id,group_dropped,mode,created_at,status) \
+                VALUES(0,'EXACT',0,NULL,0,'TRASH',1,'PENDING'); \
+             INSERT INTO delete_batch_files(batch_id,file_id,path,role) \
+                VALUES(1,1,'/synthetic/a.mp4','DELETED');",
+        )
+        .expect("seed v004 delete journal");
+    }
+
+    let db = open_file(&path).expect("promote to latest");
+    assert_eq!(db.schema_version().unwrap(), LATEST_VERSION);
+    let journal = dupesift_db::repo::DeleteJournalRepo::new(db.conn());
+    assert!(
+        journal
+            .disposed_files(1)
+            .unwrap()
+            .contains(&dupesift_core::types::FileId(1)),
+        "pre-v006 rows keep absence-based recovery"
+    );
+    let fresh = journal
+        .record_redownload_pending(
+            dupesift_db::repo::DeleteBatchMode::Trash,
+            &[(dupesift_core::types::FileId(1), "/synthetic/a.mp4".into())],
+            2,
+        )
+        .unwrap();
+    assert!(journal.disposed_files(fresh).unwrap().is_empty());
+    journal
+        .mark_disposed(fresh, dupesift_core::types::FileId(1), 3)
+        .unwrap();
+    assert_eq!(journal.disposed_files(fresh).unwrap().len(), 1);
+    let fk: i64 = db
+        .conn()
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(fk, 0);
+}
+
 #[test]
 fn migrations_apply_in_a_single_transaction() {
     use dupesift_db::test_support::run_failing_migration;

@@ -52,6 +52,7 @@ vi.mock("#lib/app-data.ts", () => ({
 import Page from "./+page.svelte";
 import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
 import { progressStore } from "#lib/stores/progressStore.svelte.ts";
+import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
 
 interface MockWireSettings {
   scan_folders: string[];
@@ -124,6 +125,7 @@ describe("Options page log level persistence & filter status", () => {
     vi.clearAllMocks();
     settingsStore.reset();
     progressStore.clearSnapshot();
+    reviewBannerStore.reset();
     sessionStorage.clear();
     if (window.location.hash) window.location.hash = "";
     (window as unknown as Record<string, unknown>).__DUPESIFT_WEB__ = true;
@@ -1115,5 +1117,34 @@ describe("Options page log level persistence & filter status", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("AG-9: resets reviewBannerStore after library reset succeeds", async () => {
+    reviewBannerStore.save({
+      detail: "deleted 2 files",
+      visible: true,
+      ok: true,
+      deleteBatchIds: [42],
+      reviewUndo: null,
+    });
+    const wire = makeWireSettings();
+    mocks.invokeSafe.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_settings") return wire;
+      return [];
+    });
+
+    render(Page);
+    await fireEvent.click(await screen.findByRole("button", { name: t("options.reset_library") }));
+    const dialog = await screen.findByRole("dialog");
+    const ack = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await fireEvent.click(ack);
+    const confirmBtn = Array.from(dialog.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === t("options.reset_library"),
+    )!;
+    await fireEvent.click(confirmBtn);
+
+    await waitFor(() => expect(mocks.runCommand).toHaveBeenCalledWith("reset"));
+    await waitFor(() => expect(reviewBannerStore.get().visible).toBe(false));
+    expect(reviewBannerStore.get().deleteBatchIds).toEqual([]);
   });
 });

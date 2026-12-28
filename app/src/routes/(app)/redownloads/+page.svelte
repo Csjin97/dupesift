@@ -563,7 +563,7 @@
       {#if dialogError}<p class="dialog__error" role="alert" data-testid="redownload-dialog-error">{dialogError}</p>{/if}
       <div class="dlg__actions">
         <button type="button" class="btn btn--outline" data-initial-focus disabled={deleting} onclick={() => { if (!deleting) { confirmOpen = false; pending = null; dialogError = ""; } }}>{t("common.cancel")}</button>
-        <button type="button" class="btn {permanent ? 'btn--danger' : 'btn--primary'}" data-testid="redownload-confirm" disabled={deleting || (permanent && !acknowledged)} onclick={() => void confirmDelete()}>
+        <button type="button" class="btn {permanent ? 'btn--danger' : 'btn--primary'}" data-testid="redownload-confirm" disabled={deleting || (permanent && !acknowledged)} aria-busy={deleting} onclick={() => void confirmDelete()}>
           {permanent ? t("redownloads.chk_permanent") : t("delete_dialog.btn_trash")}
         </button>
       </div>

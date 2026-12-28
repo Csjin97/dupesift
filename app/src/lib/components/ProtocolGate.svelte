@@ -38,16 +38,26 @@
     use:focusTrap
   >
     <div class="gate__panel">
-      <h2 id="protocol-gate-title" class="gate__title">{t("gates.protocol_mismatch_title")}</h2>
-      <p id="protocol-gate-body" class="gate__body">
-        {t("gates.protocol_mismatch_p1")} <strong>v{mismatch.protocolVersion}</strong>, {t("gates.protocol_mismatch_p2")}
-        <strong>v{EXPECTED_PROTOCOL_VERSION}</strong>{t("gates.protocol_mismatch_p3")}
+      {#if mismatch.foreignProduct !== undefined}
+        <h2 id="protocol-gate-title" class="gate__title">{t("gates.foreign_product_title")}</h2>
+        <p id="protocol-gate-body" class="gate__body">
+          {t("gates.foreign_product_body", { product: mismatch.foreignProduct })}
+        </p>
+        <p class="gate__hint">
+          {t("gates.foreign_product_hint")}
+        </p>
+      {:else}
+        <h2 id="protocol-gate-title" class="gate__title">{t("gates.protocol_mismatch_title")}</h2>
+        <p id="protocol-gate-body" class="gate__body">
+          {t("gates.protocol_mismatch_p1")} <strong>v{mismatch.protocolVersion}</strong>, {t("gates.protocol_mismatch_p2")}
+          <strong>v{EXPECTED_PROTOCOL_VERSION}</strong>{t("gates.protocol_mismatch_p3")}
 
-      </p>
-      <p class="gate__hint">
-        {t("gates.protocol_mismatch_hint")}
+        </p>
+        <p class="gate__hint">
+          {t("gates.protocol_mismatch_hint")}
 
-      </p>
+        </p>
+      {/if}
     </div>
   </dialog>
 {/if}

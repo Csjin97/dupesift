@@ -63,10 +63,12 @@ def stage_model(
         raise FileNotFoundError(f"ONNX model not found: {model_path}")
 
     runner = OnnxRunner(model_path, "cpu")
+    # The runtime binds tensors by the manifest's input/output names, so any
+    # non-empty graph names are valid; only the shapes are part of the contract.
     if (
-        runner.input_name != "input"
+        not runner.input_name
         or len(runner.input_shape) != 4
-        or runner.output_name != "output"
+        or not runner.output_name
         or len(runner.output_shape) != 2
         or runner.output_shape[-1] != EMBEDDING_DIMS
     ):

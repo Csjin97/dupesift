@@ -16,6 +16,23 @@ const MAX_BUSY_RETRIES_AFTER_ESCALATION: u32 = 5;
 const DB_LOCK_BACKOFF: std::time::Duration = std::time::Duration::from_millis(250);
 /// 포기한 패스를 다시 낼 때까지 기다리는 시간. 새 인덱싱이 없어도 남은 regroup을 처리한다.
 const GAVE_UP_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
+/// 오류로 끝난 패스를 다시 낼 때까지 기다리는 시간. 원인(디스크 가득 참 등)이 풀릴 여유를 둔다.
+const FAILED_PASS_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
+const MATCHING_PANICKED: &str = "matching worker panicked";
+
+/// 다시 내도 풀리지 않는 패스 오류: panic(코드 결함)과 DB 손상·다른 제품의 DB. 이때만 실행기를
+/// 실패로 둔다. 그 밖의 오류는 매칭 한 패스의 실패일 뿐 인덱싱까지 멈출 이유가 아니다.
+fn is_fatal_matching_error(err: &Error) -> bool {
+    match err {
+        Error::ForeignDatabase => true,
+        Error::Database(message) => {
+            message.contains(MATCHING_PANICKED)
+                || message.contains("malformed")
+                || message.contains("not a database")
+        }
+        _ => false,
+    }
+}
 
 struct Job {
     processed: usize,
@@ -228,6 +245,15 @@ impl MatchingExecutor {
                     self.retry_at = Some(std::time::Instant::now() + GAVE_UP_RETRY_DELAY);
                     return Ok(());
                 }
+                // 작업 오류(디스크 가득 참·I/O 등)는 실행 루프와 엔진을 멈추지 않고 잠시 뒤 다시 낸다.
+                if let Err(ref err) = result
+                    && !is_fatal_matching_error(err)
+                {
+                    tracing::warn!(error = %err, "matching pass failed; retrying later");
+                    self.retry_at = Some(std::time::Instant::now() + FAILED_PASS_RETRY_DELAY);
+                    self.control.matching_active.store(false, Ordering::Release);
+                    return Ok(());
+                }
                 if let Err(ref err) = result {
                     self.state = ExecutorState::Failed;
                     self.last_error = Some(err.to_string());
@@ -331,7 +357,7 @@ fn run_matching_job(
                 None => run(),
             }
         }))
-        .unwrap_or_else(|_| Err(Error::Database("matching worker panicked".into())));
+        .unwrap_or_else(|_| Err(Error::Database(MATCHING_PANICKED.into())));
         if let Err(Error::Busy(reason)) = &result {
             generation_conflicts += u32::from(matches!(reason, BusyKind::MatchingSnapshotChanged));
             if shutdown.is_triggered() {
@@ -681,6 +707,81 @@ mod tests {
         matcher.retry_at = Some(std::time::Instant::now());
         assert!(matcher.take_due_retry(), "때가 되면 한 번 재시도한다");
         assert!(!matcher.take_due_retry(), "재시도 표시는 한 번만 쓴다");
+    }
+
+    /// 처음 패스만 주어진 오류로 끝나는 매처.
+    struct FailFirstPassMatcher {
+        error: std::sync::Mutex<Option<Error>>,
+        attempts: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl TaskHandler for FailFirstPassMatcher {
+        fn handle(&mut self, _: &dupesift_db::repo::Task) -> Result<()> {
+            unreachable!()
+        }
+        fn after_burst_chunk(&mut self, _: usize, _: bool) -> Result<()> {
+            self.attempts.fetch_add(1, Ordering::SeqCst);
+            self.error.lock().unwrap().take().map_or(Ok(()), Err)
+        }
+    }
+
+    fn spawn_failing_first(
+        error: Error,
+    ) -> (MatchingExecutor, Arc<std::sync::atomic::AtomicUsize>) {
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let matcher = MatchingExecutor::spawn(
+            Box::new(FailFirstPassMatcher {
+                error: std::sync::Mutex::new(Some(error)),
+                attempts: Arc::clone(&attempts),
+            }),
+            Arc::new(ThrottleControl::default()),
+            ShutdownToken::new(),
+        )
+        .unwrap();
+        (matcher, attempts)
+    }
+
+    /// 매칭 패스의 일반 오류(예: 디스크 가득 참)가 실행기를 영구 실패로 만들어 실행 루프와 엔진까지
+    /// 멈추던 문제. 실패로 두지 않고 재시도 시각을 남겨 다음 패스로 이어간다.
+    #[test]
+    fn a_failed_pass_is_retried_instead_of_failing_the_executor() {
+        let (mut matcher, attempts) =
+            spawn_failing_first(Error::Database("database or disk is full".into()));
+        let settings = crate::ThrottleControl::default().matching_settings();
+        matcher.submit(1, false, settings).unwrap();
+        run_until_idle(&mut matcher, Duration::from_secs(10));
+        assert!(!matcher.status().is_failed());
+        assert!(
+            matcher.retry_at.is_some(),
+            "the failed pass is retried later"
+        );
+
+        matcher.retry_at = Some(std::time::Instant::now());
+        assert!(matcher.take_due_retry());
+        matcher.submit(1, false, settings).unwrap();
+        run_until_idle(&mut matcher, Duration::from_secs(10));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert!(!matcher.status().is_failed());
+        assert!(matcher.retry_at.is_none());
+    }
+
+    #[test]
+    fn a_corrupt_database_still_fails_the_executor() {
+        let (mut matcher, _) =
+            spawn_failing_first(Error::Database("database disk image is malformed".into()));
+        matcher
+            .submit(
+                1,
+                false,
+                crate::ThrottleControl::default().matching_settings(),
+            )
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while matcher.is_busy() {
+            let _ = matcher.collect();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matcher.status().is_failed());
     }
 
     #[test]

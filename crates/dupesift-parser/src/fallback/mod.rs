@@ -30,6 +30,7 @@ pub use timeout::{
     RENDER_TIMEOUT_SECS, TIMEOUT_TOKEN, file_execution_budget, hide_console_window,
     run_with_timeout, run_with_timeout_cancellable, run_with_timeout_cancellable_fn,
     set_ffmpeg_child_spawned_observer, set_file_execution_budget, spawn_fallback_child,
+    wait_child_without_holding_lock,
 };
 pub use uniform_stream::hw_decode_args;
 
@@ -73,6 +74,13 @@ impl StderrTail {
             out.push_str(line);
         }
         out
+    }
+
+    /// [`Self::join`] with the input path replaced by `<input>`: FFmpeg error lines name the
+    /// file, and this text goes to logs and stored errors.
+    #[must_use]
+    pub fn join_scrubbed(&self, input: &std::path::Path) -> String {
+        decode::scrub_input_path(&self.join(), input)
     }
 }
 
@@ -143,5 +151,19 @@ mod tests {
         zero.push("ignored".to_owned());
         assert!(zero.lines.is_empty());
         assert_eq!(zero.join(), "");
+    }
+
+    #[test]
+    fn stderr_tail_scrubbed_join_hides_the_input_path() {
+        let input = std::path::Path::new("/synthetic/library/secret-title.mkv");
+        let mut tail = StderrTail::new(StderrTail::DEFAULT_LIMIT);
+        tail.push(format!("Error opening input file {}.", input.display()));
+        tail.push("Error opening input files: Invalid data found".to_owned());
+        let text = tail.join_scrubbed(input);
+        assert!(!text.contains("secret-title"), "{text}");
+        assert!(
+            text.contains("<input>") && text.contains("Invalid data found"),
+            "{text}"
+        );
     }
 }

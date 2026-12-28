@@ -13,6 +13,7 @@
   import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
   import { progressStore } from "#lib/stores/progressStore.svelte.ts";
   import { errorStore } from "#lib/stores/errorStore.svelte.ts";
+  import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
   import { formatNumber } from "#lib/model/format.ts";
   import { t } from "#lib/i18n/index.ts";
 
@@ -89,7 +90,12 @@
       await tick();
     }
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("dupesift:open-policy-cleanup"));
+      const notHandled = window.dispatchEvent(
+        new CustomEvent("dupesift:open-policy-cleanup", { cancelable: true }),
+      );
+      if (notHandled) {
+        reviewBannerStore.requestPolicyCleanup();
+      }
     }
   }
 
@@ -455,7 +461,7 @@
     border: 0;
     background: transparent;
     color: var(--color-ink);
-    font-size: var(--type-body-md-size);
+    font-size: var(--control-font-size);
     line-height: 1.4;
     padding: 4px 0;
   }
@@ -565,10 +571,10 @@
     font-size: var(--type-caption-size);
   }
   .cmd-palette__count {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
   }
-  @media (pointer: coarse) {
+  @media (pointer: coarse), (max-width: 720px) {
     .cmd-palette__item {
       min-height: 44px;
     }

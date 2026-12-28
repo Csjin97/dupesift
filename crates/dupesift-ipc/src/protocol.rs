@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const PROTOCOL_VERSION: u32 = 73;
+pub const PROTOCOL_VERSION: u32 = 74;
 
 /// Product identifier in the handshake, so a client never talks to another program on the port.
 pub const PRODUCT_ID: &str = "dupesift";
@@ -818,12 +818,74 @@ pub struct ComparisonFrameSide {
     pub thumbnail_revision: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparisonSegment {
+    pub left_start_ms: u64,
+    pub left_end_ms: u64,
+    pub right_start_ms: u64,
+    pub right_end_ms: u64,
+    pub matched_scenes: u32,
+    pub total_scenes: u32,
+    #[serde(default)]
+    pub intro_outro: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PictureMatchSource {
+    Phash,
+    Learned,
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioMatchStatus {
+    Confirmed,
+    Mismatch,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AlignmentContinuity {
+    Continuous,
+    Fragmented,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparisonEvidenceSummary {
+    pub picture_source: PictureMatchSource,
+    pub matched_scenes: u32,
+    pub total_scenes: u32,
+    pub audio_status: AudioMatchStatus,
+    #[serde(default)]
+    pub audio_similarity_x1000: Option<u32>,
+    pub continuity: AlignmentContinuity,
+    pub max_gap_ms: u64,
+    pub static_background_caution: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ComparisonSceneSample {
+    pub left_timestamp_ms: u64,
+    pub right_timestamp_ms: u64,
+    pub left_thumbnail_revision: String,
+    pub right_thumbnail_revision: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComparisonFramePair {
     pub left: ComparisonFrameSide,
     pub right: ComparisonFrameSide,
     pub kind: ComparisonEvidenceKind,
     pub alignment: Option<AlignmentExtent>,
+    #[serde(default)]
+    pub segments: Vec<ComparisonSegment>,
+    pub summary: ComparisonEvidenceSummary,
+    #[serde(default)]
+    pub differing_scenes: Vec<ComparisonSceneSample>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

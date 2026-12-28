@@ -308,14 +308,19 @@ it("disables all folder rescan buttons while any folder rescan is in flight", as
   expect(buttons).toHaveLength(2);
 
   await fireEvent.click(buttons[0]);
-  const allRescanButtons = screen.getAllByRole("button", { name: /재스캔|요청 중/ });
+  const allRescanButtons = screen.getAllByRole("button", { name: "재스캔" });
   expect(allRescanButtons).toHaveLength(2);
   expect(allRescanButtons[0]).toBeDisabled();
+  expect(allRescanButtons[0]).toHaveAttribute("aria-busy", "true");
   expect(allRescanButtons[1]).toBeDisabled();
+  expect(allRescanButtons[1]).toHaveAttribute("aria-busy", "false");
 
   resolveRescan("ok");
   await waitFor(() => {
-    expect(screen.getAllByRole("button", { name: "재스캔" })).toHaveLength(2);
+    const restored = screen.getAllByRole("button", { name: "재스캔" });
+    expect(restored).toHaveLength(2);
+    expect(restored[0]).toHaveAttribute("aria-busy", "false");
+    expect(restored[0]).toBeEnabled();
   });
 });
 

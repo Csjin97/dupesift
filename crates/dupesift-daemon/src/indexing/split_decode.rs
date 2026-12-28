@@ -15,6 +15,7 @@ use dupesift_parser::cancel::{Cancel, ReadPacer};
 use dupesift_parser::fallback::{
     FFMPEG_VIDEO_DECODE_THREADS, FfmpegBinaries, RESET_COLOR_TAGS, ReservedMatrix, StderrTail,
     file_execution_budget, format_seconds, hw_decode_args, log_hardware_decode_device_once,
+    wait_child_without_holding_lock,
 };
 use dupesift_parser::sparse::GrayscaleFrame;
 
@@ -438,36 +439,6 @@ impl Drop for ScopeCleanupGuard<'_> {
                 .unwrap_or_else(PoisonError::into_inner)
                 .kill();
         }
-    }
-}
-
-/// Waits for `child` to exit without holding its mutex across blocking waits so the watchdog
-/// cancel thread can acquire the lock and kill a child that hangs after closing stdout.
-fn wait_child_without_holding_lock(
-    child: &Mutex<Child>,
-    cancel: Cancel<'_>,
-    kill: &dyn Fn(&'static str),
-    poll: Duration,
-    max_wait: Duration,
-) -> std::io::Result<std::process::ExitStatus> {
-    let wait_started = Instant::now();
-    let poll = poll.max(Duration::from_millis(1));
-    let mut kill_sent = false;
-    loop {
-        let exited = child
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .try_wait()?;
-        if let Some(status) = exited {
-            return Ok(status);
-        }
-        if cancel.fired() {
-            kill("cancelled");
-        } else if !kill_sent && wait_started.elapsed() > max_wait {
-            kill_sent = true;
-            kill("stalled");
-        }
-        std::thread::sleep(poll);
     }
 }
 
@@ -1380,7 +1351,10 @@ where
             .map_err(|e| AttemptError::Fatal(Error::Io(e)))?
             .success();
         if !exit_ok && emitted_gray == 0 {
-            let tail_text = tail.lock().unwrap_or_else(PoisonError::into_inner).join();
+            let tail_text = tail
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .join_scrubbed(path);
             let aud_text = audio_stderr.lock().unwrap_or_else(PoisonError::into_inner);
             let no_stream = aud_text.contains("matches no streams")
                 || tail_text.contains("matches no streams")
@@ -1412,7 +1386,10 @@ where
                     LearnedBranchOutcome::FileFailed { model_id, error }
                 }
                 LearnedBranchOutcome::Done { .. } => {
-                    let tail_text = tail.lock().unwrap_or_else(PoisonError::into_inner).join();
+                    let tail_text = tail
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .join_scrubbed(path);
                     let detail = if tail_text.is_empty() {
                         format!(
                             "split-noref FFmpeg exited non-zero after {emitted_gray} gray frames"

@@ -223,4 +223,54 @@ describe("ErrorToast", () => {
       vi.useRealTimers();
     }
   });
+
+  it("AG-11: re-promotes an already open popover toast stack when a new toast arrives without re-promoting on dismiss", async () => {
+    let popoverOpen = false;
+    const calls: string[] = [];
+    const showPopover = vi.fn(() => {
+      calls.push("show");
+      popoverOpen = true;
+    });
+    const hidePopover = vi.fn(() => {
+      calls.push("hide");
+      popoverOpen = false;
+    });
+    Object.defineProperty(HTMLElement.prototype, "showPopover", {
+      value: showPopover,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(HTMLElement.prototype, "hidePopover", {
+      value: hidePopover,
+      configurable: true,
+      writable: true,
+    });
+    const origMatches = HTMLElement.prototype.matches;
+    const matchesSpy = vi.spyOn(HTMLElement.prototype, "matches").mockImplementation(function (
+      this: HTMLElement,
+      selector: string,
+    ) {
+      if (selector === ":popover-open") return popoverOpen;
+      return origMatches.call(this, selector);
+    });
+    try {
+      errorStore.reportError(new Error("첫 번째 오류"));
+      render(ErrorToast);
+      expect(calls).toEqual(["show"]);
+
+      // A new error arrives while the popover is already open (e.g. after a modal dialog opened)
+      errorStore.reportError(new Error("두 번째 오류"));
+      await Promise.resolve();
+      expect(calls).toEqual(["show", "hide", "show"]);
+
+      // Dismissing one toast while another remains must not hide/re-show the popover
+      const [firstDismiss] = screen.getAllByLabelText("오류 알림 닫기");
+      await fireEvent.click(firstDismiss);
+      expect(calls).toEqual(["show", "hide", "show"]);
+    } finally {
+      matchesSpy.mockRestore();
+      delete (HTMLElement.prototype as { showPopover?: unknown }).showPopover;
+      delete (HTMLElement.prototype as { hidePopover?: unknown }).hidePopover;
+    }
+  });
 });

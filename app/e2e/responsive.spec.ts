@@ -197,6 +197,28 @@ async function mockResponsiveRpc(page: Page): Promise<void> {
           right: { file_id: 2, timestamp_ms: 7000, thumbnail_revision: "syn-right" },
           kind: "learned_alignment",
           alignment: { left_end_ms: 5000, right_end_ms: 10000, matched_scenes: 3, clip_scenes: 4 },
+          segments: [
+            {
+              left_start_ms: 2000,
+              left_end_ms: 5000,
+              right_start_ms: 7000,
+              right_end_ms: 10000,
+              matched_scenes: 3,
+              total_scenes: 4,
+              intro_outro: false,
+            },
+          ],
+          summary: {
+            picture_source: "learned",
+            matched_scenes: 3,
+            total_scenes: 4,
+            audio_status: "confirmed",
+            audio_similarity_x1000: 890,
+            continuity: "continuous",
+            max_gap_ms: 0,
+            static_background_caution: false,
+          },
+          differing_scenes: [],
         };
         break;
       case "folder_stats": body = folders; break;
@@ -902,5 +924,91 @@ test.describe("mobile bottom navigation bar (<= 720px)", () => {
       return { toastBottom: toastRect.bottom, navTop: navRect.top };
     });
     expect(toastCheck.toastBottom, "toast must stay above the mobile bottom bar").toBeLessThanOrEqual(toastCheck.navTop + 1);
+  });
+
+  test("AG-3, AG-5, AG-6, AG-11: phone touch targets >=44px, CommandPalette input >=16px, cross-route policy cleanup, and toast re-promotion above modal", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockResponsiveRpc(page);
+    await page.goto("/dashboard");
+    await expect(page.locator("h1.page-title")).toBeVisible();
+
+    // AG-5 & AG-6: open CommandPalette on phone (fine pointer) and verify input font-size >= 16px and controls >= 44px
+    await page.getByTestId("command-palette-trigger").click();
+    const palette = page.getByTestId("command-palette");
+    await expect(palette).toBeVisible();
+
+    const paletteMetrics = await page.evaluate(() => {
+      const input = document.querySelector('[data-testid="command-palette-input"]') as HTMLElement;
+      const item = document.querySelector('[data-testid="cmd-item-action-policy-cleanup"]') as HTMLElement;
+      const navLink = document.querySelector('nav.sidebar__nav a') as HTMLElement;
+      return {
+        inputFontSize: parseFloat(getComputedStyle(input).fontSize),
+        itemHeight: item.getBoundingClientRect().height,
+        navHeight: navLink.getBoundingClientRect().height,
+      };
+    });
+    expect(paletteMetrics.inputFontSize, "CommandPalette input font-size must be >= 16px on phone").toBeGreaterThanOrEqual(16);
+    expect(paletteMetrics.itemHeight, "CommandPalette item must be >= 44px on phone").toBeGreaterThanOrEqual(44);
+    expect(paletteMetrics.navHeight, "Bottom nav link must be >= 44px on phone").toBeGreaterThanOrEqual(44);
+
+    // AG-3: trigger policy cleanup from /dashboard -> navigates to / and opens BulkDeleteDialog after clusters load
+    await page.getByTestId("cmd-item-action-policy-cleanup").click();
+    await expect(page).toHaveURL(/\/$/);
+    const bulkDialog = page.locator("dialog.dlg__content[open]");
+    await expect(bulkDialog).toBeVisible();
+    await expect(bulkDialog.getByTestId("bulk-policy-select")).toBeVisible();
+
+    const policySelectHeight = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="bulk-policy-select"]') as HTMLElement;
+      return el.getBoundingClientRect().height;
+    });
+    expect(policySelectHeight, "Policy select must be >= 44px on phone").toBeGreaterThanOrEqual(44);
+
+    await page.keyboard.press("Escape");
+    await expect(bulkDialog).toHaveCount(0);
+
+    // AG-11: toast already open -> open modal dialog -> dispatch new error -> toast re-promotes above modal
+    await page.evaluate(() => {
+      window.dispatchEvent(new ErrorEvent("error", { message: "first synthetic error" }));
+    });
+    await expect(page.getByTestId("error-toast").first()).toBeVisible();
+
+    await page.getByTestId("open-policy-bulk-cleanup").click();
+    await expect(bulkDialog).toBeVisible();
+
+    await page.evaluate(() => {
+      const stack = document.querySelector(".toast-stack") as HTMLElement | null;
+      (window as unknown as { __toastRePromoted?: string[] }).__toastRePromoted = [];
+      stack?.addEventListener("beforetoggle", (ev) => {
+        const te = ev as ToggleEvent;
+        (window as unknown as { __toastRePromoted?: string[] }).__toastRePromoted?.push(
+          `${te.oldState}->${te.newState}`,
+        );
+      });
+      window.dispatchEvent(new ErrorEvent("error", { message: "second synthetic error above modal" }));
+    });
+    const secondToast = page.getByTestId("error-toast").filter({ hasText: "second synthetic error above modal" });
+    await expect(secondToast).toBeVisible();
+
+    const toastState = await page.evaluate(() => {
+      const stack = document.querySelector(".toast-stack") as HTMLElement | null;
+      const toasts = document.querySelectorAll<HTMLElement>('[data-testid="error-toast"]');
+      const last = toasts[toasts.length - 1];
+      const r = last.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return {
+        popoverOpen: stack?.matches(":popover-open") ?? false,
+        transitions: (window as unknown as { __toastRePromoted?: string[] }).__toastRePromoted ?? [],
+        hitTag: hit?.tagName ?? null,
+        hitClass: hit?.className ?? null,
+        inStack: hit !== null && stack !== null && stack.contains(hit),
+        rect: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+      };
+    });
+    expect(toastState.popoverOpen, `toast popover must remain open: ${JSON.stringify(toastState)}`).toBe(true);
+    expect(
+      toastState.transitions,
+      `toast stack must hide and re-show popover to re-promote above modal: ${JSON.stringify(toastState)}`,
+    ).toEqual(["open->closed", "closed->open"]);
   });
 });

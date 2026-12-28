@@ -31,6 +31,7 @@ pub struct SimilarityEdge {
 pub struct DirectPairRelation {
     pub trust_level: TrustLevel,
     pub non_transitive: bool,
+    pub intro_outro: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,7 +312,7 @@ impl<'a> SimilarityEdgesRepo<'a> {
         let mut stmt = self
             .conn
             .prepare_cached(
-                "SELECT g.trust_level, g.non_transitive \
+                "SELECT g.trust_level, g.non_transitive, e.intro_outro \
                  FROM duplicate_group_members ma \
                  INNER JOIN duplicate_group_members mb ON mb.group_id = ma.group_id \
                  INNER JOIN duplicate_groups g ON g.id = ma.group_id \
@@ -326,16 +327,21 @@ impl<'a> SimilarityEdgesRepo<'a> {
         let rows = stmt
             .query_map(params![lo.0, hi.0], |row| {
                 let trust_text: String = row.get(0)?;
-                Ok((trust_text, row.get::<_, i64>(1)? != 0))
+                Ok((
+                    trust_text,
+                    row.get::<_, i64>(1)? != 0,
+                    row.get::<_, i64>(2)? != 0,
+                ))
             })
             .map_err(map_err)?
             .collect::<rusqlite::Result<Vec<_>>>()
             .map_err(map_err)?;
         rows.into_iter()
-            .map(|(trust_text, non_transitive)| {
+            .map(|(trust_text, non_transitive, intro_outro)| {
                 Ok(DirectPairRelation {
                     trust_level: TrustLevel::from_text(&trust_text)?,
                     non_transitive,
+                    intro_outro,
                 })
             })
             .collect()

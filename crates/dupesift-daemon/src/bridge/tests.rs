@@ -898,6 +898,32 @@ fn adding_a_folder_after_stop_starts_scanning_and_indexing() {
     shutdown.trigger();
 }
 
+/// 탐색 요청의 시작·재개가 실행 제어 명령 잠금 밖에서 돌아, 진행 중인 정지가 탐색기를 멈춘 뒤에
+/// 다시 재개할 수 있었다. 명령이 진행 중이면 그 결과를 따른다.
+#[test]
+fn scan_request_leaves_the_run_to_an_in_progress_run_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scan.db");
+    let db = Arc::new(Mutex::new(dupesift_db::open_file(&path).unwrap()));
+    let (handler, controller, shutdown) = scan_request_handler(&db, &path);
+    controller.start_all();
+    handler.handle(Request::Action(Action::StopAll));
+    controller.finish_stop();
+    let executor = handler.scan_executor.as_ref().unwrap();
+    assert!(executor.is_paused());
+
+    let command = controller.command_guard().expect("simulated run command");
+    handler.start_for_scan_request();
+    assert!(!controller.is_running());
+    assert!(executor.is_paused(), "must not resume under a run command");
+    drop(command);
+
+    handler.start_for_scan_request();
+    assert!(controller.is_running());
+    assert!(!executor.is_paused());
+    shutdown.trigger();
+}
+
 #[test]
 fn removing_a_folder_drops_its_scan_statistics() {
     let dir = tempfile::tempdir().unwrap();
@@ -1094,6 +1120,41 @@ fn reset_timeout_restores_indexing_enabled_and_run_state() {
         control2.indexing_enabled(),
         "indexing_enabled must be restored after drain timeout without RunController"
     );
+}
+
+/// The index and folders were wiped, but a thumbnail cache that could not be cleared turned
+/// the reply into an error, so the UI skipped its post-reset refresh and kept stale folders.
+#[test]
+fn reset_succeeds_when_only_the_thumbnail_cache_cannot_be_cleared() {
+    use crate::{RunController, ThrottleControl};
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    // A cache root that is a file makes clearing fail.
+    let cache_root = dir.path().join("thumbs");
+    std::fs::write(&cache_root, b"not a directory").unwrap();
+    let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
+    let control = Arc::new(ThrottleControl::default());
+    let controller = Arc::new(RunController::new_idle(Arc::clone(&control)));
+    controller.start_all();
+    let handler = DaemonRequestHandler::new(
+        Arc::clone(&db),
+        ShutdownToken::new(),
+        "scan".into(),
+        Arc::new(crate::delete::OsFileRemover),
+    )
+    .with_throttle_control(Arc::clone(&control))
+    .with_run_controller(Arc::clone(&controller))
+    .with_thumbnails(Arc::new(crate::thumbnails::ThumbnailProvider::new(
+        cache_root, None,
+    )));
+
+    let Reply(response) = handler.reset_all_with_timeout(Duration::from_secs(1));
+    assert!(
+        matches!(response, Response::Action(ref r) if r.accepted && r.code.as_deref() == Some("RESET_COMPLETED")),
+        "{response:?}"
+    );
+    assert_eq!(controller.state(), dupesift_ipc::protocol::RunState::Idle);
 }
 
 #[test]
@@ -2919,6 +2980,23 @@ fn comparison_evidence_returns_actual_partial_matched_scene_not_span_start() {
     assert_eq!(pair.kind, ComparisonEvidenceKind::SceneMatch);
     assert!(!pair.left.thumbnail_revision.is_empty());
     assert!(!pair.right.thumbnail_revision.is_empty());
+    assert!(!pair.segments.is_empty());
+    assert_eq!(pair.segments[0].left_start_ms, 2000);
+    assert_eq!(pair.segments[0].right_start_ms, 7000);
+    assert_eq!(
+        pair.summary.picture_source,
+        dupesift_ipc::PictureMatchSource::Phash
+    );
+    assert_eq!(
+        pair.summary.audio_status,
+        dupesift_ipc::AudioMatchStatus::Unavailable
+    );
+    assert_eq!(
+        pair.summary.continuity,
+        dupesift_ipc::AlignmentContinuity::Continuous
+    );
+    assert!(!pair.summary.static_background_caution);
+    assert!(pair.differing_scenes.is_empty());
 
     let Reply(Response::ComparisonEvidence(Some(swapped))) =
         handler.handle(Request::ComparisonEvidence {
@@ -3538,4 +3616,209 @@ fn delete_from_bridge_near_group_regroups_remaining_pair_on_incremental_rematch(
         "B and C must regroup into one cluster: {after:?}"
     );
     assert_eq!(after[0].member_ids(), vec![b, c]);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn comparison_evidence_learned_embeddings_and_audio_caution_gate() {
+    use dupesift_db::repo::{
+        FingerprintSignals, FingerprintSignalsRepo, LearnedEmbedding, LearnedEmbeddingsRepo,
+        SimilarityEdge, SourceVersion,
+    };
+    use dupesift_matcher::audio::{AudioFingerprint, word_ms};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db = dupesift_db::open_in_memory().expect("open db");
+    crate::settings::save(&db, &DaemonSettings::default()).expect("save settings");
+
+    let (l1, _) = insert_real_temp_file(&db, dir.path(), "learned_a.mp4", b"learned-a", None);
+    let (l2, _) = insert_real_temp_file(&db, dir.path(), "learned_b.mp4", b"learned-b", None);
+    for id in [l1, l2] {
+        db.conn()
+            .execute("UPDATE files SET duration_ms = 25000 WHERE id = ?1", [id.0])
+            .expect("set duration");
+    }
+
+    let groups = DuplicateGroupsRepo::new(db.conn());
+    db.conn()
+        .execute(
+            "INSERT INTO duplicate_groups (trust_level, created_at, updated_at, origin) \
+             VALUES ('VERY_LIKELY', 100, 100, 'learned')",
+            [],
+        )
+        .expect("insert learned group");
+    let learned_gid = db.conn().last_insert_rowid();
+    groups.add_member(learned_gid, l1).expect("add l1");
+    groups.add_member(learned_gid, l2).expect("add l2");
+    SimilarityEdgesRepo::new(db.conn())
+        .insert(&SimilarityEdge {
+            group_id: learned_gid,
+            file_a: l1,
+            file_b: l2,
+            score_x1000: 910,
+            partial_span: None,
+            intro_outro: false,
+        })
+        .expect("insert learned edge");
+    db.conn()
+        .execute(
+            "INSERT INTO learned_relations(\
+                file_a, file_b, version, matched, clip_file, \
+                clip_start_ms, clip_end_ms, source_start_ms, source_end_ms, \
+                matched_scenes, clip_scenes, veto_hit, created_at\
+            ) VALUES (?1, ?2, 'test', 1, ?1, 0, 24000, 0, 24000, 24, 25, 0, 100)",
+            [l1.0, l2.0],
+        )
+        .expect("insert learned relation");
+
+    let db = Arc::new(Mutex::new(db));
+    let handler = DaemonRequestHandler::new(
+        Arc::clone(&db),
+        ShutdownToken::new(),
+        "scan".to_owned(),
+        Arc::new(crate::delete::OsFileRemover),
+    );
+    let model_id = handler.throttle_control.precise_model_id();
+
+    // 25 static-background 2-dim int8 embeddings with one differing scene at t = 12s.
+    let mut left_blob = Vec::with_capacity(50);
+    let mut right_blob = Vec::with_capacity(50);
+    for i in 0..25usize {
+        left_blob.extend_from_slice(&[127u8, 0u8]);
+        if i == 12 {
+            right_blob.extend_from_slice(&[0u8, 127u8]);
+        } else {
+            right_blob.extend_from_slice(&[127u8, 0u8]);
+        }
+    }
+    let make_audio = |seed: u64| -> Vec<u8> {
+        let mut state = seed | 1;
+        let words: Vec<u32> = (0..64)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                u32::try_from(state & u64::from(u32::MAX)).unwrap()
+            })
+            .collect();
+        let fp = AudioFingerprint {
+            duration_ms: word_ms(words.len().saturating_sub(1)) + 124,
+            valid: vec![true; words.len()],
+            words,
+        };
+        let encoded = fp.encode();
+        assert!(
+            AudioFingerprint::decode(&encoded).is_some(),
+            "synthetic audio blob must decode"
+        );
+        encoded
+    };
+    let audio_a = make_audio(101);
+    let audio_b = make_audio(202);
+
+    {
+        let guard = db.lock().expect("lock db");
+        let files_repo = FilesRepo::new(guard.conn());
+        let emb_repo = LearnedEmbeddingsRepo::new(guard.conn());
+        let sig_repo = FingerprintSignalsRepo::new(guard.conn());
+        for (fid, blob, audio) in [(l1, left_blob, audio_a.clone()), (l2, right_blob, audio_b)] {
+            let rec = files_repo.get(fid).expect("get file").expect("file exists");
+            assert!(
+                emb_repo
+                    .store_done(
+                        &LearnedEmbedding {
+                            file_id: fid,
+                            model_id: model_id.clone(),
+                            content_hash: None,
+                            sample_count: 25,
+                            dims: 2,
+                            scale: 1.0 / 127.0,
+                            blob,
+                            reused: 0,
+                            phashes: None,
+                        },
+                        SourceVersion {
+                            size_bytes: rec.size_bytes,
+                            mtime_ns: rec.mtime_ns,
+                        },
+                        100,
+                    )
+                    .expect("store embedding")
+            );
+            sig_repo
+                .upsert(&FingerprintSignals {
+                    file_id: fid,
+                    edge_hash: 0,
+                    center_crop_phash: 0,
+                    audio_fingerprint: Some(audio),
+                })
+                .expect("save audio");
+        }
+    }
+
+    // 1) Mismatched audio on static learned pair -> caution true, full 25s segment, differing scene at 12s.
+    let Reply(Response::ComparisonEvidence(Some(mismatch))) =
+        handler.handle(Request::ComparisonEvidence {
+            left_file_id: l1.0,
+            right_file_id: l2.0,
+        })
+    else {
+        panic!("expected learned evidence");
+    };
+    assert_eq!(
+        mismatch.kind,
+        dupesift_ipc::ComparisonEvidenceKind::LearnedAlignment
+    );
+    assert_eq!(
+        mismatch.summary.picture_source,
+        dupesift_ipc::PictureMatchSource::Learned
+    );
+    assert_eq!(
+        mismatch.summary.audio_status,
+        dupesift_ipc::AudioMatchStatus::Mismatch
+    );
+    assert!(mismatch.summary.static_background_caution);
+    assert_eq!(mismatch.segments.len(), 1);
+    assert_eq!(mismatch.segments[0].left_start_ms, 0);
+    assert_eq!(mismatch.segments[0].left_end_ms, 25_000);
+    assert!(
+        mismatch
+            .differing_scenes
+            .iter()
+            .any(|s| s.left_timestamp_ms == 12_000)
+    );
+
+    // 2) Confirmed audio on the same static learned pair -> caution false and differing scenes cleared.
+    {
+        let guard = db.lock().expect("lock db");
+        FingerprintSignalsRepo::new(guard.conn())
+            .upsert(&FingerprintSignals {
+                file_id: l2,
+                edge_hash: 0,
+                center_crop_phash: 0,
+                audio_fingerprint: Some(audio_a),
+            })
+            .expect("update matching audio");
+    }
+    let Reply(Response::ComparisonEvidence(Some(confirmed))) =
+        handler.handle(Request::ComparisonEvidence {
+            left_file_id: l1.0,
+            right_file_id: l2.0,
+        })
+    else {
+        panic!("expected confirmed learned evidence");
+    };
+    assert_eq!(
+        confirmed.summary.audio_status,
+        dupesift_ipc::AudioMatchStatus::Confirmed
+    );
+    assert!(!confirmed.summary.static_background_caution);
+    assert!(confirmed.differing_scenes.is_empty());
+
+    // 3) Pre-cancelled request aborts cleanly with None.
+    let cancelled = std::sync::atomic::AtomicBool::new(true);
+    assert!(matches!(
+        handler.comparison_evidence_cancellable(l1.0, l2.0, &cancelled),
+        Reply(Response::ComparisonEvidence(None))
+    ));
 }

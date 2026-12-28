@@ -126,6 +126,7 @@ impl DaemonRequestHandler {
             scan_executor: Option<&'a crate::ScanExecutor>,
             prev_enabled: bool,
             prev_state: Option<dupesift_ipc::protocol::RunState>,
+            stop_generation: u64,
             armed: bool,
         }
 
@@ -136,7 +137,11 @@ impl DaemonRequestHandler {
                 }
                 if let Some(controller) = self.run_controller {
                     if let Some(prev_state) = self.prev_state {
-                        controller.restore_after_aborted_stop(prev_state, self.prev_enabled);
+                        controller.restore_after_aborted_stop(
+                            prev_state,
+                            self.prev_enabled,
+                            self.stop_generation,
+                        );
                     }
                 } else {
                     self.throttle_control
@@ -158,6 +163,7 @@ impl DaemonRequestHandler {
             scan_executor: self.scan_executor.as_ref(),
             prev_enabled: false,
             prev_state: None,
+            stop_generation: 0,
             armed: false,
         };
 
@@ -191,6 +197,7 @@ impl DaemonRequestHandler {
         rollback.armed = true;
         if let Some(controller) = self.run_controller.as_ref() {
             controller.stop_all();
+            rollback.stop_generation = controller.snapshot().1;
         }
         self.throttle_control.set_indexing_enabled(false);
         if let Some(executor) = self.scan_executor.as_ref() {
@@ -258,16 +265,19 @@ impl DaemonRequestHandler {
         if let Some(controller) = self.run_controller.as_ref() {
             controller.finish_stop();
         }
+        // The index and folders are already gone: a cache that could not be cleared is a warning,
+        // not a failed reset (an error reply made the UI skip its post-reset refresh).
+        let mut detail = "인덱스와 등록된 경로를 모두 초기화했습니다.".to_owned();
         if let Some(thumbnails) = self.thumbnails.as_ref()
             && let Err(err) = thumbnails.clear_cache()
         {
             tracing::warn!(error = %err, "reset-all: failed to clear thumbnail cache");
-            return internal(&err);
+            detail.push_str(" 썸네일 캐시는 지우지 못했습니다.");
         }
 
         Reply::single(Response::Action(ActionResult {
             accepted: true,
-            detail: "인덱스와 등록된 경로를 모두 초기화했습니다.".to_owned(),
+            detail,
             code: Some("RESET_COMPLETED".to_owned()),
             params: ParamMap::new(),
         }))
@@ -552,17 +562,29 @@ impl DaemonRequestHandler {
     /// 그대로 두면 스캔 실행기는 일시정지, 실행 상태는 대기라 아무 일도 일어나지 않는다.
     /// 정지 정리 중이면 끝난 뒤 사용자가 시작해야 하므로 건드리지 않는다.
     pub(super) fn start_for_scan_request(&self) {
+        // 시작과 탐색 재개를 실행 제어 명령(정지·초기화 등)과 같은 잠금 안에서 한다. 그러지 않으면
+        // 정지가 탐색기를 멈춘 뒤에 이 경로가 다시 재개할 수 있다. 이 경로는 DB 잠금 안에서도 불려
+        // 기다리면 교착할 수 있으므로 시도만 하고, 진행 중인 명령이 있으면 그 결과를 따른다.
+        let _command = match self.run_controller.as_ref() {
+            Some(controller) => {
+                let Some(guard) = controller.command_guard() else {
+                    tracing::info!("scan request left the run state to an in-progress run command");
+                    return;
+                };
+                Some(guard)
+            }
+            None => None,
+        };
         if let Some(controller) = self.run_controller.as_ref() {
-            if controller.state() == dupesift_ipc::protocol::RunState::Stopping {
+            let previous = controller.state();
+            if !controller.start_all() {
                 tracing::info!("scan ignored while stopping");
                 return;
             }
-            let previous = controller.state();
             if previous != dupesift_ipc::protocol::RunState::Running {
                 // 폴더 추가·재스캔은 명시적 탐색 요청이라 정지·일시정지를 풀고 시작한다(invariants.md).
                 tracing::info!(?previous, "scan request resumed run");
             }
-            controller.start_all();
         }
         if let Some(executor) = &self.scan_executor {
             executor.resume();

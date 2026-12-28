@@ -274,7 +274,7 @@
     gap: var(--space-xs);
   }
   .timeline__page-range {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
   }
   .timeline__list {
@@ -342,7 +342,7 @@
     flex-shrink: 0;
   }
   .timeline__list-coverage {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     color: var(--color-muted);
     margin-left: auto;

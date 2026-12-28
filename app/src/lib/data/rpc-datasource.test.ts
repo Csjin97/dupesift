@@ -352,6 +352,7 @@ describe("RpcDataSource.fetchThumbnail binary path (BND-01)", () => {
     const ds = new RpcDataSource();
     expect(ds.thumbnailUrl(42, "v1", 0)).toBe("/api/thumbnail/42?rev=v1&timestamp_ms=0");
     expect(ds.thumbnailUrl(42, undefined, 2500)).toBe("/api/thumbnail/42?timestamp_ms=2500");
+    expect(ds.thumbnailUrl(42, "", 2500)).toBe("/api/thumbnail/42?timestamp_ms=2500");
     expect(ds.thumbnailUrl(42, "v1", -1)).toBeNull();
     expect(ds.thumbnailUrl(42, "v1", 1.5)).toBeNull();
     expect(ds.thumbnailUrl(42, "v1", Number.NaN)).toBeNull();

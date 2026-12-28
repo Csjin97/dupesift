@@ -62,9 +62,22 @@ pub fn probe_for_decode(
         Err(err) => return Err(err),
     };
 
-    match fallback::probe_fallback_cancellable(bins, path, cancel) {
+    merge_fallback_probe(
+        native,
+        fallback::probe_fallback_cancellable(bins, path, cancel),
+    )
+}
+
+fn merge_fallback_probe(
+    native: Option<VideoMetadata>,
+    probed: Result<VideoMetadata>,
+) -> Result<VideoMetadata> {
+    match probed {
         Ok(metadata) if !metadata.resolution.is_empty() => Ok(metadata),
         Ok(weak) => Ok(native.filter(|m| !m.resolution.is_empty()).unwrap_or(weak)),
+        // A timed-out or cancelled ffprobe is final: falling back to the weak native metadata
+        // would send the file down the same retry chain and run ffprobe again.
+        Err(err) if !fallback::can_retry_decode(&err) => Err(err),
         Err(err) => native.ok_or_else(|| fallback::mark_fallback_attempted(err)),
     }
 }
@@ -392,4 +405,48 @@ where
     .map_err(fallback::mark_fallback_attempted)?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use dupesift_core::types::{Codec, Resolution};
+
+    use super::*;
+    use crate::probe::ContainerKind;
+
+    fn weak_native() -> VideoMetadata {
+        VideoMetadata {
+            container: ContainerKind::Mkv,
+            codec: Codec::H264,
+            resolution: Resolution::new(640, 360),
+            duration: None,
+            fps_x1000: None,
+            has_b_frames: None,
+            bitrate_bps: None,
+            encoder_tags: None,
+            display_rotation_degrees: None,
+        }
+    }
+
+    /// A timed-out or cancelled ffprobe used to be replaced by the weak native metadata, which
+    /// sent the file through the fallback and retry chain that runs ffprobe again.
+    #[test]
+    fn final_ffprobe_errors_are_not_replaced_by_weak_native_metadata() {
+        let timeout = Error::Decode(format!("ffprobe {} 60s", fallback::TIMEOUT_TOKEN));
+        let merged = merge_fallback_probe(Some(weak_native()), Err(timeout));
+        assert!(
+            matches!(&merged, Err(Error::Decode(m)) if m.contains(fallback::TIMEOUT_TOKEN)),
+            "{merged:?}"
+        );
+        assert!(matches!(
+            merge_fallback_probe(Some(weak_native()), Err(Error::Cancelled)),
+            Err(Error::Cancelled)
+        ));
+        // Other ffprobe failures still keep the native result.
+        assert_eq!(
+            merge_fallback_probe(Some(weak_native()), Err(Error::Decode("bad data".into())))
+                .unwrap(),
+            weak_native()
+        );
+    }
 }
