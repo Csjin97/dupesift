@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { REVIEW_BANNER_STORAGE_KEY, reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invokeSafe, logout, pingDaemon } from "#lib/ipc/rpc.ts";
 import { EXPECTED_PING } from "../../daemon";
@@ -472,4 +473,50 @@ it("CX-N2: 같은 경로를 다시 검사하면 이전 inspected 상태를 지�
   rejectSecondInspect(new Error("network down"));
   await screen.findByRole("alert");
   expect(useBtn).toBeDisabled();
+});
+
+it("selecting a new DB location clears persisted reviewBannerStore from sessionStorage", async () => {
+  reviewBannerStore.save({
+    detail: "old library delete",
+    visible: true,
+    ok: true,
+    deleteBatchIds: [99],
+    reviewUndo: null,
+  });
+  expect(window.sessionStorage.getItem(REVIEW_BANNER_STORAGE_KEY)).not.toBeNull();
+
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url === "/api/bootstrap/state") return Response.json(foreignState("default"));
+    if (url === "/api/bootstrap/db-location/inspect") {
+      return Response.json({
+        path: "/synthetic/other/dupesift.db",
+        code: "db_location.new",
+        params: {},
+        selectable: true,
+      });
+    }
+    if (url === "/api/bootstrap/db-location/select") {
+      return Response.json({
+        path: "/synthetic/other/dupesift.db",
+        code: "db_location.new",
+        params: {},
+        selectable: true,
+      });
+    }
+    return new Response("", { status: 404 });
+  });
+
+  render(Harness);
+  await fireEvent.input(await screen.findByLabelText(/새 라이브러리 위치/), {
+    target: { value: "/synthetic/other" },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "확인" }));
+  const useBtn = screen.getByRole("button", { name: "이 위치 사용" });
+  await waitFor(() => expect(useBtn).toBeEnabled());
+  await fireEvent.click(useBtn);
+
+  await screen.findByText(/\/synthetic\/other\/dupesift\.db/);
+  expect(reviewBannerStore.get().visible).toBe(false);
+  expect(reviewBannerStore.get().deleteBatchIds).toEqual([]);
+  expect(window.sessionStorage.getItem(REVIEW_BANNER_STORAGE_KEY)).toBeNull();
 });

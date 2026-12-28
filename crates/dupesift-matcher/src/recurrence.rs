@@ -69,8 +69,8 @@ fn concordant(a: &LearnedSequence, b: &LearnedSequence, pairs: &[(usize, usize)]
     vx.min(vy) > 0.0025 * n * n && n * xy - sx * sy > 0.90 * (vx * vy).sqrt()
 }
 
-// Chromaprint needs ~2.6 s of context. Ten valid hops fit entirely inside
-// four seconds. Use the same 87.5% agreement as the longer edit check.
+// Compare word positions on the hop grid. Chromaprint's ~2.6 s analysis
+// context can extend past the cut even when all ten positions are inside.
 fn local_sound(a: &AudioFingerprint, b: &AudioFingerprint, i: usize, j: usize) -> bool {
     const WORDS: usize = 10;
     let window = |track: &AudioFingerprint, start: usize| {
@@ -122,13 +122,17 @@ pub fn short_insert(
     let mut found = None;
     for i in 1..n - 4 {
         for j in 1..n - 4 {
-            if !agrees(i, j) || agrees(i - 1, j - 1) || !local_sound(u, v, i, j) {
+            if !agrees(i, j) || agrees(i - 1, j - 1) {
                 continue;
             }
             let len = (0..n - i.max(j))
                 .take_while(|&k| agrees(i + k, j + k))
                 .count();
             if len < 4 || i.max(j) + len == n {
+                continue;
+            }
+            // Ten words span nine hops (~1.11 s), so skip the last second.
+            if !(0..len - 1).any(|k| local_sound(u, v, i + k, j + k)) {
                 continue;
             }
             let (dx, dy) = (x.differences(), y.differences());
@@ -697,6 +701,36 @@ pub fn inset(a: Track<'_>, b: Track<'_>, left: &[u8], right: &[u8]) -> Option<Le
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_insert_accepts_only_audio_inside_the_run_at_the_visual_offset() {
+        let track = |start: usize| {
+            let mut rows = vec![vec![0.; 4]; 10];
+            for k in 0..4 {
+                rows[start + k][k] = 1.;
+            }
+            LearnedSequence::from_f32_rows(&rows, 4)
+        };
+        let (a, b) = (track(3), track(2));
+        let audio = |first: usize| {
+            let mut words = vec![0; 75];
+            let mut valid = vec![false; 75];
+            words[first..first + 10].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+            valid[first..first + 10].fill(true);
+            AudioFingerprint {
+                words,
+                valid,
+                duration_ms: 10000,
+            }
+        };
+        let check = |i, j| short_insert((FileId(1), &a), (FileId(2), &b), &audio(i), &audio(j));
+        // Rounded word indices for the 3s/2s cut and the next second.
+        assert!(check(24, 16).is_some());
+        assert!(check(32, 32).is_none());
+        assert!(check(48, 40).is_none()); // Last frame cannot contain ten words.
+        assert_eq!(check(32, 24).unwrap().alignment.matched_scenes, 4);
+    }
+
     #[test]
     fn gradual_changes_survive_independent_frame_noise() {
         let track = |pad: usize, noise: usize| {

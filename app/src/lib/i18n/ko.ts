@@ -689,6 +689,7 @@ export const ko = {
   "review.bulk_unreviewed": "미검토 복귀",
   "review.bulk_open_dialog": "선택 항목 일괄 정리…",
   "review.bulk_skipped_note": "{count}개 그룹은 건너뜀",
+  "review.bulk_cleanup_progress": "일괄 정리 진행 중: 그룹 {done}/{total}개 처리함 ({files}개 파일 정리, 회수 {reclaimed})",
   "review.bulk_cleanup_summary": "{clusters}개 그룹에서 {files}개 파일을 정리했습니다 (회수 {reclaimed})",
   "review.delete_failed_prefix": "삭제 실패",
   "review.delete_all_failed": "모든 삭제 작업이 거부되었거나 실패했습니다.",

@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContentCluster, ProgressSnapshot } from "#lib/model/types.ts";
+import type { DeleteBatchRequest, DeleteOutcome, UndoOutcome } from "#lib/data/datasource.ts";
 
 const mocks = vi.hoisted(() => ({
   countClusters: vi.fn(),
@@ -64,7 +65,10 @@ import { introOutroVisibilityStore } from "#lib/stores/introOutroVisibilityStore
 import { lockStore } from "#lib/stores/lockStore.svelte.ts";
 import { progressStore } from "#lib/stores/progressStore.svelte.ts";
 import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
-import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
+import {
+  REVIEW_BANNER_STORAGE_KEY,
+  reviewBannerStore,
+} from "#lib/stores/reviewBannerStore.ts";
 import { t } from "#lib/i18n/index.ts";
 
 function makeGroupBest(groupId: number, bestId: number, minSizeId: number) {
@@ -3102,5 +3106,184 @@ describe("Duplicate Review page keyboard shortcuts (handleKeydown)", () => {
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByTestId("bulk-policy-select")).toBeInTheDocument();
     expect(reviewBannerStore.consumePolicyCleanup()).toBe(false);
+  });
+
+  it("saves undo batch ids per chunk during bulk delete so leaving mid-run keeps undo and final summary replaces it", async () => {
+    const clusters25 = Array.from({ length: 25 }, (_, i) => makeCluster(i + 1));
+    mocks.countClusters.mockResolvedValue(25);
+    mocks.listClusters.mockResolvedValue(clusters25);
+
+    let resolveChunk2!: (outcomes: DeleteOutcome[]) => void;
+    let bulkCall = 0;
+    mocks.bulkDeleteFiles.mockImplementation((requests: readonly DeleteBatchRequest[]) => {
+      bulkCall += 1;
+      if (bulkCall === 1) {
+        return Promise.resolve(
+          requests.map((req, idx) => ({
+            ok: true,
+            removedFileIds: [...req.fileIds],
+            reclaimedBytes: 1_000_000,
+            detail: "",
+            rejectCode: null,
+            batchId: 101 + idx,
+          })),
+        );
+      }
+      return new Promise<DeleteOutcome[]>((resolve) => {
+        resolveChunk2 = resolve;
+      });
+    });
+
+    const firstMount = render(Page);
+    await waitFor(() => expect(document.querySelector('[data-cluster-id="1"]')).not.toBeNull());
+
+    await fireEvent.click(screen.getByTestId("select-all-checkbox"));
+    await fireEvent.click(screen.getByTestId("bulk-delete-trash"));
+    const dialog = await screen.findByRole("dialog");
+    await fireEvent.click(
+      within(dialog).getByRole("button", { name: /휴지통으로 이동 \(25개 그룹\)/ }),
+    );
+
+    // Wait for chunk 1 (20 groups) to finish and chunk 2 (5 groups) to start.
+    await waitFor(() => expect(mocks.bulkDeleteFiles).toHaveBeenCalledTimes(2));
+    const expectedChunk1Ids = Array.from({ length: 20 }, (_, i) => 101 + i);
+    expect(reviewBannerStore.get().visible).toBe(true);
+    expect(reviewBannerStore.get().deleteBatchIds).toEqual(expectedChunk1Ids);
+    expect(reviewBannerStore.get().detail).toContain("20/25");
+    const persistedMidRun = JSON.parse(
+      window.sessionStorage.getItem(REVIEW_BANNER_STORAGE_KEY) ?? "null",
+    );
+    expect(persistedMidRun?.deleteBatchIds).toEqual(expectedChunk1Ids);
+
+    // Navigate away mid-run (component is destroyed while chunk 2 is still in flight).
+    firstMount.unmount();
+
+    // Return to the review page before chunk 2 finishes: banner + undo for chunk 1 must appear.
+    render(Page);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: t("review.undo") })).toBeVisible(),
+    );
+    expect(screen.getByText(/20\/25/)).toBeVisible();
+
+    // Chunk 2 finishes on the detached closure: final summary replaces progress banner with all 25 batch ids.
+    const chunk2Requests = mocks.bulkDeleteFiles.mock.calls[1][0] as readonly DeleteBatchRequest[];
+    resolveChunk2(
+      chunk2Requests.map((req, idx) => ({
+        ok: true,
+        removedFileIds: [...req.fileIds],
+        reclaimedBytes: 1_000_000,
+        detail: "",
+        rejectCode: null,
+        batchId: 121 + idx,
+      })),
+    );
+
+    const all25Ids = Array.from({ length: 25 }, (_, i) => 101 + i);
+    await waitFor(() => expect(reviewBannerStore.get().deleteBatchIds).toEqual(all25Ids));
+    await waitFor(() => expect(screen.getByText(/25개 그룹에서 25개 파일을 정리했습니다/)).toBeVisible());
+    const persistedFinal = JSON.parse(
+      window.sessionStorage.getItem(REVIEW_BANNER_STORAGE_KEY) ?? "null",
+    );
+    expect(persistedFinal?.deleteBatchIds).toEqual(all25Ids);
+
+    // Clicking undo sends all 25 persisted batch ids.
+    mocks.undoDeleteBatches.mockResolvedValueOnce(
+      all25Ids.map(() => ({
+        ok: true,
+        groupId: null,
+        restoredFileIds: [12],
+        missingPaths: [],
+        detail: "복원 완료",
+        code: null,
+      })),
+    );
+    await fireEvent.click(screen.getByRole("button", { name: t("review.undo") }));
+    await waitFor(() => expect(mocks.undoDeleteBatches).toHaveBeenCalledWith(all25Ids));
+    await waitFor(() => expect(screen.queryByRole("button", { name: t("review.undo") })).toBeNull());
+  });
+
+  it("restores saved delete undo from sessionStorage on reload and drops the undo handle when server reports UNDO_BATCH_SUPERSEDED", async () => {
+    window.sessionStorage.setItem(
+      REVIEW_BANNER_STORAGE_KEY,
+      JSON.stringify({
+        detail: "2개 그룹에서 2개 파일을 정리했습니다 (회수 2 MB).",
+        visible: true,
+        ok: true,
+        deleteBatchIds: [301, 302],
+        reviewUndo: null,
+      }),
+    );
+    reviewBannerStore.reloadFromStorage();
+
+    mocks.undoDeleteBatches.mockResolvedValueOnce([
+      {
+        ok: false,
+        groupId: null,
+        restoredFileIds: [],
+        missingPaths: [],
+        detail: "이후 삭제 작업이 있어 되돌릴 수 없습니다.",
+        code: "UNDO_BATCH_SUPERSEDED",
+      },
+    ]);
+
+    render(Page);
+    const undoBtn = await screen.findByRole("button", { name: t("review.undo") });
+    expect(undoBtn).toBeVisible();
+
+    await fireEvent.click(undoBtn);
+
+    await waitFor(() => expect(mocks.undoDeleteBatches).toHaveBeenCalledWith([301, 302]));
+    await waitFor(() => expect(screen.queryByRole("button", { name: t("review.undo") })).toBeNull());
+    expect(reviewBannerStore.get().deleteBatchIds).toEqual([]);
+    const storedAfterRefusal = JSON.parse(
+      window.sessionStorage.getItem(REVIEW_BANNER_STORAGE_KEY) ?? "null",
+    );
+    expect(storedAfterRefusal?.deleteBatchIds).toEqual([]);
+  });
+
+  it("preserves the onDestroy rule that clears the undo handle when leaving while undo is in progress", async () => {
+    reviewBannerStore.save({
+      detail: "1개 그룹 정리 완료",
+      visible: true,
+      ok: true,
+      deleteBatchIds: [401, 402],
+      reviewUndo: null,
+    });
+
+    let resolveUndo!: (outcomes: UndoOutcome[]) => void;
+    mocks.undoDeleteBatches.mockImplementationOnce(
+      () =>
+        new Promise<UndoOutcome[]>((resolve) => {
+          resolveUndo = resolve;
+        }),
+    );
+
+    const view = render(Page);
+    const undoBtn = await screen.findByRole("button", { name: t("review.undo") });
+    await fireEvent.click(undoBtn);
+    await waitFor(() => expect(mocks.undoDeleteBatches).toHaveBeenCalledWith([401, 402]));
+
+    // Leave while undoDeleteBatches is still in flight -> onDestroy clears deleteBatchIds.
+    view.unmount();
+    expect(reviewBannerStore.get().deleteBatchIds).toEqual([]);
+    const storedOnLeave = JSON.parse(
+      window.sessionStorage.getItem(REVIEW_BANNER_STORAGE_KEY) ?? "null",
+    );
+    expect(storedOnLeave?.deleteBatchIds).toEqual([]);
+
+    // Resolving the old undo after destroy must not re-populate deleteBatchIds.
+    resolveUndo([
+      {
+        ok: false,
+        groupId: null,
+        restoredFileIds: [],
+        missingPaths: [],
+        detail: "transient error",
+        code: null,
+      },
+    ]);
+    await Promise.resolve();
+    await tick();
+    expect(reviewBannerStore.get().deleteBatchIds).toEqual([]);
   });
 });

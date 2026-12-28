@@ -66,30 +66,12 @@ pub fn verify_retry(db_path: &Path) -> Result<crate::update_sidecar::UpdateSidec
         return Err(reject_because("missing backup reference"));
     }
     if let Some(artifact) = &sidecar.backup_ref {
-        let expected_dir = db_path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join("backups")
-            .canonicalize()?;
-        let artifact_path = artifact.path.canonicalize()?;
-        if artifact_path.parent() != Some(expected_dir.as_path()) {
-            return Err(reject());
-        }
-        let identity = SourceIdentity::compute_stable(&artifact_path)?;
-        if identity.file_size != artifact.size_bytes
-            || identity.db_digest != artifact.digest
-            || identity.wal_digest.is_some()
-        {
-            return Err(reject());
-        }
-        crate::backup::validate_raw_snapshot(&artifact_path)?;
-        let conn = dupesift_db::open_raw_readonly(&artifact_path).map_err(|err| match err {
-            Error::Busy(_) => err,
-            _ => reject(),
-        })?;
-        let settings = crate::backup::extract_settings_strict(&conn)?;
-        let staging_decisions = crate::backup::extract_review_decisions_strict(&conn)?;
-        drop(conn);
+        let VerifiedBackup {
+            path: artifact_path,
+            identity,
+            settings,
+            staging_decisions,
+        } = verify_backup(db_path, artifact, reject)?;
         if finalizing {
             verify_result_payload(
                 db_path,
@@ -112,6 +94,216 @@ pub fn verify_retry(db_path: &Path) -> Result<crate::update_sidecar::UpdateSidec
 }
 
 /// 원본을 읽기 전에 sidecar 기록만으로 판단할 수 있는 재시도 거부 이유.
+/// Steps that change the live database or move it, and so cannot simply be retried.
+const INTERRUPTED_APPLY_STEPS: [&str; 3] = ["Migrating", "Rebuilding", "Publishing"];
+
+/// Whether the record shows an apply killed inside a step [`rewind_interrupted_apply`] handles.
+#[must_use]
+pub fn interrupted_apply(sidecar: &crate::update_sidecar::UpdateSidecar) -> bool {
+    matches!(
+        sidecar.phase.as_str(),
+        crate::update_sidecar::PHASE_APPLYING_UPDATE | PHASE_UPDATE_FAILED
+    ) && sidecar
+        .apply_step
+        .as_deref()
+        .is_some_and(|step| INTERRUPTED_APPLY_STEPS.contains(&step))
+}
+
+/// Puts the database back to its pre-update content after an apply was killed inside Migrating,
+/// Rebuilding or Publishing, and rewinds the record to `BackupWritten`, the last step before the
+/// first database change. Startup then treats it like any update stopped before a change and asks
+/// again. Nothing is deleted: a partly migrated or a published but unfinished database moves into
+/// `backups/`. Every step can be repeated after another kill.
+///
+/// # Errors
+///
+/// Fails without touching the database when the record names no verifiable backup or the original
+/// database cannot be identified; the caller keeps the manual recovery state.
+pub fn rewind_interrupted_apply(db_path: &Path) -> Result<crate::update_sidecar::UpdateSidecar> {
+    let reject = |why: &str| {
+        Error::Database(format!(
+            "Interrupted update cannot be rewound ({why}); manual recovery required"
+        ))
+    };
+    let SidecarLoadResult::Valid(sidecar) = load_sidecar(db_path)? else {
+        return Err(reject("sidecar unreadable"));
+    };
+    let mut sidecar = *sidecar;
+    if !interrupted_apply(&sidecar) {
+        return Err(reject("not an interrupted apply"));
+    }
+    let step = sidecar.apply_step.clone().unwrap_or_default();
+    let artifact = sidecar
+        .backup_ref
+        .clone()
+        .ok_or_else(|| reject("missing backup reference"))?;
+    let backup = verify_backup(db_path, &artifact, || reject("backup evidence mismatch"))?;
+    let backups = backup
+        .path
+        .parent()
+        .ok_or_else(|| reject("backup folder"))?
+        .to_path_buf();
+    let tag = blake3::hash(
+        sidecar
+            .operation_id
+            .as_deref()
+            .unwrap_or_default()
+            .as_bytes(),
+    )
+    .to_hex();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+
+    if step == "Migrating" {
+        // The live file was migrated in place. Set it aside and publish a copy of the snapshot; a
+        // file already byte-identical to the snapshot is the copy from an earlier rewind.
+        let current = if db_path.try_exists()? {
+            Some(SourceIdentity::compute_stable(db_path)?)
+        } else {
+            None
+        };
+        let restored = current
+            .as_ref()
+            .is_some_and(|id| id.db_digest == backup.identity.db_digest && id.wal_digest.is_none());
+        if !restored {
+            let partial = backups.join(format!("pre-restore-{tag}-{now}.db"));
+            move_database_files(db_path, &partial, current.is_some())?;
+            let copy = appended_path(db_path, ".restore-tmp");
+            if copy.try_exists()? {
+                std::fs::remove_file(&copy)?;
+            }
+            std::fs::copy(&backup.path, &copy)?;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&copy)?
+                .sync_all()?;
+            crate::update_sidecar::publish_new(&copy, db_path)?;
+        }
+        sidecar.source_identity = SourceIdentity::compute_stable(db_path)?;
+    } else {
+        // Rebuild works in a temporary folder until Publishing moves the original into
+        // `pre-rebuild-<op>.db`. Put the original back if it was moved, after setting aside a
+        // published replacement, then require the very file the update started from.
+        let original = backups.join(format!("pre-rebuild-{tag}.db"));
+        if original.try_exists()? {
+            // The original moves completely before the new file is published, so a main file at
+            // the live path here is the new database with its own side files.
+            if db_path.try_exists()? {
+                let unfinished = backups.join(format!("abandoned-rebuild-{tag}-{now}.db"));
+                move_database_files(db_path, &unfinished, true)?;
+            }
+            for suffix in ["", "-wal", "-shm"] {
+                let moved = appended_path(&original, suffix);
+                let live = appended_path(db_path, suffix);
+                if moved.try_exists()? && !live.try_exists()? {
+                    crate::update_sidecar::publish_new(&moved, &live)?;
+                }
+            }
+        }
+        if !db_path.try_exists()? {
+            return Err(reject("original database missing"));
+        }
+        let current = SourceIdentity::compute_stable(db_path)?;
+        if current != sidecar.source_identity {
+            return Err(reject(&format!(
+                "original database changed: {}",
+                sidecar.source_identity.differing_fields(&current)
+            )));
+        }
+        remove_rebuild_folders(db_path);
+    }
+
+    sidecar.apply_step = Some("BackupWritten".to_owned());
+    sidecar.target_result_identity = None;
+    sidecar.failure_reason = Some(format!(
+        "update interrupted during {step}; database returned to its pre-update state"
+    ));
+    write_sidecar_atomic(db_path, &sidecar)?;
+    Ok(sidecar)
+}
+
+/// Moves the database file (when `main` is set) and its side files to `target` and its suffixes.
+fn move_database_files(db_path: &Path, target: &Path, main: bool) -> Result<()> {
+    for suffix in ["", "-wal", "-shm"] {
+        if suffix.is_empty() && !main {
+            continue;
+        }
+        let source = appended_path(db_path, suffix);
+        if source.try_exists()? {
+            crate::update_sidecar::publish_new(&source, &appended_path(target, suffix))?;
+        }
+    }
+    Ok(())
+}
+
+/// Temporary rebuild folders a killed rebuild left beside the database. Each holds only the
+/// unfinished new database; failure to remove one is logged and left for the user.
+fn remove_rebuild_folders(db_path: &Path) {
+    let Some(dir) = db_path.parent() else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_rebuild = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with("dupesift-rebuild-"));
+        if is_rebuild
+            && entry.file_type().is_ok_and(|t| t.is_dir())
+            && let Err(err) = std::fs::remove_dir_all(entry.path())
+        {
+            tracing::warn!(error = %err, "could not remove an interrupted rebuild folder");
+        }
+    }
+}
+
+struct VerifiedBackup {
+    path: std::path::PathBuf,
+    identity: SourceIdentity,
+    settings: Option<dupesift_ipc::DaemonSettings>,
+    staging_decisions: Vec<dupesift_db::repo::StagingReviewDecision>,
+}
+
+/// The pre-update snapshot the sidecar names: inside `<db dir>/backups`, byte-identical to the
+/// recorded digest, a readable snapshot with strictly readable settings and decisions.
+fn verify_backup(
+    db_path: &Path,
+    artifact: &crate::update_sidecar::ArtifactRef,
+    reject: impl Fn() -> Error,
+) -> Result<VerifiedBackup> {
+    let expected_dir = db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("backups")
+        .canonicalize()?;
+    let path = artifact.path.canonicalize()?;
+    if path.parent() != Some(expected_dir.as_path()) {
+        return Err(reject());
+    }
+    let identity = SourceIdentity::compute_stable(&path)?;
+    if identity.file_size != artifact.size_bytes
+        || identity.db_digest != artifact.digest
+        || identity.wal_digest.is_some()
+    {
+        return Err(reject());
+    }
+    crate::backup::validate_raw_snapshot(&path)?;
+    let conn = dupesift_db::open_raw_readonly(&path).map_err(|err| match err {
+        Error::Busy(_) => err,
+        _ => reject(),
+    })?;
+    let settings = crate::backup::extract_settings_strict(&conn)?;
+    let staging_decisions = crate::backup::extract_review_decisions_strict(&conn)?;
+    drop(conn);
+    Ok(VerifiedBackup {
+        path,
+        identity,
+        settings,
+        staging_decisions,
+    })
+}
+
 fn retry_precondition_failure(
     sidecar: &crate::update_sidecar::UpdateSidecar,
 ) -> Option<&'static str> {
@@ -1307,6 +1499,177 @@ mod tests {
                 );
                 assert_eq!(names(), before);
             }
+        }
+    }
+
+    /// An accepted update with its pre-update backup written, then killed inside `step`.
+    fn interrupted_update(
+        path: &Path,
+        choice: &str,
+        step: &str,
+    ) -> (UpdateExecutionOptions, SourceIdentity) {
+        make_test_v001_db(path);
+        let original = SourceIdentity::compute_stable(path).unwrap();
+        let options = UpdateExecutionOptions {
+            choice: choice.to_owned(),
+            plan_id: "interrupted-plan".to_owned(),
+            operation_id: "interrupted-op".to_owned(),
+        };
+        let mut sidecar = crate::update_sidecar::UpdateSidecar::new_plan(
+            "synthetic-library".to_owned(),
+            original.clone(),
+            options.plan_id.clone(),
+            if choice == "rebuild" {
+                TargetContract::for_rebuild(LATEST_VERSION)
+            } else {
+                TargetContract::for_migrate(LATEST_VERSION)
+            },
+        );
+        sidecar.phase = crate::update_sidecar::PHASE_APPLYING_UPDATE.to_owned();
+        sidecar.choice = Some(choice.to_owned());
+        sidecar.operation_id = Some(options.operation_id.clone());
+        let backups = path.parent().unwrap().join("backups");
+        let preserved = crate::backup::snapshot_and_preserve(path, &backups, 1).unwrap();
+        sidecar.backup_ref = Some(preserved.backup_ref);
+        sidecar.apply_step = Some(step.to_owned());
+        write_sidecar_atomic(path, &sidecar).unwrap();
+        (options, original)
+    }
+
+    fn backup_names(path: &Path, prefix: &str) -> Vec<String> {
+        std::fs::read_dir(path.parent().unwrap().join("backups"))
+            .unwrap()
+            .filter_map(|e| e.unwrap().file_name().into_string().ok())
+            .filter(|name| name.starts_with(prefix))
+            .collect()
+    }
+
+    fn rewound_and_retried(path: &Path, options: &UpdateExecutionOptions) {
+        let SidecarLoadResult::Valid(sidecar) = load_sidecar(path).unwrap() else {
+            panic!("sidecar");
+        };
+        assert_eq!(sidecar.apply_step.as_deref(), Some("BackupWritten"));
+        assert!(sidecar.stopped_before_database_change());
+        assert!(!interrupted_apply(&sidecar));
+        verify_retry(path).unwrap();
+        execute_update(path, options).unwrap();
+        let SidecarLoadResult::Valid(done) = load_sidecar(path).unwrap() else {
+            panic!("sidecar");
+        };
+        assert_eq!(done.phase, PHASE_COMPLETED);
+    }
+
+    #[test]
+    fn killed_migration_restores_the_backup_and_keeps_the_partial_database() {
+        // Killed mid-migration, and killed again after the partial file moved aside.
+        for kill_after_set_aside in [false, true] {
+            let dir = tempdir().unwrap();
+            let path = dir.path().join("library.db");
+            let (options, _) = interrupted_update(&path, "migrate", "Migrating");
+            drop(dupesift_db::prepare_file(&path).unwrap());
+            let partial = SourceIdentity::compute_stable(&path).unwrap();
+            if kill_after_set_aside {
+                let aside = dir.path().join("backups").join("pre-restore-earlier.db");
+                move_database_files(&path, &aside, true).unwrap();
+            }
+
+            rewind_interrupted_apply(&path).unwrap();
+
+            let SidecarLoadResult::Valid(sidecar) = load_sidecar(&path).unwrap() else {
+                panic!("sidecar");
+            };
+            let backup = sidecar.backup_ref.clone().unwrap();
+            let live = SourceIdentity::compute_stable(&path).unwrap();
+            assert_eq!(live.db_digest, backup.digest, "live file is the snapshot");
+            assert_eq!(sidecar.source_identity, live);
+            let kept = backup_names(&path, "pre-restore-");
+            assert_eq!(kept.len(), 1, "{kept:?}");
+            let kept_path = dir.path().join("backups").join(&kept[0]);
+            assert_eq!(
+                SourceIdentity::compute_stable(&kept_path)
+                    .unwrap()
+                    .db_digest,
+                partial.db_digest,
+                "partial database kept, not deleted"
+            );
+            assert!(!appended_path(&path, ".restore-tmp").exists());
+            rewound_and_retried(&path, &options);
+        }
+    }
+
+    #[test]
+    fn killed_publication_returns_the_original_and_sets_the_new_file_aside() {
+        // Killed after moving the original away, before and after publishing the new file.
+        for published in [false, true] {
+            let dir = tempdir().unwrap();
+            let path = dir.path().join("library.db");
+            let (options, original) = interrupted_update(&path, "rebuild", "Publishing");
+            let tag = blake3::hash(b"interrupted-op").to_hex();
+            let archive = dir
+                .path()
+                .join("backups")
+                .join(format!("pre-rebuild-{tag}.db"));
+            move_database_files(&path, &archive, true).unwrap();
+            if published {
+                std::fs::write(&path, b"unfinished new database").unwrap();
+            }
+            let leftover = dir.path().join("dupesift-rebuild-synthetic");
+            std::fs::create_dir(&leftover).unwrap();
+            std::fs::write(leftover.join("library.db"), b"partial").unwrap();
+
+            rewind_interrupted_apply(&path).unwrap();
+
+            assert_eq!(SourceIdentity::compute_stable(&path).unwrap(), original);
+            assert!(!archive.exists());
+            assert!(!leftover.exists());
+            let aside = backup_names(&path, "abandoned-rebuild-");
+            assert_eq!(aside.len(), usize::from(published), "{aside:?}");
+            rewound_and_retried(&path, &options);
+        }
+    }
+
+    #[test]
+    fn killed_rebuild_keeps_the_untouched_original() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let (options, original) = interrupted_update(&path, "rebuild", "Rebuilding");
+        rewind_interrupted_apply(&path).unwrap();
+        assert_eq!(SourceIdentity::compute_stable(&path).unwrap(), original);
+        rewound_and_retried(&path, &options);
+    }
+
+    #[test]
+    fn rewind_refuses_without_trustworthy_evidence_and_changes_nothing() {
+        for damage in ["backup", "original"] {
+            let dir = tempdir().unwrap();
+            let path = dir.path().join("library.db");
+            let step = if damage == "backup" {
+                "Migrating"
+            } else {
+                "Rebuilding"
+            };
+            interrupted_update(&path, "rebuild", step);
+            if damage == "backup" {
+                let SidecarLoadResult::Valid(sidecar) = load_sidecar(&path).unwrap() else {
+                    panic!("sidecar");
+                };
+                std::fs::write(&sidecar.backup_ref.unwrap().path, b"damaged").unwrap();
+            } else {
+                rusqlite::Connection::open(&path)
+                    .unwrap()
+                    .execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=7;")
+                    .unwrap();
+            }
+            let before = std::fs::read(&path).unwrap();
+            let record = std::fs::read(crate::update_sidecar::sidecar_path_for(&path)).unwrap();
+            let err = rewind_interrupted_apply(&path).unwrap_err().to_string();
+            assert!(err.contains("manual recovery required"), "{damage}: {err}");
+            assert_eq!(std::fs::read(&path).unwrap(), before, "{damage}");
+            assert_eq!(
+                std::fs::read(crate::update_sidecar::sidecar_path_for(&path)).unwrap(),
+                record,
+                "{damage}"
+            );
         }
     }
 

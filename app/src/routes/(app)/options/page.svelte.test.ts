@@ -52,7 +52,7 @@ vi.mock("#lib/app-data.ts", () => ({
 import Page from "./+page.svelte";
 import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
 import { progressStore } from "#lib/stores/progressStore.svelte.ts";
-import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
+import { REVIEW_BANNER_STORAGE_KEY, reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
 
 interface MockWireSettings {
   scan_folders: string[];
@@ -1146,5 +1146,6 @@ describe("Options page log level persistence & filter status", () => {
     await waitFor(() => expect(mocks.runCommand).toHaveBeenCalledWith("reset"));
     await waitFor(() => expect(reviewBannerStore.get().visible).toBe(false));
     expect(reviewBannerStore.get().deleteBatchIds).toEqual([]);
+    expect(window.sessionStorage.getItem(REVIEW_BANNER_STORAGE_KEY)).toBeNull();
   });
 });

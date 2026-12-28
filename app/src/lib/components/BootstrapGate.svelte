@@ -3,6 +3,7 @@
   import { BootstrapError, bootstrapRequest, type BootstrapState } from "#lib/ipc/bootstrap.ts";
   import { cancelPendingAuthWaits, login, onAuthRequired, onAuthRestored } from "#lib/ipc/rpc.ts";
   import { t, translateServerError, type TranslationKey } from "#lib/i18n/index.ts";
+  import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
   import DbLocationPicker from "#lib/components/DbLocationPicker.svelte";
 
   let { children }: { children: Snippet } = $props();
@@ -138,6 +139,9 @@
       const body = action === "decide" ? { plan_id: snapshot?.plan_id, choice }
         : action === "retry" ? { plan_id: snapshot?.plan_id, operation_id: snapshot?.operation_id } : undefined;
       await bootstrapRequest(action, controller.signal, body);
+      if (action === "decide" && choice === "rebuild") {
+        reviewBannerStore.reset();
+      }
       if (!active) return;
       if (action === "shutdown") {
         stopped = true;

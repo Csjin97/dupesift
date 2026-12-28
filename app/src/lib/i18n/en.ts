@@ -691,6 +691,7 @@ export const en: Record<TranslationKey, string> = {
   "review.bulk_unreviewed": "Reset to Unreviewed",
   "review.bulk_open_dialog": "Bulk Clean Selected…",
   "review.bulk_skipped_note": "{count} groups skipped",
+  "review.bulk_cleanup_progress": "Bulk cleanup in progress: {done}/{total} groups processed ({files} files cleaned, reclaimed {reclaimed})",
   "review.bulk_cleanup_summary": "Cleaned up {files} files from {clusters} groups (reclaimed {reclaimed})",
   "review.delete_failed_prefix": "Deletion failed",
   "review.delete_all_failed": "All deletion operations were rejected or failed.",

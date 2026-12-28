@@ -50,7 +50,7 @@
     type DeleteMode,
   } from "#lib/model/safe-delete.ts";
   import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
-  import { reviewBannerStore, type ReviewUndo } from "#lib/stores/reviewBannerStore.ts";
+  import { reviewBannerStore, type ReviewBanner, type ReviewUndo } from "#lib/stores/reviewBannerStore.ts";
   import {
     fetchClusterCrossGroupConflicts,
     clearCrossGroupConflictsCache,
@@ -554,8 +554,42 @@
   // 마지막 판단 직전의 쌍 판단. 배너의 되돌리기가 이 값을 그대로 다시 쓴다(판단은 파일 쌍 단위라
   // 묶음 상태만으로는 이전 판단을 알 수 없다).
   let reviewUndo = $state.raw<ReviewUndo | null>(savedBanner.reviewUndo);
+  let pageDestroyed = false;
+  let savingOwnBanner = false;
+
+  function persistReviewBanner(next: ReviewBanner): void {
+    savingOwnBanner = true;
+    try {
+      reviewBannerStore.save(next);
+    } finally {
+      savingOwnBanner = false;
+    }
+  }
+
+  function applyDeleteBanner(next: {
+    detail: string;
+    ok: boolean;
+    visible: boolean;
+    deleteBatchIds: readonly number[];
+  }): void {
+    const current = reviewBannerStore.get();
+    persistReviewBanner({
+      ...current,
+      detail: next.detail,
+      ok: next.ok,
+      visible: next.visible,
+      deleteBatchIds: [...next.deleteBatchIds],
+    });
+    if (!pageDestroyed) {
+      undoBatchIds = [...next.deleteBatchIds];
+      undoBannerDetail = next.detail;
+      undoBannerOk = next.ok;
+      undoBannerVisible = next.visible;
+    }
+  }
+
   $effect(() => {
-    reviewBannerStore.save({
+    persistReviewBanner({
       detail: undoBannerDetail,
       visible: undoBannerVisible,
       ok: undoBannerOk,
@@ -564,7 +598,24 @@
       decision: decisionBanner,
     });
   });
+
+  const unsubscribeReviewBanner = reviewBannerStore.subscribe((external) => {
+    if (savingOwnBanner || pageDestroyed) return;
+    if (!undoInProgress) {
+      undoBatchIds = [...external.deleteBatchIds];
+      undoBannerDetail = external.detail;
+      undoBannerOk = external.ok;
+      undoBannerVisible = external.visible;
+    }
+    if (!undoingDecision) {
+      reviewUndo = external.reviewUndo;
+      decisionBanner = external.decision;
+    }
+  });
+
   onDestroy(() => {
+    pageDestroyed = true;
+    unsubscribeReviewBanner();
     // 떠날 때 되돌리기가 진행 중이면 그 결과를 이 배너가 받지 못한다. 이미 되돌린 묶음을 다시
     // 되돌리지 않도록 되돌리기 수단만 지운다.
     if (undoInProgress) {
@@ -1417,17 +1468,21 @@
     const result = await deleteClusterFiles(target, fileIds, mode);
 
     if (result.removedFileIds.length > 0) {
-      undoBatchIds = result.batchIds;
-      undoBannerDetail = result.detail || t("review.deleted_success");
-      undoBannerOk = result.ok;
-      undoBannerVisible = true;
+      applyDeleteBanner({
+        deleteBatchIds: result.batchIds,
+        detail: result.detail || t("review.deleted_success"),
+        ok: result.ok,
+        visible: true,
+      });
     }
 
     if (result.uncertainSideEffect && result.removedFileIds.length === 0) {
-      undoBatchIds = [];
-      undoBannerDetail = result.detail || t("review.delete_error_generic");
-      undoBannerOk = false;
-      undoBannerVisible = true;
+      applyDeleteBanner({
+        deleteBatchIds: [],
+        detail: result.detail || t("review.delete_error_generic"),
+        ok: false,
+        visible: true,
+      });
     }
 
     if (result.removedFileIds.length > 0 || result.uncertainSideEffect) {
@@ -1953,13 +2008,41 @@
       for (let start = 0; start < requests.length; start += BULK_DELETE_CHUNK) {
         const chunk = requests.slice(start, start + BULK_DELETE_CHUNK);
         outcomes.push(...(await dataSource.bulkDeleteFiles(chunk, bulkMode)));
-        bulkProgress = { done: outcomes.length, total: requests.length };
+        if (!pageDestroyed) {
+          bulkProgress = { done: outcomes.length, total: requests.length };
+        }
+        // Persist finished chunks directly into reviewBannerStore (and sessionStorage)
+        // so navigating away or reloading mid-run still keeps the undo for completed chunks.
+        const removedSoFar = outcomes.reduce(
+          (sum, outcome) => sum + outcome.removedFileIds.length,
+          0,
+        );
+        if (removedSoFar > 0) {
+          const reclaimedSoFar = outcomes.reduce(
+            (sum, outcome) => sum + outcome.reclaimedBytes,
+            0,
+          );
+          const failedSoFar = outcomes.some((outcome) => !outcome.ok);
+          applyDeleteBanner({
+            deleteBatchIds: collectUndoableBatchIds(outcomes, bulkMode),
+            detail: t("review.bulk_cleanup_progress", {
+              done: formatNumber(outcomes.length),
+              total: formatNumber(requests.length),
+              files: formatNumber(removedSoFar),
+              reclaimed: formatBytes(reclaimedSoFar),
+            }),
+            ok: !failedSoFar,
+            visible: true,
+          });
+        }
       }
     } catch (err) {
       errorStore.reportError(err);
       anyFailed = true;
     } finally {
-      bulkProgress = null;
+      if (!pageDestroyed) {
+        bulkProgress = null;
+      }
       cancelPendingOverlapFetch();
       clearCrossGroupConflictsCache();
       clearPartialOverlapsCache();
@@ -1970,17 +2053,18 @@
     anyFailed ||= outcomes.some((outcome) => !outcome.ok);
     firstFailureDetail = outcomes.find((outcome) => !outcome.ok)?.detail ?? "";
 
-    bulkBusy = false;
-    bulkDialogOpen = false;
-    bulkSelectedIds = new Set();
-    bulkTargetClusterIds = new Set();
-    bulkDialogAllConflicts = [];
-    bulkDialogGroupFingerprint = "";
-    bulkConflicts = [];
-    bulkPlanChangedNotice = "";
+    if (!pageDestroyed) {
+      bulkBusy = false;
+      bulkDialogOpen = false;
+      bulkSelectedIds = new Set();
+      bulkTargetClusterIds = new Set();
+      bulkDialogAllConflicts = [];
+      bulkDialogGroupFingerprint = "";
+      bulkConflicts = [];
+      bulkPlanChangedNotice = "";
+    }
 
     if (totalRemoved > 0) {
-      undoBatchIds = batchIds;
       const skippedNote =
         plan.skippedClusterIds.length > 0
           ? ` (${t("review.bulk_skipped_note", { count: plan.skippedClusterIds.length })})`
@@ -1989,21 +2073,29 @@
       // 경합) 그 이유를 그대로 붙인다 — "일부 실패"라고만 하고 원인을
       // 숨기지 않는다.
       const failureNote = anyFailed && firstFailureDetail ? ` — ${firstFailureDetail}` : "";
-      undoBannerDetail =
+      const summaryDetail =
         t("review.bulk_cleanup_summary", {
           clusters: plan.perCluster.length,
           files: totalRemoved,
           reclaimed: formatBytes(totalReclaimed),
         }) + `${skippedNote}${failureNote}.`;
 
-      undoBannerOk = !anyFailed;
-      undoBannerVisible = true;
+      applyDeleteBanner({
+        deleteBatchIds: batchIds,
+        detail: summaryDetail,
+        ok: !anyFailed,
+        visible: true,
+      });
     } else if (anyFailed) {
-      undoBatchIds = [];
-      undoBannerDetail = `${t("review.delete_failed_prefix")}: ${firstFailureDetail || t("review.delete_all_failed")}`;
-      undoBannerOk = false;
-      undoBannerVisible = true;
+      applyDeleteBanner({
+        deleteBatchIds: [],
+        detail: `${t("review.delete_failed_prefix")}: ${firstFailureDetail || t("review.delete_all_failed")}`,
+        ok: false,
+        visible: true,
+      });
     }
+
+    if (pageDestroyed) return;
 
     try {
       if (!(await relistCurrentView())) return;
@@ -2021,10 +2113,20 @@
       (batchIds) => dataSource.undoDeleteBatches(batchIds),
     );
     undoInProgress = false;
-    undoBatchIds = result.remainingBatchIds;
+    if (pageDestroyed) {
+      return;
+    }
     if (result.error !== null) {
       errorStore.reportError(result.error);
     }
+    applyDeleteBanner({
+      deleteBatchIds: result.remainingBatchIds,
+      ok: result.changed ? (result.lastOutcome?.ok ?? false) : false,
+      detail: result.changed
+        ? (result.lastOutcome?.detail || t("review.undo_restored_single"))
+        : (result.lastOutcome?.detail || t("review.undo_no_items")),
+      visible: true,
+    });
     if (result.changed) {
       cancelPendingOverlapFetch();
       clearCrossGroupConflictsCache();
@@ -2038,13 +2140,6 @@
       } catch (err) {
         errorStore.reportError(err);
       }
-      undoBannerOk = result.lastOutcome?.ok ?? false;
-      undoBannerDetail =
-        result.lastOutcome?.detail ?? t("review.undo_restored_single");
-    } else {
-      undoBannerOk = false;
-      undoBannerDetail =
-        result.lastOutcome?.detail ?? t("review.undo_no_items");
     }
   }
 
@@ -2429,7 +2524,10 @@
           >{t("review.undo")}</button>
         {/if}
         <button class="btn btn--ghost undo-banner__close" type="button" aria-label={t("review.undo_dismiss")}
-          onclick={() => (undoBannerVisible = false)}><Icon name="close" /></button>
+          onclick={() => {
+            undoBannerVisible = false;
+            undoBatchIds = [];
+          }}><Icon name="close" /></button>
       </div>
     {/if}
     {#if decisionBanner}

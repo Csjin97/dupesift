@@ -2,6 +2,7 @@
   import { BootstrapError, dbLocationRequest, type DbLocationResult } from "#lib/ipc/bootstrap.ts";
   import type { WireDbLocation } from "#lib/ipc/validate.ts";
   import { t, translateServerError } from "#lib/i18n/index.ts";
+  import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
 
   let {
     location,
@@ -31,8 +32,12 @@
     errorText = "";
     try {
       const result = await dbLocationRequest(action, candidate, AbortSignal.timeout(15000));
-      if (action === "select") saved = result;
-      else inspected = result;
+      if (action === "select") {
+        saved = result;
+        reviewBannerStore.reset();
+      } else {
+        inspected = result;
+      }
     } catch (cause) {
       if (cause instanceof BootstrapError && cause.status === 401) {
         onauthrequired?.();

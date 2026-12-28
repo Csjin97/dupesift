@@ -66,7 +66,7 @@ pub const LEARNED_BRIDGED_MIN_BASE_DENSE_MS: u64 = 10_000;
 /// required when an alignment relies on gaps beyond `partial_clip_params().max_missed_scenes()`.
 pub const LEARNED_BRIDGED_MIN_DENSITY_X1000: u32 = 120;
 /// Version of the verification rule; part of the learned relation version.
-pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer3/insert1/short-motion2";
+pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer3/insert2/short-motion2/run-motion1";
 
 /// Votes a bucket needs before it is verified: an offset with fewer matching sample pairs cannot
 /// reach the three matched samples the partial parameters require.
@@ -608,6 +608,91 @@ fn dense_ms_over_positions(
     dense
 }
 
+// A continuous excerpt can be small relative to both videos. Keep just
+// the supported diagonal, never unrelated matches at other offsets.
+fn moving_excerpt(
+    matcher: &CachedMatcher<'_>,
+    grid: &[SceneHash],
+    verified: &[(i64, ClipAlignment)],
+    params: AnchorParams,
+) -> Option<Aligned> {
+    let visual = matcher.matcher;
+    if visual.threshold < SAMPLE_THRESHOLD {
+        return None;
+    }
+    let spacing = crate::partial::mean_sample_spacing_ms(grid);
+    let solid: Vec<_> = verified
+        .iter()
+        .filter(|(_, a)| !crate::partial::is_hollow(a, spacing))
+        .map(|&(_, a)| a)
+        .collect();
+    let covered = alignments_covered_ms(&solid);
+    if covered < LEARNED_BRIDGED_MIN_BASE_DENSE_MS
+        || explained_with_covered_x1000(grid, covered) >= params.min_explained_x1000()
+    {
+        return None;
+    }
+    let mut changes = None;
+    let mut best = None;
+    for &(offset, hit) in verified {
+        if hit.matched_scenes < 11 || crate::partial::is_hollow(&hit, spacing) {
+            continue;
+        }
+        let shift = offset / BUCKET_MS;
+        let clip_base = usize::try_from(-shift).unwrap_or_default();
+        let source_base = usize::try_from(shift).unwrap_or_default();
+        let len = (grid.len() - clip_base).min(visual.source.len() - source_base);
+        let mut start = 0;
+        for end in 0..=len {
+            if end < len
+                && matcher.table.matches_at(clip_base + end, source_base + end) == Some(true)
+            {
+                continue;
+            }
+            let n = end - start;
+            let (a, b) = (clip_base + start, source_base + start);
+            start = end + 1;
+            // Eleven samples span the existing ten-second minimum.
+            if n < 11 || best.is_some_and(|(count, _, _)| count >= n) {
+                continue;
+            }
+            let (clip_changes, source_changes) = changes.get_or_insert_with(|| {
+                (
+                    visual.clip.differences_at(3),
+                    visual.source.differences_at(3),
+                )
+            });
+            let votes = (0..n - 3)
+                .filter(|&k| clip_changes.cosine(a + k, source_changes, b + k) >= DIFF_THRESHOLD)
+                .count();
+            if votes * 2 > n - 3 {
+                best = Some((n, a, b));
+            }
+        }
+    }
+    let (n, a, b) = best?;
+    let first = grid[a].timestamp_ms;
+    let last = grid[a + n - 1].timestamp_ms;
+    let start = u64::try_from(b).ok()? * SAMPLE_INTERVAL_MS;
+    Some(Aligned {
+        alignment: ClipAlignment {
+            source: solid.first()?.source,
+            source_offset: i64::try_from(start).ok()? - i64::try_from(first).ok()?,
+            matched_scenes: n,
+            clip_scenes: grid.len(),
+            coverage_x1000: u32::try_from(n * 1000 / grid.len()).ok()?,
+            start_ms: start,
+            end_ms: start + (last - first),
+            clip_start_ms: first,
+            clip_end_ms: last,
+            clip_max_gap_ms: SAMPLE_INTERVAL_MS,
+            clip_dense_ms: last - first,
+        },
+        explained_x1000: explained_with_covered_x1000(grid, last - first),
+        pairs: (0..n).map(|k| (a + k, b + k)).collect(),
+    })
+}
+
 #[allow(clippy::too_many_lines)]
 fn align(
     clip: &LearnedSequence,
@@ -693,10 +778,12 @@ fn align(
         );
         pairs
     };
-    let best = accept_pair_on_grid(&clip_grid, &verified, params, true, |offset| {
+    let Some(accepted) = accept_pair_on_grid(&clip_grid, &verified, params, true, |offset| {
         matched_pairs(offset).into_iter().map(|(p, _)| p).collect()
-    })?
-    .alignment;
+    }) else {
+        return moving_excerpt(&cached_matcher, &clip_grid, &verified, params);
+    };
+    let best = accepted.alignment;
 
     // Union of the matched sample pairs of the solid offsets (the same set acceptance used).
     let spacing = crate::partial::mean_sample_spacing_ms(&clip_grid);
@@ -1137,6 +1224,42 @@ mod tests {
         rows[20..24].clone_from_slice(&unit_rows(5, 60)[20..24]);
         let c = seq(&rows, None);
         assert!(verify_learned_pair(FileId(1), &a, FileId(3), &c, None).is_none());
+    }
+
+    #[test]
+    fn interior_motion_can_identify_a_short_part_of_two_long_videos() {
+        let original = unit_rows(310, 80);
+        let hashes = |n| Some((1..=n).map(|i: u64| i.wrapping_mul(0x9E37_79B9)).collect());
+        let a = seq(&original, hashes(80));
+        for count in [10, 11, 16] {
+            let mut edit = unit_rows(311, 100);
+            edit[45..45 + count].clone_from_slice(&original[32..32 + count]);
+            let b = seq(&edit, hashes(100));
+            let decision = decide_pair(FileId(1), &a, FileId(2), &b, None, false, None);
+            assert_eq!(decision.accepted(), count >= 11, "{count}");
+            if let Some(hit) = decision.matched {
+                assert_eq!(hit.alignment.source_offset, 13_000);
+                assert!(hit.explained_x1000 < 380);
+            }
+        }
+    }
+
+    #[test]
+    fn shared_set_with_independent_motion_does_not_replace_explained_time() {
+        let scene = |seed, start| {
+            let mut rows = unit_rows(seed, 80);
+            let set = unit_rows(98, 1);
+            for row in &mut rows[start..start + 18] {
+                for (v, common) in row.iter_mut().zip(&set[0]) {
+                    *v = *v * 0.4 + common * 0.916_515;
+                }
+            }
+            seq(&rows, None)
+        };
+        let a = scene(97, 32);
+        let b = scene(99, 40);
+        assert!((0..18).all(|k| a.cosine(32 + k, &b, 40 + k) >= SAMPLE_THRESHOLD));
+        assert!(verify_learned_pair(FileId(1), &a, FileId(2), &b, None).is_none());
     }
 
     #[test]

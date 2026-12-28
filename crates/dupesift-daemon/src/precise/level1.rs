@@ -39,7 +39,7 @@ use dupesift_matcher::audio::{
 };
 use dupesift_matcher::audio_gate::{EditAudio, edit_audio};
 use dupesift_matcher::candidate::{Candidate, CandidateSet, CandidateUnion, Route, RouteCaps};
-use dupesift_matcher::learned::{Windows, index_version, window_vectors};
+use dupesift_matcher::learned::{index_version, short_windows, window_vectors};
 use dupesift_matcher::learned_index::{Backend, Projection, WindowSearch, new_index};
 use dupesift_matcher::learned_opening::{
     OPENING_LAYOUT, OpeningAnchor, is_shared_opening_at, opening_anchor,
@@ -506,6 +506,11 @@ fn elapsed_nanos(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
+struct PassIndexes {
+    primary: Box<dyn WindowSearch>,
+    short: Box<dyn WindowSearch>,
+}
+
 /// Builds the pass index over every DONE row, inserting in file-id order.
 fn build_index(
     db: &Arc<Mutex<Database>>,
@@ -514,11 +519,13 @@ fn build_index(
     cancelled: &(dyn Fn() -> bool + Sync),
     timing: &mut IndexBuildTiming,
     tracks: &mut Vec<(FileId, Vec<f32>)>,
-) -> Result<Box<dyn WindowSearch>> {
+) -> Result<PassIndexes> {
     let dims = cfg.projection.out_dims(cfg.embedding_dims);
     // Windows per file are known from the sample counts: pick the backend before loading.
     let windows = LearnedEmbeddingsRepo::new(lock(db).conn()).window_count(cfg.model_id)?;
     let mut index = new_index(cfg.overrides.backend(windows), dims);
+    // At most eight short windows per primary window (11 samples).
+    let mut short = new_index(cfg.overrides.backend(windows.saturating_mul(8)), dims);
     // `files` is in file-id order and each chunk comes back in file-id order, so insertion order is
     // unchanged; one query per chunk (vectors only, no pHashes) instead of one lock and query per file.
     for chunk in files.chunks(250) {
@@ -536,7 +543,7 @@ fn build_index(
         // collect keeps row (file-id) order and the inserts stay sequential, so the index is the
         // same for any thread count.
         let project_started = Instant::now();
-        let projected: Vec<(FileId, Windows, Vec<f32>)> = rows
+        let projected: Vec<_> = rows
             .par_iter()
             .filter_map(|row| {
                 if row.dims as usize != cfg.embedding_dims {
@@ -551,19 +558,26 @@ fn build_index(
                 Some((
                     row.file_id,
                     window_vectors(&row.blob, cfg.embedding_dims, row.scale, cfg.projection),
+                    short_windows(&row.blob, cfg.embedding_dims, row.scale, cfg.projection),
                     recurrence::changes::energy(&row.blob, cfg.embedding_dims, row.scale),
                 ))
             })
             .collect();
         timing.project += elapsed_nanos(project_started);
         let insert_started = Instant::now();
-        for (file, windows, energy) in projected {
+        for (file, windows, brief, energy) in projected {
             index.insert(file, &windows);
+            if !brief.is_empty() {
+                short.insert(file, &brief);
+            }
             tracks.push((file, energy));
         }
         timing.insert += elapsed_nanos(insert_started);
     }
-    Ok(index)
+    Ok(PassIndexes {
+        primary: index,
+        short,
+    })
 }
 
 // A short anchor can recur in unrelated videos even when two files share
@@ -940,7 +954,10 @@ pub(super) fn run_pass_with_revision_bumps(
         let index_started = Instant::now();
         let mut timing = IndexBuildTiming::default();
         let mut tracks = Vec::new();
-        let index = build_index(db, cfg, &markers, cancelled, &mut timing, &mut tracks)?;
+        let PassIndexes {
+            primary: index,
+            short,
+        } = build_index(db, cfg, &markers, cancelled, &mut timing, &mut tracks)?;
         outcome.index_build_ms =
             u64::try_from(index_started.elapsed().as_millis()).unwrap_or(u64::MAX);
         outcome.index_read_ms = nanos_to_ms(timing.read);
@@ -950,20 +967,31 @@ pub(super) fn run_pass_with_revision_bumps(
         outcome.backend = Some(index.backend());
         outcome.indexed_files = index.file_count();
         let candidate_started = Instant::now();
-        let mut learned: Vec<Candidate> = if cold {
-            index.all_candidates(&params, cancelled)
-        } else {
-            dirty
-                .par_iter()
-                .flat_map_iter(|&f| {
-                    if cancelled() {
-                        Vec::new()
-                    } else {
-                        index.candidates_for(f, &params)
-                    }
-                })
-                .collect()
+        let search = |index: &dyn WindowSearch| -> Vec<Candidate> {
+            if cold {
+                index.all_candidates(&params, cancelled)
+            } else {
+                dirty
+                    .par_iter()
+                    .flat_map_iter(|&f| {
+                        if cancelled() {
+                            Vec::new()
+                        } else {
+                            index.candidates_for(f, &params)
+                        }
+                    })
+                    .collect()
+            }
         };
+        let mut learned = search(index.as_ref());
+        // Fill unused route capacity without replacing primary scores or
+        // passing one-second window positions as four-second offset hints.
+        learned.extend(search(short.as_ref()).into_iter().map(|mut hit| {
+            hit.offset_hint_ms = None;
+            hit.score = None;
+            hit
+        }));
+        drop(short);
         if cancelled() {
             return Err(Error::Cancelled);
         }
@@ -1522,6 +1550,28 @@ mod tests {
     }
 
     #[test]
+    fn interior_four_second_copy_reaches_verification_cold_and_incremental() {
+        let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
+        let config = cfg(&Projection::Identity, EvalOverrides::default());
+        let a = rows(71, 12);
+        let mut b = rows(72, 12);
+        b[2..6].clone_from_slice(&a[3..7]);
+        let first = add_file(lock(&db).conn(), "/short/source.mp4", &a, 10);
+        let second = add_file(lock(&db).conn(), "/short/edit.mp4", &b, 10);
+        run_pass(&db, &config, false, &|| false).unwrap().unwrap();
+        let checked = |id| {
+            LearnedRelationsRepo::new(lock(&db).conn())
+                .get(first, id)
+                .unwrap()
+                .is_some()
+        };
+        assert!(checked(second));
+        let third = add_file(lock(&db).conn(), "/short/later.mp4", &b, 20);
+        run_pass(&db, &config, false, &|| false).unwrap().unwrap();
+        assert!(checked(third));
+    }
+
+    #[test]
     fn panel_neighbors_limit_hubs_and_only_expand_affected_triplets() {
         let [a, b, c, d] = [1, 2, 3, 4].map(FileId);
         let edges = [(a, b), (c, b), (d, c)];
@@ -1822,7 +1872,7 @@ mod tests {
         let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
         let cfg = cfg(&Projection::Identity, EvalOverrides::default());
         let [a, b, c] = [1, 2, 3].map(|n| opening_episode(lock(&db).conn(), n));
-        let index = build_index(
+        let PassIndexes { primary: index, .. } = build_index(
             &db,
             &cfg,
             &[(a, 10), (b, 10), (c, 10)],
@@ -2267,7 +2317,7 @@ mod tests {
                     .num_threads(threads)
                     .build()
                     .unwrap();
-                let index = pool
+                let PassIndexes { primary: index, .. } = pool
                     .install(|| {
                         build_index(
                             &db,

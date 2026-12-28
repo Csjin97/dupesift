@@ -144,6 +144,33 @@ pub async fn run_startup_gate(
         }
     };
 
+    // 1-1. 원본을 바꾸거나 옮기는 단계에서 끊긴 적용은 업데이트 전 상태로 되돌린 뒤
+    // "DB 변경 전에 멈춘 작업"으로 처리한다. 되돌릴 수 없으면 기록을 그대로 두고 복구 대기로 간다.
+    let existing_sidecar = match existing_sidecar {
+        Some(sidecar) if dupesift_daemon::update_executor::interrupted_apply(&sidecar) => {
+            let p = db_path.to_path_buf();
+            let rewound = tokio::task::spawn_blocking(move || {
+                dupesift_daemon::update_executor::rewind_interrupted_apply(&p)
+            })
+            .await
+            .map_err(join_error("Interrupted update rewind"))?;
+            match rewound {
+                Ok(rewound) => {
+                    tracing::warn!(
+                        apply_step = ?sidecar.apply_step,
+                        "interrupted update returned the database to its pre-update state"
+                    );
+                    Some(rewound)
+                }
+                Err(err) => {
+                    tracing::error!(error = %err, "interrupted update could not be rewound");
+                    Some(sidecar)
+                }
+            }
+        }
+        other => other,
+    };
+
     // 2. 사이드카 phase 및 identity 대조 (P1: Applying/Failed 차단 및 Completed 완전 검증)
     let mut previous_failure = None;
     let mut previous_profile = false;

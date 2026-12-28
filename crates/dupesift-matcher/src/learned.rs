@@ -43,7 +43,7 @@ pub const ROUTE_CAP_MIN: usize = 100_000;
 /// Learned-route cap per indexed file, above [`ROUTE_CAP_MIN`].
 pub const ROUTE_CAP_PER_FILE: usize = 50;
 /// Window parameters and storage layout; part of [`index_version`].
-pub const WINDOW_LAYOUT: &str = "win8-hop4-mean-l2-int8-v2";
+pub const WINDOW_LAYOUT: &str = "win8-hop4-mean-l2-int8-v2/short8-20-win4-hop1-v1";
 
 /// Version of an index built for `model_id` with projection `projection_id` ("none" or the PCA id).
 /// A different value means the index must be rebuilt and its candidates re-verified.
@@ -77,6 +77,10 @@ impl Level1Params {
 /// scripts: fewer than 8 samples pool the whole file into one window, no samples give none.
 #[must_use]
 pub(crate) fn pooled_windows_f32(samples: &[f32], dims: usize) -> Vec<Vec<f32>> {
+    pool(samples, dims, WINDOW_SAMPLES, WINDOW_HOP)
+}
+
+fn pool(samples: &[f32], dims: usize, width: usize, hop: usize) -> Vec<Vec<f32>> {
     if dims == 0 {
         return Vec::new();
     }
@@ -102,12 +106,12 @@ pub(crate) fn pooled_windows_f32(samples: &[f32], dims: usize) -> Vec<Vec<f32>> 
     if count == 0 {
         return Vec::new();
     }
-    if count < WINDOW_SAMPLES {
+    if count < width {
         return vec![mean(0..count)];
     }
-    (0..=count - WINDOW_SAMPLES)
-        .step_by(WINDOW_HOP)
-        .map(|start| mean(start..start + WINDOW_SAMPLES))
+    (0..=count - width)
+        .step_by(hop)
+        .map(|start| mean(start..start + width))
         .collect()
 }
 
@@ -164,6 +168,25 @@ pub fn window_vectors(
         .collect();
     let pooled = pooled_windows_f32(&samples, dims);
     Windows::quantize(&projection.apply(&pooled))
+}
+
+/// Candidate-only windows for brief edits. Keep the normal index on its
+/// original time grid for offset hints and shared opening detection.
+#[must_use]
+pub fn short_windows(
+    blob: &[u8],
+    dims: usize,
+    scale: f32,
+    projection: &crate::learned_index::Projection,
+) -> Windows {
+    if dims == 0 || !(WINDOW_SAMPLES..=20).contains(&(blob.len() / dims)) {
+        return Windows::default();
+    }
+    let samples: Vec<_> = blob
+        .iter()
+        .map(|b| f32::from(i8::from_le_bytes([*b])) * scale)
+        .collect();
+    Windows::quantize(&projection.apply(&pool(&samples, dims, 4, 1)))
 }
 
 /// Integer dot product of two int8 vectors using signed 16-bit SIMD lanes.
