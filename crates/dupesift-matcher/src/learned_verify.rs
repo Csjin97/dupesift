@@ -66,7 +66,7 @@ pub const LEARNED_BRIDGED_MIN_BASE_DENSE_MS: u64 = 10_000;
 /// required when an alignment relies on gaps beyond `partial_clip_params().max_missed_scenes()`.
 pub const LEARNED_BRIDGED_MIN_DENSITY_X1000: u32 = 120;
 /// Version of the verification rule; part of the learned relation version.
-pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer3/insert1";
+pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer3/insert1/short-motion2";
 
 /// Votes a bucket needs before it is verified: an offset with fewer matching sample pairs cannot
 /// reach the three matched samples the partial parameters require.
@@ -439,7 +439,7 @@ pub fn synchronized_changes(left: &LearnedSequence, right: &LearnedSequence) -> 
 }
 
 // With fewer than ten samples a real excerpt may have only a few transitions.
-// Demand motion evidence only if appearance alone supports multiple time shifts.
+// Multiple supported shifts require the full motion check even for short clips.
 fn competing_offsets(a: &LearnedSequence, b: &LearnedSequence) -> bool {
     let mut votes = [0u8; 17]; // offsets -8..=8 for equal lengths up to nine
     let mut supported = 0;
@@ -465,16 +465,37 @@ fn competing_offsets(a: &LearnedSequence, b: &LearnedSequence) -> bool {
 
 // Short talking-head excerpts may have continuously changing hashes but
 // unrelated motion. Look for three changes agreeing at one time shift.
-fn unrelated_short_motion(a: &LearnedSequence, b: &LearnedSequence) -> bool {
+fn unrelated_short_motion(a: &LearnedSequence, b: &LearnedSequence, matched: usize) -> bool {
     if !(4..=45).contains(&a.len())
         || a.len() != b.len()
         || !a.has_phashes()
         || !b.has_phashes()
         || a.sample_phashes() == b.sample_phashes()
-        || (a.len() < 10 && !competing_offsets(a, b))
     {
         return false;
     }
+    let required = if a.len() < 10 && !competing_offsets(a, b) {
+        // At most half the clip and only the minimum three matches: a shared
+        // background can explain all three. Preserve a near-identical frame
+        // anchor, otherwise require the two transitions of a three-frame copy.
+        if matched != MIN_BUCKET_VOTES || matched * 2 > a.len() {
+            return false;
+        }
+        for (i, &p) in a.sample_phashes().iter().enumerate() {
+            for (j, &q) in b.sample_phashes().iter().enumerate() {
+                if !is_uninformative_phash(p)
+                    && !is_uninformative_phash(q)
+                    && hamming_distance(p, q) <= STATIC_MAX_PHASH_DISTANCE
+                    && a.cosine(i, b, j) >= SAMPLE_THRESHOLD
+                {
+                    return false;
+                }
+            }
+        }
+        MIN_BUCKET_VOTES - 1
+    } else {
+        MIN_BUCKET_VOTES
+    };
     let (x, y) = (a.differences(), b.differences());
     let mut votes = [0u8; 90];
     for i in 0..x.len() {
@@ -482,7 +503,7 @@ fn unrelated_short_motion(a: &LearnedSequence, b: &LearnedSequence) -> bool {
             if x.cosine(i, &y, j) >= 0.30 {
                 let count = &mut votes[i + y.len() - j];
                 *count += 1;
-                if *count >= 3 {
+                if usize::from(*count) >= required {
                     return false;
                 }
             }
@@ -952,7 +973,7 @@ pub fn decide_pair_with_thresholds(
         (b_seq, a_seq)
     };
     let vetoed = !phash_found
-        && (unrelated_short_motion(clip_seq, source_seq)
+        && (unrelated_short_motion(clip_seq, source_seq, matched.alignment.matched_scenes)
             || matched.is_static(clip_seq, source_seq)
                 && temporal_veto_fails_at_threshold(
                     clip_seq,
@@ -1214,6 +1235,67 @@ mod tests {
     }
 
     #[test]
+    fn short_shared_background_does_not_prove_a_copy() {
+        // Shared scene on axis zero, independent foreground on disjoint axes.
+        let scene = |base: usize, visible: [usize; 3], weight: f32| {
+            let mut rows = vec![vec![0.0; D]; 6];
+            for (i, row) in rows.iter_mut().enumerate() {
+                row[0] = if visible.contains(&i) { weight } else { 0.70 };
+                row[base + i] = (1.0 - row[0] * row[0]).sqrt();
+            }
+            let bank = if base == 1 { 0 } else { 32 };
+            let hashes = (0..6).map(|i| 0xff << (bank + 4 * i)).collect();
+            seq(&rows, Some(hashes))
+        };
+        let mut accepted = Vec::new();
+        for (case, visible, weight) in [
+            ("mixed", [0, 2, 5], 0.86),
+            ("single", [0, 2, 4], 0.86),
+            ("adjacent", [1, 3, 5], 0.95),
+        ] {
+            let a = scene(1, [0, 2, 4], weight);
+            let b = scene(9, visible, weight);
+            let decision = decide_pair(FileId(1), &a, FileId(2), &b, Some(0), false, None);
+            let hit = decision.matched.as_ref().expect(case);
+            assert_eq!(hit.alignment.matched_scenes, 3, "{case}");
+            if decision.accepted() {
+                accepted.push(case);
+            }
+        }
+        assert!(accepted.is_empty(), "{accepted:?}");
+    }
+
+    #[test]
+    fn short_partial_keeps_a_frame_anchor_or_two_masked_transitions() {
+        let rows = unit_rows(33, 6);
+        let hashes = vec![
+            0xff,
+            0xff00,
+            0x00ff_0000,
+            0xff00_0000,
+            0x00ff_0000_0000,
+            0xff00_0000_0000,
+        ];
+        let a = seq(&rows, Some(hashes.clone()));
+        for masked in [false, true] {
+            let mut other = unit_rows(34, 6);
+            let mut other_hashes = vec![0xffff; 6];
+            if masked {
+                other[2..5].clone_from_slice(&noisy(&rows[1..4], 35, 0.3));
+            } else {
+                // Two separated copied frames plus a third after an insertion.
+                for (i, j) in [(0, 0), (2, 3), (4, 5)] {
+                    other[j].clone_from(&rows[i]);
+                    other_hashes[j] = hashes[i];
+                }
+            }
+            let b = seq(&other, Some(other_hashes));
+            let decision = decide_pair(FileId(1), &a, FileId(2), &b, Some(0), false, None);
+            assert!(decision.accepted(), "masked={masked}: {decision:?}");
+        }
+    }
+
+    #[test]
     fn a_single_short_offset_does_not_need_three_matching_changes() {
         let a = unit_rows(21, 6);
         let mut b = unit_rows(22, 6);
@@ -1224,7 +1306,7 @@ mod tests {
         let a = seq(&a, Some(hashes.clone()));
         let b = seq(&b, Some(hashes.into_iter().rev().collect()));
         assert!(!competing_offsets(&a, &b));
-        assert!(!unrelated_short_motion(&a, &b));
+        assert!(!unrelated_short_motion(&a, &b, 3));
     }
 
     #[test]
