@@ -46,6 +46,11 @@ fn required_duration_ms(metadata: &VideoMetadata) -> Result<u64> {
         .ok_or_else(|| Error::Unsupported("decode: probe reported no usable duration".into()))
 }
 
+fn within_dimension_cap(metadata: &VideoMetadata) -> bool {
+    let cap = crate::fallback::MAX_PROBE_DIMENSION;
+    metadata.resolution.width <= cap && metadata.resolution.height <= cap
+}
+
 pub fn probe_for_decode(
     bins: &FfmpegBinaries,
     path: &Path,
@@ -53,10 +58,15 @@ pub fn probe_for_decode(
 ) -> Result<VideoMetadata> {
     let native = match crate::probe::probe_cancellable(path, cancel) {
         Ok(metadata) => {
-            if !metadata.resolution.is_empty() && usable_duration_ms(&metadata).is_some() {
+            if !metadata.resolution.is_empty()
+                && within_dimension_cap(&metadata)
+                && usable_duration_ms(&metadata).is_some()
+            {
                 return Ok(metadata);
             }
-            Some(metadata)
+            // A header size past the cap is not trusted: frame buffers are sized from it, so ask
+            // ffprobe (which applies the same cap) instead.
+            Some(metadata).filter(within_dimension_cap)
         }
         Err(err) if fallback::should_probe_fallback(&err) => None,
         Err(err) => return Err(err),
@@ -448,5 +458,16 @@ mod tests {
                 .unwrap(),
             weak_native()
         );
+    }
+
+    /// Frame buffers are sized from the probe, so a header claiming 100000x100000 must not pass.
+    #[test]
+    fn header_sizes_past_the_cap_are_not_trusted() {
+        let mut huge = weak_native();
+        assert!(within_dimension_cap(&huge));
+        huge.resolution = Resolution::new(100_000, 360);
+        assert!(!within_dimension_cap(&huge));
+        huge.resolution = Resolution::new(640, fallback::MAX_PROBE_DIMENSION + 1);
+        assert!(!within_dimension_cap(&huge));
     }
 }

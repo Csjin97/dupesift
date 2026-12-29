@@ -25,6 +25,7 @@ pub use decode::{
 };
 #[cfg(any(feature = "heavy-tests", feature = "gpu-tests"))]
 pub use decode::{decode_timestamp_grid, plan_fallback_timestamps};
+pub(crate) use probe::MAX_PROBE_DIMENSION;
 pub use probe::{probe_fallback, probe_fallback_cancellable};
 pub use timeout::{
     RENDER_TIMEOUT_SECS, TIMEOUT_TOKEN, file_execution_budget, hide_console_window,

@@ -61,6 +61,10 @@ macro_rules! reset_color_tags {
 /// and HLG), so clearing them changes nothing for valid files. Valid matrix tags affect pixels;
 /// a reserved matrix is handled separately before the filter graph (see `matrix`).
 pub const RESET_COLOR_TAGS: &str = reset_color_tags!();
+/// Stream selector for the main video in every decode path. Capital `V` leaves out attached
+/// pictures (cover art, thumbnails), so a file whose first video stream is a cover still decodes
+/// the film; for files without such a stream it picks the same stream as `0:v:0`.
+pub const MAIN_VIDEO_MAP: &str = "0:V:0";
 /// Gray conversion used by every fingerprint decode path.
 pub(crate) const GRAY_FILTER: &str = concat!(reset_color_tags!(), ",format=gray");
 
@@ -1119,7 +1123,7 @@ fn single_frame_decode_args(
         args.push(format_seconds(timestamp_ms).into());
     }
     args.push("-map".into());
-    args.push("0:v:0".into());
+    args.push(MAIN_VIDEO_MAP.into());
     append_raw_gray_thread_limits(&mut args);
     for flag in [
         "-frames:v",
@@ -1339,14 +1343,18 @@ fn batch_window_decode_args(window_pts_ms: &[u64], path: &Path, hwaccel: bool) -
     }
     let vf = format!("select='{select}',{GRAY_FILTER}");
 
-    let capacity = if hwaccel { 28 } else { 26 };
+    let capacity = if hwaccel { 29 } else { 27 };
     let mut args: Vec<OsString> = Vec::with_capacity(capacity);
     for flag in [
         "-v",
         "error",
         "-hide_banner",
         "-nostdin",
+        // `-copyts` keeps source timestamps so `select` can compare against grid times, but
+        // those include the file's start offset while `-ss` and the grid are relative to the
+        // start: `-start_at_zero` removes the offset (no change for files that start at 0).
         "-copyts",
+        "-start_at_zero",
         "-max_error_rate",
         "1.0",
     ] {
@@ -1362,7 +1370,7 @@ fn batch_window_decode_args(window_pts_ms: &[u64], path: &Path, hwaccel: bool) -
     args.push("-i".into());
     args.push(path.as_os_str().to_owned());
     args.push("-map".into());
-    args.push("0:v:0".into());
+    args.push(MAIN_VIDEO_MAP.into());
     append_raw_gray_thread_limits(&mut args);
     args.push("-to".into());
     args.push(format_seconds(last + WINDOW_TO_PAD_MS).into());
@@ -1905,7 +1913,7 @@ mod tests {
         assert!(ss < i, "-ss must come before -i: {rendered:?}");
         assert_eq!(rendered[ss + 1], "0.500");
         assert_eq!(rendered[i + 1], "/clip.webm");
-        assert!(rendered.windows(2).any(|w| w == ["-map", "0:v:0"]));
+        assert!(rendered.windows(2).any(|w| w == ["-map", "0:V:0"]));
         assert!(rendered.windows(2).any(|w| w == ["-frames:v", "1"]));
         assert!(rendered.windows(2).any(|w| w == ["-threads:v", "2"]));
         assert!(rendered.contains(
@@ -1927,7 +1935,7 @@ mod tests {
         assert!(i < ss, "accurate -ss must come after -i: {rendered:?}");
         assert_eq!(rendered[ss + 1], "1.500");
         assert_eq!(rendered[i + 1], "/clip.mp4");
-        assert!(rendered.windows(2).any(|w| w == ["-map", "0:v:0"]));
+        assert!(rendered.windows(2).any(|w| w == ["-map", "0:V:0"]));
         assert!(rendered.windows(2).any(|w| w == ["-frames:v", "1"]));
         assert!(rendered.windows(2).any(|w| w == ["-threads:v", "2"]));
         assert_eq!(rendered.last().expect("last"), "-");
@@ -2043,15 +2051,17 @@ mod tests {
             .collect();
 
         assert!(
-            rendered.iter().any(|a| a == "-copyts"),
-            "batch window must use -copyts: {rendered:?}"
+            rendered
+                .windows(2)
+                .any(|w| w == ["-copyts", "-start_at_zero"]),
+            "batch window must compare start-relative times: {rendered:?}"
         );
         let ss = rendered.iter().position(|a| a == "-ss").expect("-ss");
         let i = rendered.iter().position(|a| a == "-i").expect("-i");
         assert!(ss < i, "-ss must precede -i: {rendered:?}");
         assert_eq!(rendered[ss + 1], "7.500");
         assert_eq!(rendered[i + 1], "/clip.webm");
-        assert!(rendered.windows(2).any(|w| w == ["-map", "0:v:0"]));
+        assert!(rendered.windows(2).any(|w| w == ["-map", "0:V:0"]));
         let to = rendered.iter().position(|a| a == "-to").expect("-to");
         assert_eq!(rendered[to + 1], "12.700");
         assert!(

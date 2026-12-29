@@ -347,7 +347,7 @@ fn probe_branch_actual_pts_ms(bins: &FfmpegBinaries, path: &Path) -> (Vec<u64>, 
         .arg(path)
         .args([
             "-filter_complex",
-            "[0:v:0]setpts=PTS-STARTPTS,split=2[g][r];\
+            "[0:V:0]setpts=PTS-STARTPTS,split=2[g][r];\
              [g]select='isnan(prev_selected_t)+gte(t,prev_selected_t+1.000)',showinfo[go];\
              [r]fps=1,showinfo[ro]",
             "-filter_complex_threads",

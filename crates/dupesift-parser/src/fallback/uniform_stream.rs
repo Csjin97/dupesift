@@ -130,7 +130,7 @@ fn uniform_head_anchor_args(path: &Path) -> Vec<OsString> {
     .map(OsString::from)
     .collect();
     append_canonical_input_args(&mut args, None, path, None);
-    args.extend(["-map", "0:v:0", "-an", "-vf"].map(OsString::from));
+    args.extend(["-map", super::decode::MAIN_VIDEO_MAP, "-an", "-vf"].map(OsString::from));
     args.push(format!("{},crop=1:1:0:0", super::decode::GRAY_FILTER).into());
     append_framecrc_output_args(&mut args, Some(1), "pipe:1");
     args
@@ -154,7 +154,7 @@ fn uniform_near_start_args(path: &Path, target_ms: u64) -> Vec<OsString> {
     args.push("-filter_complex".into());
     args.push(
         format!(
-            "[0:v:0]{prefix},{gray},split=2[p][m0];[m0]crop=1:1:0:0[m]",
+            "[0:V:0]{prefix},{gray},split=2[p][m0];[m0]crop=1:1:0:0[m]",
             gray = super::decode::GRAY_FILTER
         )
         .into(),
@@ -188,7 +188,7 @@ fn uniform_anchored_seek_args(path: &Path, seek_ms: u64, min_raw_pts: i64) -> Ve
     args.push("-filter_complex".into());
     args.push(
         format!(
-            "[0:v:0]select='gte(pts,{min_raw_pts})',{gray},split=2[p][m0];[m0]crop=1:1:0:0[m]",
+            "[0:V:0]select='gte(pts,{min_raw_pts})',{gray},split=2[p][m0];[m0]crop=1:1:0:0[m]",
             gray = super::decode::GRAY_FILTER
         )
         .into(),
@@ -567,16 +567,13 @@ fn near_start_once(
         let (finished, completion) = mpsc::sync_channel(1);
         scope.spawn(|| {
             let mut time_base: Option<(u64, u64)> = None;
-            for line in BufReader::new(stderr)
-                .lines()
-                .map_while(std::io::Result::ok)
-            {
-                if let Some(tb) = parse_framecrc_time_base(&line) {
+            for_each_stderr_line(stderr, |line| {
+                if let Some(tb) = parse_framecrc_time_base(line) {
                     time_base = Some(tb);
-                } else if let Some(pts) = parse_framecrc_pts(&line) {
+                } else if let Some(pts) = parse_framecrc_pts(line) {
                     let _ = pts_tx.send((time_base, pts));
                 }
-            }
+            });
         });
 
         let last_activity = &last_activity;
@@ -948,7 +945,7 @@ pub(crate) fn uniform_stream_args(
         path,
         hw.as_ref().map(|(hw_args, _)| hw_args.as_slice()),
     );
-    for flag in ["-map", "0:v:0", "-an", "-vf"] {
+    for flag in ["-map", super::decode::MAIN_VIDEO_MAP, "-an", "-vf"] {
         args.push(flag.into());
     }
     let interval_ms = timestamps
@@ -1040,6 +1037,30 @@ fn parse_pts_ms_with_tb(line: &str, time_base: Option<(u64, u64)>) -> Option<u64
         return Some(pts_to_ms(pts, num, den));
     }
     parse_pts_ms(line)
+}
+
+/// `s:WxH` of a showinfo frame line: the size of the frame FFmpeg is about to write.
+fn parse_frame_size(line: &str) -> Option<(u32, u32)> {
+    let token = line.split(" s:").nth(1)?.split_whitespace().next()?;
+    let (w, h) = token.split_once('x')?;
+    Some((w.parse().ok()?, h.parse().ok()?))
+}
+
+/// Calls `on_line` for every stderr line. Bytes that are not UTF-8 (a path or tag printed raw)
+/// are replaced instead of ending the read, so later showinfo timestamps still arrive.
+fn for_each_stderr_line(stderr: impl Read, mut on_line: impl FnMut(&str)) {
+    let mut reader = BufReader::new(stderr);
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&raw);
+                on_line(line.trim_end_matches(['\r', '\n']));
+            }
+        }
+    }
 }
 
 fn parse_pts_ms(line: &str) -> Option<u64> {
@@ -1143,6 +1164,13 @@ where
     {
         result = Err(Error::Decode(format!("{PARTIAL_STREAM_TOKEN}: {error}")));
     }
+    // Same for a redo that ends cleanly with no samples: `Ok(0)` sends the caller to the
+    // timestamp grid, which would deliver the file again from the start.
+    if resume.delivered_any() && matches!(result, Ok(0)) {
+        result = Err(Error::Decode(format!(
+            "{PARTIAL_STREAM_TOKEN}: software redo produced no samples after hardware decode failed partway"
+        )));
+    }
     if matches!(result, Ok(count) if count > 0) {
         // The tail after the last sample; FFmpeg has exited, so no budget runs meanwhile.
         pacer.finish(&|| cancel.fired());
@@ -1196,7 +1224,11 @@ where
     // Time spent waiting for the disk rate is the caller's choice, not decoder time: it does not
     // count toward the execution budget.
     let paced_ns = AtomicU64::new(0);
-    let (pts_tx, pts_rx) = mpsc::channel::<u64>();
+    // Start of a disk-rate wait still in progress: the watcher excludes it too, so a long wait
+    // is neither budget time nor a stall.
+    let pacing_since = Mutex::new(None::<Instant>);
+    // A frame's timestamp, or its size when that differs from the probed size.
+    let (pts_tx, pts_rx) = mpsc::channel::<std::result::Result<u64, (u32, u32)>>();
     let tail = Mutex::new(super::StderrTail::new(super::StderrTail::DEFAULT_LIMIT));
 
     // 감시 스레드만 사유를 남긴다(취소·시간 초과·멈춤).
@@ -1221,42 +1253,52 @@ where
         };
         scope.spawn(|| {
             let mut time_base: Option<(u64, u64)> = None;
-            for line in BufReader::new(stderr)
-                .lines()
-                .map_while(std::io::Result::ok)
-            {
+            for_each_stderr_line(stderr, |line| {
                 if line.contains("Parsed_showinfo") {
-                    if let Some(tb) = parse_time_base(&line) {
+                    if let Some(tb) = parse_time_base(line) {
                         time_base = Some(tb);
-                    } else if let Some(ms) = parse_pts_ms_with_tb(&line, time_base) {
-                        let _ = pts_tx.send(ms);
+                    } else if let Some(ms) = parse_pts_ms_with_tb(line, time_base) {
+                        // Raw frames are cut at the probed size: a different real size would
+                        // splice neighbouring frames into one sample.
+                        let sent = match parse_frame_size(line) {
+                            Some(size) if size != (width, height) => Err(size),
+                            _ => Ok(ms),
+                        };
+                        let _ = pts_tx.send(sent);
                     }
                 } else if line.contains("rror") {
                     tail.lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .push(line);
+                        .push(line.to_owned());
                 }
-            }
+            });
         });
         // 취소·시간 초과·멈춤을 감시한다. 읽기가 막혀 있어도 프로세스를 끝내 읽기를 풀어 준다.
         let last_frame = &last_frame;
         let paced_ns = &paced_ns;
+        let pacing_since = &pacing_since;
         scope.spawn(move || {
             loop {
                 if cancel.fired() {
                     kill("cancelled");
                     break;
                 }
-                let disk_wait = Duration::from_nanos(paced_ns.load(Ordering::Relaxed));
+                let waiting = pacing_since
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .map(|since| since.elapsed());
+                let disk_wait = Duration::from_nanos(paced_ns.load(Ordering::Relaxed))
+                    + waiting.unwrap_or_default();
                 if started.elapsed().saturating_sub(disk_wait) > budget_limit {
                     kill("execution budget");
                     break;
                 }
-                if last_frame
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .elapsed()
-                    > STALL_TIMEOUT
+                if waiting.is_none()
+                    && last_frame
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .elapsed()
+                        > STALL_TIMEOUT
                 {
                     kill("stalled");
                     break;
@@ -1291,10 +1333,19 @@ where
             if let Some(start) = start {
                 timestamp_time += start.elapsed();
             }
-            let Ok(timestamp_ms) = timestamp else {
-                return Err(Error::Decode(
-                    "uniform stream: frame without a timestamp".into(),
-                ));
+            let timestamp_ms = match timestamp {
+                Ok(Ok(ms)) => ms,
+                Ok(Err((real_w, real_h))) => {
+                    return Err(Error::Decode(format!(
+                        "uniform stream: decoded frame size {real_w}x{real_h} differs from the \
+                         probed {width}x{height}"
+                    )));
+                }
+                Err(_) => {
+                    return Err(Error::Decode(
+                        "uniform stream: frame without a timestamp".into(),
+                    ));
+                }
             };
             if emitted >= timestamps.len() {
                 return Ok(false);
@@ -1311,12 +1362,15 @@ where
                 frames_read += 1;
             }
             let pacing = Instant::now();
+            *pacing_since.lock().unwrap_or_else(PoisonError::into_inner) = Some(pacing);
             pacer.advance(timestamp_ms.min(duration_ms), &|| cancel.fired());
             let waited = pacing.elapsed();
+            // Add the wait before clearing the marker, so the watcher never sees it in neither.
             paced_ns.fetch_add(
                 u64::try_from(waited.as_nanos()).unwrap_or(u64::MAX),
                 Ordering::Relaxed,
             );
+            *pacing_since.lock().unwrap_or_else(PoisonError::into_inner) = None;
             *last_frame.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
             // The callback only borrows `&GrayscaleFrame`; once it returns, no reference to
             // `frame.pixels` can outlive the call, so reclaiming `buf` for the next read is sound.
@@ -1425,6 +1479,84 @@ mod tests {
         let mut fresh = MidstreamResume::default();
         fresh.restart();
         assert!(fresh.admit(0));
+    }
+
+    #[test]
+    fn showinfo_frame_size_is_read_from_the_s_field() {
+        let line = "[Parsed_showinfo_2 @ 0x1] n:   0 pts:      0 pts_time:0 duration:1 \
+                    pos: 48 fmt:yuv420p sar:1/1 s:1920x1080 i:P iskey:1 type:I";
+        assert_eq!(parse_frame_size(line), Some((1920, 1080)));
+        assert_eq!(
+            parse_frame_size("[Parsed_showinfo_2 @ 0x1] config in time_base: 1/25"),
+            None
+        );
+    }
+
+    #[test]
+    fn stderr_lines_after_invalid_utf8_still_arrive() {
+        let mut raw = b"first\n".to_vec();
+        raw.extend_from_slice(b"tag \xff\xfe raw\r\n");
+        raw.extend_from_slice(b"[Parsed_showinfo_2] n:0 pts:40 pts_time:0.04\n");
+        let mut lines = Vec::new();
+        for_each_stderr_line(raw.as_slice(), |line| lines.push(line.to_owned()));
+        assert_eq!(lines.len(), 3);
+        assert!(lines[1].starts_with("tag ") && lines[1].ends_with(" raw"));
+        assert_eq!(parse_pts_ms(&lines[2]), Some(40));
+    }
+
+    /// Hardware delivers samples and fails; the software redo exits cleanly with nothing. The
+    /// result must stay partial, or the caller's timestamp grid repeats the file from 0 ms.
+    #[test]
+    #[cfg(windows)]
+    fn empty_software_redo_after_partial_hardware_stays_partial() {
+        let Ok(bins) = FfmpegBinaries::resolve() else {
+            assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
+            return;
+        };
+        if hw_decode_args(false).is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        let made = Command::new(bins.ffmpeg())
+            .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=160x90:rate=25:duration=6")
+            .args(["-c:v", "mpeg4", "-pix_fmt", "yuv420p", "-g", "25", "-y"])
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let wrapper = dir.path().join("ffmpeg_hw_then_empty.cmd");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "@echo off\r\necho %* | findstr /C:\"-hwaccel\" >nul\r\nif not %errorlevel%==0 exit /b 0\r\n\"{}\" %*\r\nexit /b 1\r\n",
+                bins.ffmpeg().display()
+            ),
+        )
+        .unwrap();
+        let hw_only_bins = FfmpegBinaries::new(wrapper, bins.ffprobe().to_path_buf());
+        let mut delivered = 0usize;
+        let result = decode_uniform_streaming(
+            &hw_only_bins,
+            &video,
+            6000,
+            160,
+            90,
+            8,
+            Cancel::default(),
+            true,
+            false,
+            &mut |_| {
+                delivered += 1;
+                Ok(())
+            },
+        );
+        if delivered == 0 {
+            return; // The hardware run itself produced nothing here: not the case under test.
+        }
+        let message = result.unwrap_err().to_string();
+        assert!(message.contains(PARTIAL_STREAM_TOKEN), "{message}");
     }
 
     #[test]

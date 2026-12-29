@@ -11,7 +11,7 @@ use super::binary::FfmpegBinaries;
 use crate::cancel::Cancel;
 use crate::probe::{ContainerKind, VideoMetadata, container_kind_from_path, fps_to_x1000};
 
-const MAX_PROBE_DIMENSION: u32 = 16_384;
+pub(crate) const MAX_PROBE_DIMENSION: u32 = 16_384;
 
 pub fn probe_fallback(bins: &FfmpegBinaries, path: &Path) -> Result<VideoMetadata> {
     probe_fallback_cancellable(bins, path, Cancel::default())
@@ -62,9 +62,15 @@ fn parse_ffprobe_metadata(json: &str, container: ContainerKind) -> Result<VideoM
         .get("streams")
         .and_then(Value::as_array)
         .ok_or_else(|| Error::Parse("ffprobe json: missing `streams` array".into()))?;
+    // The same stream the decoders map (`MAIN_VIDEO_MAP`): skip cover art and thumbnails.
     let video = streams
         .iter()
-        .find(|s| s.get("codec_type").and_then(Value::as_str) == Some("video"))
+        .find(|s| {
+            s.get("codec_type").and_then(Value::as_str) == Some("video")
+                && s.pointer("/disposition/attached_pic")
+                    .and_then(Value::as_u64)
+                    != Some(1)
+        })
         .ok_or_else(|| Error::Parse("ffprobe json: no video stream".into()))?;
 
     let codec_name = video
@@ -302,6 +308,28 @@ mod tests {
         assert_eq!(metadata.codec, Codec::H264);
         assert_eq!(metadata.resolution.width, 640);
         assert_eq!(metadata.resolution.height, 360);
+    }
+
+    #[test]
+    fn cover_art_before_the_film_is_skipped() {
+        const JSON: &str = r#"{
+          "streams": [
+            {
+              "index": 0, "codec_name": "mjpeg", "codec_type": "video",
+              "width": 600, "height": 600, "disposition": { "attached_pic": 1 }
+            },
+            {
+              "index": 1, "codec_name": "h264", "codec_type": "video",
+              "width": 1280, "height": 720, "avg_frame_rate": "25/1",
+              "duration": "2.000000", "disposition": { "attached_pic": 0 }
+            }
+          ],
+          "format": { "duration": "2.000000" }
+        }"#;
+
+        let metadata = parse_ffprobe_metadata(JSON, ContainerKind::Mp4).expect("parse");
+        assert_eq!(metadata.codec, Codec::H264);
+        assert_eq!(metadata.resolution.width, 1280);
     }
 
     #[test]

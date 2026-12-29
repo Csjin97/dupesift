@@ -165,7 +165,7 @@ fn split_noref_args(
         ""
     };
     let filter_complex = format!(
-        "[0:v:0]setpts=PTS-STARTPTS,split=2[grayin][rgbin];\
+        "[0:V:0]setpts=PTS-STARTPTS,split=2[grayin][rgbin];\
          [grayin]select='{selected}',{download}{RESET_COLOR_TAGS},format=gray[grayout];\
          [rgbin]fps=1,{download}{RESET_COLOR_TAGS},scale={rgb_size}:{rgb_size}[rgbout]"
     );
@@ -716,6 +716,8 @@ where
     let last_infer_progress = Arc::new(Mutex::new(Instant::now()));
     let push_started = Mutex::new(None::<Instant>);
     let paced_ns = AtomicU64::new(0);
+    // Start of a disk-rate wait still in progress, excluded by the watchdog like finished waits.
+    let pacing_since = Mutex::new(None::<Instant>);
     let queue_wait_ns = AtomicU64::new(0);
     let session_wait_ns = Arc::new(AtomicU64::new(0));
     let stall_reason = Arc::new(Mutex::new(None::<&'static str>));
@@ -789,6 +791,7 @@ where
         let last_infer_progress_wd = Arc::clone(&last_infer_progress);
         let push_started_wd = &push_started;
         let paced_ns_wd = &paced_ns;
+        let pacing_since_wd = &pacing_since;
         let queue_wait_ns_wd = &queue_wait_ns;
         let demux_done_wd = &demux_done;
         let cancel_shared_wd = Arc::clone(&cancel_shared);
@@ -856,22 +859,27 @@ where
                             frame_queue_wd.close_consumer();
                         }
                     } else {
+                        let pacing = pacing_since_wd
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .map(|since| since.elapsed());
                         let excluded = Duration::from_nanos(
                             paced_ns_wd
                                 .load(Ordering::Relaxed)
                                 .saturating_add(queue_wait_ns_wd.load(Ordering::Relaxed)),
-                        );
+                        ) + pacing.unwrap_or_default();
                         if started.elapsed().saturating_sub(excluded) > timeouts.budget_limit {
                             if kill_if_demuxing_wd("execution budget") {
                                 infer_cancel_wd.cancel();
                                 frame_queue_wd.close_consumer();
                                 break;
                             }
-                        } else if last_progress_wd
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .elapsed()
-                            > timeouts.decode_stall
+                        } else if pacing.is_none()
+                            && last_progress_wd
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .elapsed()
+                                > timeouts.decode_stall
                             && kill_if_demuxing_wd("stalled")
                         {
                             infer_cancel_wd.cancel();
@@ -1174,11 +1182,13 @@ where
                         }
                         let timestamp_ms = header.pts_ms;
                         let pacing = Instant::now();
+                        *pacing_since.lock().unwrap_or_else(PoisonError::into_inner) = Some(pacing);
                         pacer.advance(timestamp_ms.min(duration_ms), &|| cancel.fired());
                         paced_ns.fetch_add(
                             u64::try_from(pacing.elapsed().as_nanos()).unwrap_or(u64::MAX),
                             Ordering::Relaxed,
                         );
+                        *pacing_since.lock().unwrap_or_else(PoisonError::into_inner) = None;
                         *last_progress.lock().unwrap_or_else(PoisonError::into_inner) =
                             Instant::now();
                         let gray_frame = GrayscaleFrame {
