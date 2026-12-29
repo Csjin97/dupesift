@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 use dupesift_core::{Error, Result};
 use dupesift_parser::cancel::{Cancel, ReadPacer};
 use dupesift_parser::fallback::{
-    FFMPEG_VIDEO_DECODE_THREADS, FfmpegBinaries, RESET_COLOR_TAGS, ReservedMatrix, StderrTail,
-    file_execution_budget, format_seconds, hw_decode_args, log_hardware_decode_device_once,
-    wait_child_without_holding_lock,
+    BudgetCharge, FFMPEG_VIDEO_DECODE_THREADS, FfmpegBinaries, FileBudgetClock, RESET_COLOR_TAGS,
+    ReservedMatrix, StderrTail, file_execution_budget, format_seconds, hw_decode_args,
+    log_hardware_decode_device_once, wait_child_without_holding_lock,
 };
 use dupesift_parser::sparse::GrayscaleFrame;
 
@@ -281,6 +281,8 @@ where
     // A software redo after a hardware failure partway continues from the last gray frame the
     // caller received, so its fingerprint builders see every grid sample exactly once.
     let resume = std::cell::RefCell::new(dupesift_parser::fallback::MidstreamResume::default());
+    // Every attempt below (merged audio, video-only, software redo) shares the file's limit.
+    let clock = FileBudgetClock::for_file();
     let on_gray = &mut |frame: &GrayscaleFrame| {
         if resume.borrow_mut().admit(frame.timestamp_ms) {
             on_gray(frame)
@@ -305,6 +307,7 @@ where
         pool,
         throttle,
         &mut pacer,
+        &clock,
         on_gray,
     );
 
@@ -344,6 +347,7 @@ where
             pool,
             throttle,
             &mut pacer,
+            &clock,
             on_gray,
         );
     }
@@ -381,6 +385,7 @@ where
             pool,
             throttle,
             &mut pacer,
+            &clock,
             on_gray,
         )
     } else {
@@ -584,12 +589,15 @@ fn run_attempt<F>(
     pool: &Arc<LearnedInferencePool>,
     throttle: Option<&Arc<ThrottleControl>>,
     pacer: &mut ReadPacer<'_>,
+    clock: &FileBudgetClock,
     on_gray: &mut F,
 ) -> std::result::Result<SplitDecodeOutput, AttemptError>
 where
     F: FnMut(&GrayscaleFrame) -> Result<()>,
 {
     let mut run = |fix| {
+        let mut timeouts = AttemptTimeouts::for_pool(pool);
+        timeouts.budget_limit = clock.remaining();
         run_attempt_with_timeouts(
             bins,
             path,
@@ -605,7 +613,8 @@ where
             pool,
             throttle,
             pacer,
-            AttemptTimeouts::for_pool(pool),
+            timeouts,
+            Some(clock),
             fix,
             on_gray,
         )
@@ -642,6 +651,8 @@ fn run_attempt_with_timeouts<F>(
     throttle: Option<&Arc<ThrottleControl>>,
     pacer: &mut ReadPacer<'_>,
     timeouts: AttemptTimeouts,
+    // Charged with this attempt's decoder time, so a later attempt on the file gets the rest.
+    clock: Option<&FileBudgetClock>,
     fix: Option<ReservedMatrix>,
     on_gray: &mut F,
 ) -> std::result::Result<SplitDecodeOutput, AttemptError>
@@ -719,6 +730,8 @@ where
     // Start of a disk-rate wait still in progress, excluded by the watchdog like finished waits.
     let pacing_since = Mutex::new(None::<Instant>);
     let queue_wait_ns = AtomicU64::new(0);
+    let excluded_waits = [&paced_ns, &queue_wait_ns];
+    let _charge = clock.map(|clock| BudgetCharge::new(clock, started, &excluded_waits));
     let session_wait_ns = Arc::new(AtomicU64::new(0));
     let stall_reason = Arc::new(Mutex::new(None::<&'static str>));
     let demux_done = AtomicBool::new(false);
@@ -2060,6 +2073,7 @@ mod tests {
                 watchdog_poll: Duration::from_millis(20),
             },
             None,
+            None,
             &mut |_| {
                 gray_a += 1;
                 Ok(())
@@ -2140,6 +2154,7 @@ mod tests {
                 learned_stall: Duration::from_millis(150),
                 watchdog_poll: Duration::from_millis(20),
             },
+            None,
             None,
             &mut |_| {
                 gray_b += 1;
@@ -2260,6 +2275,7 @@ mod tests {
             None,
             &mut pacer,
             AttemptTimeouts::for_pool(&pool),
+            None,
             None,
             &mut |_| {
                 hw_gray += 1;
@@ -2564,6 +2580,7 @@ mod tests {
                 None,
                 &mut pacer,
                 timeouts,
+                None,
                 None,
                 &mut |_| {
                     gray += 1;

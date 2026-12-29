@@ -28,10 +28,10 @@ pub use decode::{decode_timestamp_grid, plan_fallback_timestamps};
 pub(crate) use probe::MAX_PROBE_DIMENSION;
 pub use probe::{probe_fallback, probe_fallback_cancellable};
 pub use timeout::{
-    RENDER_TIMEOUT_SECS, TIMEOUT_TOKEN, file_execution_budget, hide_console_window,
-    run_with_timeout, run_with_timeout_cancellable, run_with_timeout_cancellable_fn,
-    set_ffmpeg_child_spawned_observer, set_file_execution_budget, spawn_fallback_child,
-    wait_child_without_holding_lock,
+    BudgetCharge, FileBudgetClock, RENDER_TIMEOUT_SECS, TIMEOUT_TOKEN, file_execution_budget,
+    hide_console_window, run_with_timeout, run_with_timeout_cancellable,
+    run_with_timeout_cancellable_fn, set_ffmpeg_child_spawned_observer, set_file_execution_budget,
+    spawn_fallback_child, wait_child_without_holding_lock,
 };
 pub use uniform_stream::{MidstreamResume, hw_decode_args};
 

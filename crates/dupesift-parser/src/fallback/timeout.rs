@@ -136,6 +136,86 @@ pub fn file_execution_budget() -> Duration {
     }
 }
 
+/// The per-file decode time limit shared by every attempt on one file: a hardware run, its
+/// software redo, a colour-matrix retry and the timestamp-grid fallback all draw from the same
+/// limit, as the Options setting ("per-file decode time limit") describes. Each attempt starts
+/// with [`remaining`](Self::remaining) and [`charge`](Self::charge)s the decoder time it used
+/// (disk-rate and queue waits excluded, as before).
+#[derive(Debug)]
+pub struct FileBudgetClock {
+    limit: Duration,
+    spent_ns: std::sync::atomic::AtomicU64,
+}
+
+impl FileBudgetClock {
+    #[must_use]
+    pub fn new(limit: Duration) -> Self {
+        Self {
+            limit,
+            spent_ns: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// A clock with the configured per-file limit ([`file_execution_budget`]).
+    #[must_use]
+    pub fn for_file() -> Self {
+        Self::new(file_execution_budget())
+    }
+
+    #[must_use]
+    pub fn remaining(&self) -> Duration {
+        self.limit.saturating_sub(Duration::from_nanos(
+            self.spent_ns.load(std::sync::atomic::Ordering::Relaxed),
+        ))
+    }
+
+    pub fn charge(&self, used: Duration) {
+        let ns = u64::try_from(used.as_nanos()).unwrap_or(u64::MAX);
+        let _ = self.spent_ns.fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |spent| Some(spent.saturating_add(ns)),
+        );
+    }
+}
+
+/// Charges a [`FileBudgetClock`], when dropped, with the time since `started` minus the waits
+/// counted in `excluded` (nanoseconds). Being a guard, it also charges attempts that return
+/// early with an error.
+pub struct BudgetCharge<'a> {
+    clock: &'a FileBudgetClock,
+    started: std::time::Instant,
+    excluded: &'a [&'a std::sync::atomic::AtomicU64],
+}
+
+impl<'a> BudgetCharge<'a> {
+    #[must_use]
+    pub fn new(
+        clock: &'a FileBudgetClock,
+        started: std::time::Instant,
+        excluded: &'a [&'a std::sync::atomic::AtomicU64],
+    ) -> Self {
+        Self {
+            clock,
+            started,
+            excluded,
+        }
+    }
+}
+
+impl Drop for BudgetCharge<'_> {
+    fn drop(&mut self) {
+        let waited = self.excluded.iter().fold(0u64, |sum, ns| {
+            sum.saturating_add(ns.load(std::sync::atomic::Ordering::Relaxed))
+        });
+        self.clock.charge(
+            self.started
+                .elapsed()
+                .saturating_sub(Duration::from_nanos(waited)),
+        );
+    }
+}
+
 fn normalize_program_symbol(program: &std::ffi::OsStr) -> String {
     Path::new(program).file_name().map_or_else(
         || "unknown".to_owned(),
@@ -365,6 +445,31 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use super::*;
+
+    /// Attempts on one file share its limit: a second attempt starts with what the first left,
+    /// and excluded waits are not charged.
+    #[test]
+    fn file_budget_is_shared_across_attempts_and_skips_waits() {
+        let clock = FileBudgetClock::new(Duration::from_secs(60));
+        clock.charge(Duration::from_secs(50));
+        assert_eq!(clock.remaining(), Duration::from_secs(10));
+        clock.charge(Duration::from_secs(50));
+        assert_eq!(clock.remaining(), Duration::ZERO);
+
+        let clock = FileBudgetClock::new(Duration::from_secs(60));
+        let waited = std::sync::atomic::AtomicU64::new(10_000_000_000);
+        let excluded = [&waited];
+        let started = std::time::Instant::now()
+            .checked_sub(Duration::from_secs(30))
+            .expect("clock far enough from boot");
+        drop(BudgetCharge::new(&clock, started, &excluded));
+        let left = clock.remaining();
+        // 30 s ran, 10 s of it was an excluded wait: about 40 s remain.
+        assert!(
+            left <= Duration::from_secs(40) && left > Duration::from_secs(39),
+            "{left:?}"
+        );
+    }
 
     /// A child that closed stdout but never exits (the uniform stream paths waited on it with
     /// the watchdog already stopped and the child mutex held) is killed on cancel.

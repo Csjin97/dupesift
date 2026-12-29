@@ -15,7 +15,7 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(120);
 use dupesift_core::{Error, Result};
 
 use super::decode::{append_raw_gray_thread_limits, format_seconds, video_decode_threads};
-use super::timeout::{FfmpegExecutionBudget, file_execution_budget};
+use super::timeout::{FfmpegExecutionBudget, FileBudgetClock, file_execution_budget};
 use super::{FfmpegBinaries, ReservedMatrix};
 use crate::cancel::{Cancel, ReadPacer};
 use crate::sparse::GrayscaleFrame;
@@ -1082,6 +1082,7 @@ pub(crate) fn decode_uniform_streaming<F>(
     cancel: Cancel<'_>,
     hwaccel: bool,
     display_transform: bool,
+    clock: &FileBudgetClock,
     on_frame: &mut F,
 ) -> Result<usize>
 where
@@ -1116,6 +1117,7 @@ where
             args,
             hw,
             &mut pacer,
+            clock,
             &mut |frame: &GrayscaleFrame| {
                 if resume.admit(frame.timestamp_ms) {
                     on_frame(frame)
@@ -1190,6 +1192,7 @@ fn decode_uniform_stream_once<F>(
     args: Vec<OsString>,
     hardware: bool,
     pacer: &mut ReadPacer<'_>,
+    clock: &FileBudgetClock,
     on_frame: &mut F,
 ) -> Result<usize>
 where
@@ -1220,10 +1223,13 @@ where
     let killed_for = Mutex::new(None::<String>);
     let started = Instant::now();
     let last_frame = Mutex::new(Instant::now());
-    let budget_limit = file_execution_budget();
+    // What earlier attempts on this file (hardware run, colour-matrix retry) left of its limit.
+    let budget_limit = clock.remaining();
     // Time spent waiting for the disk rate is the caller's choice, not decoder time: it does not
     // count toward the execution budget.
     let paced_ns = AtomicU64::new(0);
+    let excluded = [&paced_ns];
+    let _charge = super::BudgetCharge::new(clock, started, &excluded);
     // Start of a disk-rate wait still in progress: the watcher excludes it too, so a long wait
     // is neither budget time nor a stall.
     let pacing_since = Mutex::new(None::<Instant>);
@@ -1547,6 +1553,7 @@ mod tests {
             Cancel::default(),
             true,
             false,
+            &FileBudgetClock::for_file(),
             &mut |_| {
                 delivered += 1;
                 Ok(())
@@ -1622,6 +1629,7 @@ mod tests {
                 uniform_stream_args(&video, &timestamps, false, false),
                 hardware,
                 &mut pacer,
+                &FileBudgetClock::for_file(),
                 &mut |_| {
                     samples += 1;
                     Ok(())
@@ -1665,6 +1673,7 @@ mod tests {
             Cancel::default(),
             false,
             false,
+            &FileBudgetClock::for_file(),
             &mut |_| Ok(()),
         )
         .expect_err("missing file");

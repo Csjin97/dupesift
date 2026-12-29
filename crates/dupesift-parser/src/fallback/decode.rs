@@ -601,8 +601,46 @@ pub fn decode_timestamp_grid<F>(
 where
     F: FnMut(&GrayscaleFrame) -> Result<()>,
 {
+    decode_timestamp_grid_within(
+        bins,
+        path,
+        timestamps,
+        width,
+        height,
+        codec,
+        fps_x1000,
+        has_b_frames,
+        conc,
+        cancel,
+        hwaccel,
+        file_execution_budget(),
+        on_frame,
+    )
+}
+
+/// [`decode_timestamp_grid`] with an explicit FFmpeg time limit: what is left of the file's
+/// budget after an earlier attempt on the same file.
+#[allow(clippy::too_many_arguments)]
+fn decode_timestamp_grid_within<F>(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    timestamps: &[u64],
+    width: u32,
+    height: u32,
+    codec: &Codec,
+    fps_x1000: Option<u32>,
+    has_b_frames: Option<bool>,
+    conc: &DecodeConcurrency,
+    cancel: Cancel<'_>,
+    hwaccel: bool,
+    budget_limit: std::time::Duration,
+    on_frame: F,
+) -> Result<()>
+where
+    F: FnMut(&GrayscaleFrame) -> Result<()>,
+{
     let chunk = stream_chunk_len(conc.capacity());
-    let execution_budget = FfmpegExecutionBudget::new(file_execution_budget());
+    let execution_budget = FfmpegExecutionBudget::new(budget_limit);
     let hardware_failed = AtomicBool::new(false);
     stream_decoded_chunks(
         timestamps,
@@ -649,6 +687,8 @@ pub fn decode_sparse_strided_with_streaming<F>(
 where
     F: FnMut(&GrayscaleFrame) -> Result<()>,
 {
+    // One time limit for the whole file: the grid fallback gets what the stream left.
+    let clock = super::FileBudgetClock::for_file();
     let uniform_result = {
         let session = conc.new_session();
         let Some(_permit) = conc.acquire_fair_cancellable(&session, cancel) else {
@@ -664,6 +704,7 @@ where
             cancel,
             hwaccel,
             display_rotation_degrees.is_some(),
+            &clock,
             &mut on_frame,
         )
     };
@@ -685,7 +726,7 @@ where
     }
 
     let timestamps = plan_fallback_timestamps_strided(duration_ms, cap);
-    decode_timestamp_grid(
+    decode_timestamp_grid_within(
         bins,
         path,
         &timestamps,
@@ -697,6 +738,7 @@ where
         conc,
         cancel,
         hwaccel,
+        clock.remaining(),
         on_frame,
     )
 }
