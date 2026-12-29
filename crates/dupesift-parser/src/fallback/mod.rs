@@ -33,7 +33,7 @@ pub use timeout::{
     run_with_timeout_cancellable_fn, set_ffmpeg_child_spawned_observer, set_file_execution_budget,
     spawn_fallback_child, wait_child_without_holding_lock,
 };
-pub use uniform_stream::{MidstreamResume, hw_decode_args};
+pub use uniform_stream::{HW_DOWNLOAD_FILTER, MidstreamResume, hw_decode_args};
 
 pub const FALLBACK_ATTEMPTED_TOKEN: &str = "dupesift-fallback-already-attempted";
 

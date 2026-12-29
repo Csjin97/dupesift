@@ -990,11 +990,18 @@ fn append_canonical_input_args(
     args.push(path.as_os_str().to_owned());
 }
 
+/// Downloads GPU frames for the CPU filters. `hwdownload` only writes the surface's own transfer
+/// formats: NV12 for 8-bit video, P010 for 10-bit (Main10). Naming only NV12 made every 10-bit
+/// file fail with "Invalid output format nv12 for hwframe download" and restart in software.
+/// With both listed, FFmpeg keeps NV12 for 8-bit surfaces (the lossless choice for the gray and
+/// RGB conversions that follow) and takes P010 when that is all the surface offers.
+pub const HW_DOWNLOAD_FILTER: &str = "hwdownload,format=nv12|p010le";
+
 fn canonical_gray_filter(prefix: &str, hw_download: bool) -> String {
     let download = if hw_download {
-        "hwdownload,format=nv12,"
+        format!("{HW_DOWNLOAD_FILTER},")
     } else {
-        ""
+        String::new()
     };
     format!("{prefix},{download}showinfo,{}", super::decode::GRAY_FILTER)
 }
@@ -1716,7 +1723,7 @@ mod tests {
         let vf = args.iter().find(|a| a.contains("select=")).expect("filter");
         let setpts_at = vf.find("setpts=PTS-STARTPTS").expect("setpts");
         let select_at = vf.find("select=").expect("select");
-        let download_at = vf.find("hwdownload,format=nv12").expect("download");
+        let download_at = vf.find(HW_DOWNLOAD_FILTER).expect("download");
         let info_at = vf.find("showinfo").expect("showinfo");
         assert!(setpts_at < select_at && select_at < download_at && download_at < info_at);
     }

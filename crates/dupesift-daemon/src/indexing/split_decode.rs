@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 use dupesift_core::{Error, Result};
 use dupesift_parser::cancel::{Cancel, ReadPacer};
 use dupesift_parser::fallback::{
-    BudgetCharge, FFMPEG_VIDEO_DECODE_THREADS, FfmpegBinaries, FileBudgetClock, RESET_COLOR_TAGS,
-    ReservedMatrix, StderrTail, file_execution_budget, format_seconds, hw_decode_args,
-    log_hardware_decode_device_once, wait_child_without_holding_lock,
+    BudgetCharge, FFMPEG_VIDEO_DECODE_THREADS, FfmpegBinaries, FileBudgetClock, HW_DOWNLOAD_FILTER,
+    RESET_COLOR_TAGS, ReservedMatrix, StderrTail, file_execution_budget, format_seconds,
+    hw_decode_args, log_hardware_decode_device_once, wait_child_without_holding_lock,
 };
 use dupesift_parser::sparse::GrayscaleFrame;
 
@@ -160,9 +160,9 @@ fn split_noref_args(
     let interval = format_seconds(interval_ms.max(1));
     let selected = format!("isnan(prev_selected_t)+gte(t,prev_selected_t+{interval})");
     let download = if matches!(hw, Some((_, true))) {
-        "hwdownload,format=nv12,"
+        format!("{HW_DOWNLOAD_FILTER},")
     } else {
-        ""
+        String::new()
     };
     let filter_complex = format!(
         "[0:V:0]setpts=PTS-STARTPTS,split=2[grayin][rgbin];\
@@ -1988,7 +1988,7 @@ mod tests {
             .find(|w| w[0] == "-filter_complex")
             .map(|w| w[1].as_str())
             .expect("-filter_complex");
-        assert!(plain_fc.contains("hwdownload,format=nv12"));
+        assert!(plain_fc.contains("hwdownload,format=nv12|p010le"));
 
         let rotated: Vec<String> = split_noref_args(
             Path::new("/synthetic/rot90.mp4"),

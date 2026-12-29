@@ -541,6 +541,49 @@ fn try_encode_bframe_h264(
     false
 }
 
+/// HEVC Main10 (10-bit) clip, from the first encoder this machine has. Hardware decoders give
+/// P010 surfaces for it, which the NV12-only download used to reject.
+fn try_encode_main10_hevc(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    duration_secs: u32,
+    fps: u32,
+) -> bool {
+    let vsrc = format!("testsrc2=size=320x180:rate={fps}:duration={duration_secs}");
+    let encoders: [&[&str]; 4] = [
+        &[
+            "-c:v",
+            "libx265",
+            "-preset",
+            "ultrafast",
+            "-x265-params",
+            "log-level=error",
+        ],
+        &["-c:v", "hevc_nvenc", "-profile:v", "main10"],
+        &["-c:v", "hevc_qsv", "-profile:v", "main10"],
+        &["-c:v", "hevc_amf", "-profile:v", "main10"],
+    ];
+    for enc_args in encoders {
+        let _ = std::fs::remove_file(path);
+        let ok = Command::new(bins.ffmpeg())
+            .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", &vsrc])
+            .args(["-pix_fmt", "p010le"])
+            .args(enc_args)
+            .args(["-g", "25", "-y"])
+            .arg(path)
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if ok
+            && let Ok(meta) = probe_fallback(bins, path)
+            && meta.codec == dupesift_core::types::Codec::H265
+        {
+            return true;
+        }
+    }
+    let _ = std::fs::remove_file(path);
+    false
+}
+
 fn encode_bframe_hevc(bins: &FfmpegBinaries, path: &Path, duration_secs: u32, fps: u32) {
     let vsrc = format!("testsrc2=size=160x96:rate={fps}:duration={duration_secs}");
     let out = Command::new(bins.ffmpeg())
@@ -610,6 +653,13 @@ fn hwaccel_uniform_stream_matches_cpu_on_bframe_h264_hevc_and_stride() {
     let hevc_path = dir.path().join("bframe_hevc_6s.mp4");
     encode_bframe_hevc(&bins, &hevc_path, 6, 25);
     cases.push(("bframe_hevc_6s", hevc_path, 10_000, None));
+
+    let main10_path = dir.path().join("main10_hevc_6s.mp4");
+    if try_encode_main10_hevc(&bins, &main10_path, 6, 25) {
+        cases.push(("main10_hevc_6s", main10_path, 10_000, None));
+    } else {
+        eprintln!("SKIP {NAME} (main10_hevc_6s): no 10-bit HEVC encoder available");
+    }
 
     // Long-file stride: 30s video with budget=10 -> stride = ceil(30/10) = 3s (10 samples: 0, 3000, ..., 27000ms).
     let stride_path = dir.path().join("long_stride_30s.mp4");
