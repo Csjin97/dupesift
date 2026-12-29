@@ -98,8 +98,15 @@ struct MessageVisitor(String);
 
 impl Visit for MessageVisitor {
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        if field.name() == "message" {
-            let _ = write!(self.0, "{value:?}");
+        match field.name() {
+            "message" => {
+                let _ = write!(self.0, "{value:?}");
+            }
+            // The FFmpeg reason on a software retry, so a failed parity case says why.
+            "reason" => {
+                let _ = write!(self.0, " reason={value:?}");
+            }
+            _ => {}
         }
     }
 }
@@ -585,7 +592,9 @@ fn try_encode_main10_hevc(
 }
 
 fn encode_bframe_hevc(bins: &FfmpegBinaries, path: &Path, duration_secs: u32, fps: u32) {
-    let vsrc = format!("testsrc2=size=160x96:rate={fps}:duration={duration_secs}");
+    // NVIDIA's D3D11VA HEVC decoder rejects 160x96 up to 320x96 ("No valid decoder configuration
+    // available", RTX 5070 Ti); 320x192 decodes. Smaller clips test the size limit, not parity.
+    let vsrc = format!("testsrc2=size=320x192:rate={fps}:duration={duration_secs}");
     let out = Command::new(bins.ffmpeg())
         .args([
             "-nostdin",
@@ -695,6 +704,9 @@ fn hwaccel_uniform_stream_matches_cpu_on_bframe_h264_hevc_and_stride() {
     ));
 
     let mut verified = 0usize;
+    // Each case runs even when an earlier one fails (an 8-bit decoder limit must not hide the
+    // 10-bit result); the failures are reported together at the end.
+    let mut failed: Vec<&str> = Vec::new();
     for (label, path, budget, expected_ts) in cases {
         let meta = probe_fallback(&bins, &path).expect("probe parity fixture");
         let Some(marker) =
@@ -704,47 +716,54 @@ fn hwaccel_uniform_stream_matches_cpu_on_bframe_h264_hevc_and_stride() {
             continue;
         };
         eprintln!("VERIFY {NAME} ({label}): {}", marker.trim());
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let cpu = capture_main_fingerprints_with_budget(&bins, &path, budget, false);
+            let (hw, events) = capture_events(|| {
+                capture_main_fingerprints_with_budget(&bins, &path, budget, true)
+            });
+            assert_no_software_retry(&events, &path);
 
-        let cpu = capture_main_fingerprints_with_budget(&bins, &path, budget, false);
-        let (hw, events) =
-            capture_events(|| capture_main_fingerprints_with_budget(&bins, &path, budget, true));
-        assert_no_software_retry(&events, &path);
-
-        if let Some(expected_ts) = expected_ts {
-            let actual_ts: Vec<u64> = cpu.2.iter().map(|(ts, _)| *ts).collect();
-            assert_eq!(
-                actual_ts.len(),
-                expected_ts.len(),
-                "[{label}] strided count"
-            );
-            assert_eq!(actual_ts[0], 0, "[{label}] strided start timestamp");
-            let stride_ms = expected_ts[1] - expected_ts[0];
-            for (i, w) in actual_ts.windows(2).enumerate() {
-                let gap = w[1].saturating_sub(w[0]);
-                assert!(
-                    gap >= stride_ms && gap <= stride_ms + 500,
-                    "[{label}] strided gap[{i}]: {}ms -> {}ms ({gap}ms) outside \
-                     [{stride_ms}ms, {}ms]",
-                    w[0],
-                    w[1],
-                    stride_ms + 500
+            if let Some(expected_ts) = expected_ts {
+                let actual_ts: Vec<u64> = cpu.2.iter().map(|(ts, _)| *ts).collect();
+                assert_eq!(
+                    actual_ts.len(),
+                    expected_ts.len(),
+                    "[{label}] strided count"
                 );
+                assert_eq!(actual_ts[0], 0, "[{label}] strided start timestamp");
+                let stride_ms = expected_ts[1] - expected_ts[0];
+                for (i, w) in actual_ts.windows(2).enumerate() {
+                    let gap = w[1].saturating_sub(w[0]);
+                    assert!(
+                        gap >= stride_ms && gap <= stride_ms + 500,
+                        "[{label}] strided gap[{i}]: {}ms -> {}ms ({gap}ms) outside \
+                     [{stride_ms}ms, {}ms]",
+                        w[0],
+                        w[1],
+                        stride_ms + 500
+                    );
+                }
             }
+            assert_eq!(
+                hw.2, cpu.2,
+                "[{label}] uniform_stream per-frame pHash/timestamp mismatch between CPU and hwaccel"
+            );
+            assert_eq!(
+                hw.0, cpu.0,
+                "[{label}] uniform_stream Tier1 pHash mismatch between CPU and hwaccel"
+            );
+            assert_eq!(
+                hw.1, cpu.1,
+                "[{label}] uniform_stream Tier2 fingerprint mismatch between CPU and hwaccel"
+            );
+        }));
+        if outcome.is_ok() {
+            verified += 1;
+        } else {
+            failed.push(label);
         }
-        assert_eq!(
-            hw.2, cpu.2,
-            "[{label}] uniform_stream per-frame pHash/timestamp mismatch between CPU and hwaccel"
-        );
-        assert_eq!(
-            hw.0, cpu.0,
-            "[{label}] uniform_stream Tier1 pHash mismatch between CPU and hwaccel"
-        );
-        assert_eq!(
-            hw.1, cpu.1,
-            "[{label}] uniform_stream Tier2 fingerprint mismatch between CPU and hwaccel"
-        );
-        verified += 1;
     }
+    assert!(failed.is_empty(), "{NAME}: failed cases {failed:?}");
 
     if verified == 0 {
         assert!(

@@ -990,12 +990,13 @@ fn append_canonical_input_args(
     args.push(path.as_os_str().to_owned());
 }
 
-/// Downloads GPU frames for the CPU filters. `hwdownload` only writes the surface's own transfer
-/// formats: NV12 for 8-bit video, P010 for 10-bit (Main10). Naming only NV12 made every 10-bit
-/// file fail with "Invalid output format nv12 for hwframe download" and restart in software.
-/// With both listed, FFmpeg keeps NV12 for 8-bit surfaces (the lossless choice for the gray and
-/// RGB conversions that follow) and takes P010 when that is all the surface offers.
-pub const HW_DOWNLOAD_FILTER: &str = "hwdownload,format=nv12|p010le";
+/// Downloads GPU frames for the CPU filters after `select` drops the frames not sampled.
+/// `hwdownload` only writes the surface's own transfer format (NV12 for 8-bit, P010 for 10-bit),
+/// and the filter graph fixes it before the first frame arrives: listing `nv12|p010le` still
+/// negotiates NV12 and a 10-bit file fails with "Invalid output format nv12 for hwframe
+/// download" (RTX 5070 Ti, D3D11VA, FFmpeg 9.0.1). Callers retry such a file once without the
+/// surface, where FFmpeg downloads each frame in its own format, before falling back to software.
+pub const HW_DOWNLOAD_FILTER: &str = "hwdownload,format=nv12";
 
 fn canonical_gray_filter(prefix: &str, hw_download: bool) -> String {
     let download = if hw_download {
@@ -1108,60 +1109,78 @@ where
     let size_bytes = std::fs::metadata(path).map_or(0, |meta| meta.len());
     let mut pacer = ReadPacer::new(cancel.read_throttle, size_bytes, duration_ms);
     let mut resume = MidstreamResume::default();
-    let mut run = |hw, fix: Option<ReservedMatrix>, resume: &mut MidstreamResume| {
-        let mut args = uniform_stream_args(path, &timestamps, hw, display_transform);
-        if let Some(fix) = fix {
-            fix.apply(&mut args);
-        }
-        decode_uniform_stream_once(
-            bins,
-            path,
-            duration_ms,
-            width,
-            height,
-            &timestamps,
-            cancel,
-            args,
-            hw,
-            &mut pacer,
-            clock,
-            &mut |frame: &GrayscaleFrame| {
-                if resume.admit(frame.timestamp_ms) {
-                    on_frame(frame)
-                } else {
-                    Ok(())
-                }
-            },
-        )
-    };
-    let first = run(use_hw, None, &mut resume);
-    let retry_in_software = use_hw
-        && match &first {
-            Ok(count) => *count == 0,
-            Err(error) => {
-                !matches!(error, Error::Cancelled)
-                    && !error.to_string().contains(super::TIMEOUT_TOKEN)
-                    && (!error.to_string().contains(PARTIAL_STREAM_TOKEN)
-                        || error.to_string().contains(HARDWARE_MIDSTREAM_TOKEN))
+    // Without the GPU surface FFmpeg downloads each frame in the format the surface offers.
+    let surface = use_hw && matches!(hw_decode_args(display_transform), Some((_, true)));
+    let mut run =
+        |hw, no_surface: bool, fix: Option<ReservedMatrix>, resume: &mut MidstreamResume| {
+            let mut args =
+                uniform_stream_args(path, &timestamps, hw, display_transform || no_surface);
+            if let Some(fix) = fix {
+                fix.apply(&mut args);
             }
+            decode_uniform_stream_once(
+                bins,
+                path,
+                duration_ms,
+                width,
+                height,
+                &timestamps,
+                cancel,
+                args,
+                hw,
+                &mut pacer,
+                clock,
+                &mut |frame: &GrayscaleFrame| {
+                    if resume.admit(frame.timestamp_ms) {
+                        on_frame(frame)
+                    } else {
+                        Ok(())
+                    }
+                },
+            )
         };
+    let hardware_failed = |result: &Result<usize>| match result {
+        Ok(count) => *count == 0,
+        Err(error) => {
+            !matches!(error, Error::Cancelled)
+                && !error.to_string().contains(super::TIMEOUT_TOKEN)
+                && (!error.to_string().contains(PARTIAL_STREAM_TOKEN)
+                    || error.to_string().contains(HARDWARE_MIDSTREAM_TOKEN))
+        }
+    };
+    let mut first = run(use_hw, false, None, &mut resume);
+    // `hwdownload` must name the surface's format before the first frame says which it is, so a
+    // 10-bit (P010) file fails the NV12 download. FFmpeg's own download picks the format per frame.
+    if surface && !resume.delivered_any() && hardware_failed(&first) {
+        tracing::info!(
+            "hardware frame download failed before the first sample; retrying with FFmpeg's own download"
+        );
+        first = run(true, true, None, &mut resume);
+    }
+    let retry_in_software = use_hw && hardware_failed(&first);
     let mut result = if retry_in_software {
         if resume.delivered_any() {
             tracing::warn!(
                 "hardware decode failed partway; continuing this file in software from the last sample"
             );
         } else {
-            tracing::warn!("hardware decode failed; retrying this file in software");
+            // The FFmpeg stderr tail (input path scrubbed) says why: no decoder for the size or
+            // profile, a download format, a driver error.
+            let reason = first
+                .as_ref()
+                .err()
+                .map_or_else(|| "no samples".to_owned(), ToString::to_string);
+            tracing::warn!(%reason, "hardware decode failed; retrying this file in software");
         }
         resume.restart();
-        run(false, None, &mut resume)
+        run(false, false, None, &mut resume)
     } else {
         first
     };
     if matches!(&result, Err(Error::Decode(message)) if message.starts_with("uniform stream decode failed:"))
         && let Some(fix) = ReservedMatrix::probe(bins, path, cancel)?
     {
-        result = run(false, Some(fix), &mut resume);
+        result = run(false, false, Some(fix), &mut resume);
     }
     // Samples already reached the consumer, so a failed redo must not look like a clean failure
     // that another decode route may repeat from the start.
@@ -1571,6 +1590,70 @@ mod tests {
         }
         let message = result.unwrap_err().to_string();
         assert!(message.contains(PARTIAL_STREAM_TOKEN), "{message}");
+    }
+
+    /// A surface download that fails before the first sample (a 10-bit file meeting the NV12
+    /// `hwdownload`) is retried on the GPU with FFmpeg's own download, not sent to software.
+    #[test]
+    #[cfg(windows)]
+    fn failed_surface_download_retries_hardware_without_the_surface_before_software() {
+        let Ok(bins) = FfmpegBinaries::resolve() else {
+            assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
+            return;
+        };
+        if hw_decode_args(false).is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        let made = Command::new(bins.ffmpeg())
+            .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=160x90:rate=25:duration=6")
+            .args(["-c:v", "mpeg4", "-pix_fmt", "yuv420p", "-g", "25", "-y"])
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let log = dir.path().join("runs.txt");
+        let wrapper = dir.path().join("ffmpeg_surface_fails.cmd");
+        std::fs::write(
+            &wrapper,
+            format!(
+                "@echo off\r\n\
+                 echo %* | findstr /C:\"hwdownload\" >nul\r\n\
+                 if %errorlevel%==0 (echo surface>>\"{log}\" & exit /b 1)\r\n\
+                 echo %* | findstr /C:\"-hwaccel\" >nul\r\n\
+                 if %errorlevel%==0 (echo auto>>\"{log}\") else (echo software>>\"{log}\")\r\n\
+                 \"{ffmpeg}\" %*\r\n\
+                 exit /b %errorlevel%\r\n",
+                log = log.display(),
+                ffmpeg = bins.ffmpeg().display()
+            ),
+        )
+        .unwrap();
+        let surface_fails_bins = FfmpegBinaries::new(wrapper, bins.ffprobe().to_path_buf());
+        let mut delivered = 0usize;
+        decode_uniform_streaming(
+            &surface_fails_bins,
+            &video,
+            6000,
+            160,
+            90,
+            8,
+            Cancel::default(),
+            true,
+            false,
+            &FileBudgetClock::for_file(),
+            &mut |_| {
+                delivered += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(delivered > 0);
+        let runs = std::fs::read_to_string(&log).unwrap();
+        let runs: Vec<&str> = runs.split_whitespace().collect();
+        assert_eq!(runs, ["surface", "auto"]);
     }
 
     #[test]

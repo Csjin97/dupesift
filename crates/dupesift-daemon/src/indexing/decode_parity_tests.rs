@@ -133,7 +133,9 @@ pub(super) fn encode_bframe_hevc(
     fps: u32,
     with_audio: bool,
 ) {
-    let vsrc = format!("testsrc2=size=160x96:rate={fps}:duration={duration_secs}");
+    // NVIDIA's D3D11VA HEVC decoder rejects 160x96 up to 320x96 ("No valid decoder configuration
+    // available", RTX 5070 Ti); 320x192 decodes. Smaller clips test the size limit, not parity.
+    let vsrc = format!("testsrc2=size=320x192:rate={fps}:duration={duration_secs}");
     let mut cmd = Command::new(bins.ffmpeg());
     cmd.args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", &vsrc]);
     if with_audio {
@@ -896,8 +898,15 @@ struct MessageVisitor(String);
 
 impl Visit for MessageVisitor {
     fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        if field.name() == "message" {
-            let _ = write!(self.0, "{value:?}");
+        match field.name() {
+            "message" => {
+                let _ = write!(self.0, "{value:?}");
+            }
+            // The FFmpeg reason on a software retry, so a failed parity case says why.
+            "reason" => {
+                let _ = write!(self.0, " reason={value:?}");
+            }
+            _ => {}
         }
     }
 }

@@ -352,6 +352,39 @@ where
         );
     }
 
+    // `hwdownload` fixes the surface format before the first frame, so a 10-bit (P010) file fails
+    // the NV12 download. Retry once without the surface: FFmpeg then downloads in its own format.
+    let surface = use_hw && matches!(hw_decode_args(display_transform), Some((_, true)));
+    if surface
+        && !resume.borrow().delivered_any()
+        && matches!(
+            &first,
+            Ok(SplitDecodeOutput { gray_frames: 0, .. }) | Err(AttemptError::PreFrame { .. })
+        )
+    {
+        tracing::info!(
+            "split-noref hardware frame download failed before the first gray frame; retrying with FFmpeg's own download"
+        );
+        first = run_attempt(
+            bins,
+            path,
+            duration_ms,
+            width,
+            height,
+            &timestamps,
+            cancel,
+            true,
+            true,
+            None,
+            manifest,
+            pool,
+            throttle,
+            &mut pacer,
+            &clock,
+            on_gray,
+        );
+    }
+
     // A hardware decode that fails before any gray frame, or partway through, is redone in
     // software; the learned branch of the redo sees the whole file.
     let retry_sw = use_hw
@@ -367,7 +400,14 @@ where
                 "split-noref hardware decode failed partway; redoing this file in software from the last gray frame"
             );
         } else {
-            tracing::warn!("split-noref hardware decode failed; retrying this file in software");
+            // The FFmpeg stderr tail (input path scrubbed) says why the hardware run failed.
+            let reason = match &first {
+                Err(AttemptError::PreFrame { error, .. } | AttemptError::Fatal(error)) => {
+                    error.to_string()
+                }
+                Ok(_) => "no gray frames".to_owned(),
+            };
+            tracing::warn!(%reason, "split-noref hardware decode failed; retrying this file in software");
         }
         resume.borrow_mut().restart();
         run_attempt(
@@ -1988,7 +2028,7 @@ mod tests {
             .find(|w| w[0] == "-filter_complex")
             .map(|w| w[1].as_str())
             .expect("-filter_complex");
-        assert!(plain_fc.contains("hwdownload,format=nv12|p010le"));
+        assert!(plain_fc.contains(&format!("{HW_DOWNLOAD_FILTER},")));
 
         let rotated: Vec<String> = split_noref_args(
             Path::new("/synthetic/rot90.mp4"),
