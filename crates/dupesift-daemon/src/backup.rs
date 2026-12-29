@@ -8,9 +8,14 @@ use rusqlite::OptionalExtension;
 
 pub const KEEP_SNAPSHOTS: usize = 3;
 
+/// The one backup folder of a database: `backups` beside it. Delete snapshots, update backups and
+/// restores all use it, so a database at a chosen location keeps its backups with it.
 #[must_use]
-pub fn default_backup_dir() -> PathBuf {
-    crate::settings::data_dir().join("backups")
+pub fn dir_for(db_path: &Path) -> PathBuf {
+    db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("backups")
 }
 
 /// 마이그레이션이 없는 원시 읽기 전용 연결을 통해 `VACUUM INTO` 스냅샷을 생성하고,
@@ -116,18 +121,32 @@ pub(crate) fn extract_review_decisions_strict(
         return Ok(Vec::new());
     }
 
+    // v008 marks decisions whose file content changed at the same size and mtime. Older
+    // snapshots have no such column and nothing under recheck.
+    let has_recheck: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('review_decisions') WHERE name = 'recheck_since')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(map_err)?;
+    let recheck = if has_recheck {
+        "r.recheck_since"
+    } else {
+        "NULL"
+    };
     let mut stmt = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT fa.path, fb.path, r.decision, \
                     r.a_size_bytes, r.a_mtime_ns, r.b_size_bytes, r.b_mtime_ns, \
                     fa.content_hash, fb.content_hash, r.decided_at, \
                     fa.size_bytes, fa.mtime_ns, fb.size_bytes, fb.mtime_ns, \
-                    fa.deleted_at, fb.deleted_at \
+                    fa.deleted_at, fb.deleted_at, {recheck} \
              FROM review_decisions r \
              JOIN files fa ON fa.id = r.file_a \
              JOIN files fb ON fb.id = r.file_b \
-             ORDER BY r.file_a, r.file_b",
-        )
+             ORDER BY r.file_a, r.file_b"
+        ))
         .map_err(map_err)?;
 
     let mut rows = stmt
@@ -147,8 +166,10 @@ pub(crate) fn extract_review_decisions_strict(
             let (target_b_size, target_b_mtime): (i64, i64) = (row.get(12)?, row.get(13)?);
             let a_deleted: Option<i64> = row.get(14)?;
             let b_deleted: Option<i64> = row.get(15)?;
+            let recheck_since: Option<i64> = row.get(16)?;
 
-            let is_valid = a_deleted.is_none()
+            let is_valid = recheck_since.is_none()
+                && a_deleted.is_none()
                 && b_deleted.is_none()
                 && live_a_size == a_size_bytes
                 && live_a_mtime == a_mtime_ns
@@ -963,6 +984,19 @@ mod tests {
             .find(|d| d.path_a == "/path/a.mp4" && d.path_b == "/path/c.mp4")
             .unwrap();
         assert_eq!(invalid_item.status, "invalidated");
+
+        // 3. v008: 같은 크기·mtime이어도 내용 변경으로 재확인 중인 판단은 무효로 보존한다.
+        conn.execute_batch(
+            "ALTER TABLE review_decisions ADD COLUMN recheck_since INTEGER;
+             UPDATE review_decisions SET recheck_since = 2000 WHERE file_b = 2;",
+        )
+        .unwrap();
+        let decisions = extract_review_decisions_strict(&conn).unwrap();
+        let rechecked = decisions
+            .iter()
+            .find(|d| d.path_a == "/path/a.mp4" && d.path_b == "/path/b.mp4")
+            .unwrap();
+        assert_eq!(rechecked.status, "invalidated");
     }
 
     #[test]
@@ -978,9 +1012,7 @@ mod tests {
         )
         .unwrap();
         {
-            use dupesift_db::repo::{
-                DaemonSettingsRepo, FilesRepo, NewFile, ReviewDecision, ReviewDecisionsRepo,
-            };
+            use dupesift_db::repo::{DaemonSettingsRepo, FilesRepo, NewFile};
             let conn = rusqlite::Connection::open(&db_path).unwrap();
             let file = |path: &str, size_bytes, mtime_ns| {
                 FilesRepo::new(&conn)
@@ -994,9 +1026,13 @@ mod tests {
             };
             let a = file("/vid/1.mp4", 1000, 10);
             let b = file("/vid/2.mp4", 2000, 20);
-            ReviewDecisionsRepo::new(&conn)
-                .set_for_files(&[a, b], ReviewDecision::NotDuplicate, 500)
-                .unwrap();
+            // v001 형태 그대로 쓴다(최신 저장소 코드는 최신 스키마를 전제한다).
+            conn.execute(
+                "INSERT INTO review_decisions(file_a,file_b,decision,a_size_bytes,a_mtime_ns,b_size_bytes,b_mtime_ns,decided_at) \
+                 VALUES(?1,?2,'not_duplicate',1000,10,2000,20,500)",
+                [a.0, b.0],
+            )
+            .unwrap();
             let settings = dupesift_ipc::DaemonSettings {
                 scan_folders: vec!["/movies".to_string()],
                 ..Default::default()

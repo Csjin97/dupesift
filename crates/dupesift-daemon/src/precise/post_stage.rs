@@ -572,7 +572,9 @@ mod tests {
 
     #[test]
     #[allow(clippy::too_many_lines)]
-    fn audio_catchup_failure_on_first_file_records_backoff_and_processes_later_files() {
+    fn audio_catchup_persists_unavailable_for_corrupt_file_and_processes_later_files() {
+        use dupesift_matcher::audio::AudioSidecar;
+
         let Some(bins) = crate::indexing::find_test_ffmpeg_binaries() else {
             assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
             return;
@@ -686,10 +688,15 @@ mod tests {
             good_id.0,
             bad_id.0
         );
-        assert!(
-            stage.audio_failures.contains_key(&bad_id),
-            "failed file must have a recorded retry backoff entry"
+        let bad = signals.get(bad_id).unwrap().unwrap();
+        assert_eq!(
+            bad.audio_fingerprint
+                .as_deref()
+                .and_then(AudioSidecar::decode),
+            Some(AudioSidecar::Unavailable)
         );
+        assert!(signals.pending_audio_for(bad_id).unwrap().is_none());
+        assert!(!stage.audio_failures.contains_key(&bad_id));
     }
 
     #[test]

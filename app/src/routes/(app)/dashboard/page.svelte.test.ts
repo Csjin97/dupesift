@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   listMissingHolds: vi.fn(),
   resolveMissingHold: vi.fn(),
   failedTasks: vi.fn(),
+  suggestRelocation: vi.fn(),
+  relocateFolder: vi.fn(),
 }));
 vi.mock("#lib/app-data.ts", () => ({ dataSource: mocks }));
 vi.mock("#lib/data/settings.ts", async () => {
@@ -50,6 +52,7 @@ beforeEach(() => {
   mocks.clusterReclaimableBytes.mockResolvedValue(0);
   mocks.listMissingHolds.mockResolvedValue([]);
   mocks.failedTasks.mockResolvedValue([]);
+  mocks.suggestRelocation.mockResolvedValue({ suggested: false });
 });
 
 afterEach(() => {
@@ -639,4 +642,102 @@ it("refreshes folderStats only on groupsRevision or lastPassFinishedAt changes a
   now += 15_000;
   await push({ groupsRevision: 3, lastPassFinishedAt: 1_700_000_060, done: 50, pending: 5 });
   expect(mocks.folderStats).toHaveBeenCalledTimes(4);
+});
+
+it("reopens RelocateSuggestionDialog when RelocateFolderDialog closes without applying from dashboard, allowing plain add or cancel, and stays closed after apply", async () => {
+  const oldPath = "/synthetic/offline/videos";
+  const newPath = "/synthetic/moved/videos";
+  mocks.folderStats.mockResolvedValue([
+    { rootPath: oldPath, filesSeen: 10, bytesSeen: 1000, lastScanAt: 1700000000 },
+  ]);
+  vi.spyOn(rpc, "pickFolder")
+    .mockResolvedValueOnce(newPath)
+    .mockResolvedValueOnce(newPath)
+    .mockResolvedValueOnce("/synthetic/relocated/videos");
+  mocks.suggestRelocation
+    .mockResolvedValueOnce({ suggested: true, oldPath, matched: 8, sampled: 10 })
+    .mockResolvedValueOnce({ suggested: true, oldPath, matched: 8, sampled: 10 })
+    .mockResolvedValueOnce({ suggested: true, oldPath, matched: 9, sampled: 10 });
+  vi.mocked(addScanFolder).mockResolvedValueOnce({
+    ...defaultSettings(),
+    scanFolders: [oldPath, newPath],
+  });
+  mocks.relocateFolder
+    .mockResolvedValueOnce({ accepted: true, applied: false, files: 14, staging: 0 })
+    .mockResolvedValueOnce({ accepted: true, applied: true, files: 14, staging: 0 });
+  vi.mocked(loadSettings).mockResolvedValue({
+    ...defaultSettings(),
+    scanFolders: ["/synthetic/relocated/videos"],
+  });
+
+  await publish(1);
+  render(Dashboard);
+
+  const addBtn = await screen.findByRole("button", { name: /폴더 추가/ });
+  await fireEvent.click(addBtn);
+
+  const suggestDialog = (await screen.findByTestId("relocate-suggestion-dialog")) as HTMLDialogElement;
+  expect(suggestDialog).toHaveAttribute("open");
+  expect(screen.getByTestId("relocate-suggest-question")).toHaveTextContent(oldPath);
+  expect(screen.getByTestId("relocate-suggest-question")).toHaveTextContent(newPath);
+  expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("8");
+  expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("10");
+
+  // 1. Choose Yes -> cancel RelocateFolderDialog via Cancel button -> suggestion reopens with same details -> Cancel closes without adding
+  await fireEvent.click(screen.getByTestId("relocate-suggest-yes"));
+  const relocateDialog = (await screen.findByTestId("relocate-folder-dialog")) as HTMLDialogElement;
+  expect(relocateDialog).toHaveAttribute("open");
+  expect(screen.getByTestId("relocate-old-path")).toHaveTextContent(oldPath);
+  expect(screen.getByTestId("relocate-new-path-input")).toHaveValue(newPath);
+
+  const relocateCancelBtn = Array.from(relocateDialog.querySelectorAll("button")).find(
+    (b) => b.textContent?.trim() === t("common.cancel"),
+  )!;
+  await fireEvent.click(relocateCancelBtn);
+
+  await waitFor(() => expect(suggestDialog).toHaveAttribute("open"));
+  expect(screen.getByTestId("relocate-suggest-question")).toHaveTextContent(oldPath);
+  expect(screen.getByTestId("relocate-suggest-question")).toHaveTextContent(newPath);
+  expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("8");
+  expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("10");
+
+  const suggestCancelBtn = Array.from(suggestDialog.querySelectorAll("button")).find(
+    (b) => b.textContent?.trim() === t("common.cancel"),
+  )!;
+  await fireEvent.click(suggestCancelBtn);
+  await waitFor(() => expect(suggestDialog).not.toHaveAttribute("open"));
+  expect(addScanFolder).not.toHaveBeenCalled();
+
+  // 2. Choose Yes -> close RelocateFolderDialog via Escape/native close -> suggestion reopens -> pick No (plain add)
+  await fireEvent.click(screen.getByRole("button", { name: /폴더 추가/ }));
+  await waitFor(() => expect(suggestDialog).toHaveAttribute("open"));
+  await fireEvent.click(screen.getByTestId("relocate-suggest-yes"));
+  await waitFor(() => expect(relocateDialog).toHaveAttribute("open"));
+  relocateDialog.close();
+  await waitFor(() => expect(suggestDialog).toHaveAttribute("open"));
+
+  mocks.progress.mockResolvedValue({
+    pending: 0, running: 0, done: 0, failed: 0,
+    groupsRevision: 2, runState: "idle",
+  } satisfies ProgressSnapshot);
+  await fireEvent.click(screen.getByTestId("relocate-suggest-no"));
+
+  await waitFor(() => expect(addScanFolder).toHaveBeenCalledWith(newPath));
+  await waitFor(() => expect(settingsStore.current.scanFolders).toEqual([oldPath, newPath]));
+  expect(suggestDialog).not.toHaveAttribute("open");
+
+  // 3. Applying relocation must NOT reopen RelocateSuggestionDialog
+  await fireEvent.click(screen.getByRole("button", { name: /폴더 추가/ }));
+  await waitFor(() => expect(suggestDialog).toHaveAttribute("open"));
+  await fireEvent.click(screen.getByTestId("relocate-suggest-yes"));
+  await waitFor(() => expect(relocateDialog).toHaveAttribute("open"));
+  await fireEvent.click(screen.getByTestId("relocate-check-btn"));
+  await screen.findByTestId("relocate-preview");
+  await fireEvent.click(screen.getByTestId("relocate-apply-btn"));
+
+  await waitFor(() => {
+    expect(settingsStore.current.scanFolders).toEqual(["/synthetic/relocated/videos"]);
+  });
+  expect(relocateDialog).not.toHaveAttribute("open");
+  expect(suggestDialog).not.toHaveAttribute("open");
 });

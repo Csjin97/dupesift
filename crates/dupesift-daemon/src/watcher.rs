@@ -1285,6 +1285,32 @@ fn roots_to_unwatch(
         .collect()
 }
 
+/// 아직 감시하지 않는 루트를 등록한다. 등록에 실패한 루트는 `watch_gap`에 남고, 그 뒤 등록에
+/// 성공하면 돌려준다: 그 사이 생긴 파일은 이벤트가 없었으므로 호출자가 보정 탐색을 요청한다.
+/// 처음부터 바로 붙은 새 루트는 초기 탐색이 다루므로 돌려주지 않는다.
+fn register_dynamic_roots(
+    folders: impl IntoIterator<Item = PathBuf>,
+    active_watched: &mut std::collections::HashSet<PathBuf>,
+    watch_gap: &mut std::collections::HashSet<PathBuf>,
+    mut watch: impl FnMut(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let mut rewatched = Vec::new();
+    for path in folders {
+        if active_watched.contains(&path) {
+            continue;
+        }
+        if watch(&path) {
+            if watch_gap.remove(&path) {
+                rewatched.push(path.clone());
+            }
+            active_watched.insert(path);
+        } else {
+            watch_gap.insert(path);
+        }
+    }
+    rewatched
+}
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn run_event_loop<M, W>(
     rx: &Receiver<notify::Result<Event>>,
@@ -1326,6 +1352,19 @@ where
     // 호출자가 설정 밖에서 직접 붙인 루트만 설정 변경과 무관하게 유지한다. 서버는 시작 시 설정 폴더를
     // 그대로 넘기므로, 그 루트도 설정에서 빠지거나 자동 인덱싱이 꺼지면 감시를 푼다.
     let explicit_roots = explicit_roots(initial_roots, &current_settings.scan_folders);
+    // 감시 등록이 실패한 루트. 시작 때 붙지 못한 설정 폴더도 포함한다(호출자는 성공한 루트만 넘긴다).
+    let mut watch_gap: std::collections::HashSet<PathBuf> = if watcher.is_some() {
+        current_settings
+            .scan_folders
+            .iter()
+            .filter(|_| current_settings.auto_index)
+            .map(|folder| crate::scan_root_path(folder))
+            .filter(|path| !active_watched.contains(path))
+            .collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let mut rewatched: Vec<PathBuf> = Vec::new();
     let mut last_reconcile: Option<i64> = None;
     let mut reconcile_cache = ReconcileCache::default();
     let mut recovery = crate::watch_recovery::WatchRecovery::default();
@@ -1371,21 +1410,25 @@ where
             current_options = current_options.with_excludes(&new_settings.exclude_rules);
 
             if let Some(ref mut w) = watcher {
-                for folder in new_settings
+                let folders = new_settings
                     .scan_folders
                     .iter()
                     .filter(|_| new_settings.auto_index)
-                {
-                    let path = crate::scan_root_path(folder);
-                    if !active_watched.contains(&path) {
-                        if w.watch(&path, RecursiveMode::Recursive).is_err() {
-                            tracing::warn!(path = %crate::redact::redact_fs_path(&path), "could not dynamically watch path");
+                    .map(|folder| crate::scan_root_path(folder));
+                rewatched.extend(register_dynamic_roots(
+                    folders,
+                    &mut active_watched,
+                    &mut watch_gap,
+                    |path| {
+                        if w.watch(path, RecursiveMode::Recursive).is_err() {
+                            tracing::warn!(path = %crate::redact::redact_fs_path(path), "could not dynamically watch path");
+                            false
                         } else {
-                            tracing::info!(path = %crate::redact::redact_fs_path(&path), "dynamically watching for changes");
-                            active_watched.insert(path);
+                            tracing::info!(path = %crate::redact::redact_fs_path(path), "dynamically watching for changes");
+                            true
                         }
-                    }
-                }
+                    },
+                ));
 
                 for path in roots_to_unwatch(&active_watched, &new_settings, &explicit_roots) {
                     if w.unwatch(&path).is_err() {
@@ -1408,7 +1451,13 @@ where
                 recovery.lost(&paths);
                 stats.dirty_signals += 1;
             }
+            // 감시가 없던 동안 생긴 파일은 이벤트가 없었다. 다시 붙은 루트를 한 번 보정 탐색한다.
+            if !rewatched.is_empty() {
+                recovery.lost(&rewatched);
+                stats.dirty_signals += 1;
+            }
         }
+        rewatched.clear();
 
         // 모아 둔 변경·복구 대기가 없으면 파일 이벤트가 올 때까지 길게 잔다.
         let busy = debouncer.pending_len() > 0 || !recovery.is_clean();
@@ -1922,6 +1971,44 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use dupesift_db::repo::{TaskQueueRepo, TaskState};
+
+    /// A root that could not be watched is reported once when its watch finally attaches, so
+    /// the loop reconciles the files created meanwhile; a root that attaches at once is not.
+    #[test]
+    fn a_root_that_attaches_after_a_failed_watch_is_reported_once() {
+        use std::collections::HashSet;
+        use std::path::PathBuf;
+
+        let fresh = PathBuf::from("/synthetic/fresh");
+        let flaky = PathBuf::from("/synthetic/flaky");
+        let mut watched = HashSet::new();
+        let mut gap = HashSet::from([PathBuf::from("/synthetic/startup-miss")]);
+        let roots = || {
+            vec![
+                fresh.clone(),
+                flaky.clone(),
+                PathBuf::from("/synthetic/startup-miss"),
+            ]
+        };
+
+        let up = super::register_dynamic_roots(roots(), &mut watched, &mut gap, |p| p == fresh);
+        assert!(
+            up.is_empty(),
+            "fresh attached at once: initial scan covers it"
+        );
+        assert_eq!(gap.len(), 2, "flaky and the startup miss wait: {gap:?}");
+
+        let up = super::register_dynamic_roots(roots(), &mut watched, &mut gap, |_| true);
+        let up: HashSet<_> = up.into_iter().collect();
+        assert_eq!(
+            up,
+            HashSet::from([flaky.clone(), PathBuf::from("/synthetic/startup-miss")])
+        );
+        assert!(gap.is_empty());
+
+        let up = super::register_dynamic_roots(roots(), &mut watched, &mut gap, |_| true);
+        assert!(up.is_empty(), "reported once");
+    }
 
     fn indexed_pending_files(db: &mut dupesift_db::Database, count: i64) {
         db.transaction(|conn| {

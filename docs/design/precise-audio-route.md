@@ -4,6 +4,11 @@ Status: **implemented and adopted as part of the precise scan level** (not an ev
 Passed the 2026-11-18 gate together with the learned path (`docs/research/precise-adoption-eval-2026-11.md`
 §9). The steps and gate below are kept as the record. Main design: [precise-scan.md](precise-scan.md).
 
+The current AUD3 sidecar supersedes the historical AUD2 format described below.
+Migration v007 clears old audio for extraction under fingerprint profile 9.
+Only analyzed tracks supply audio windows. Silence-specific gates require confirmed
+silence on both tracks. Missing streams and failed analyses supply no audio evidence.
+
 ## Goal
 
 Add an optional, `precise`-only audio route that can recover visual candidates without allowing

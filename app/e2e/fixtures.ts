@@ -21,6 +21,9 @@ export const test = base.extend<{ bootstrapReady: void }>({
     await page.route("**/api/bootstrap/state", route => route.fulfill({ json: {
       phase: "running", plan_id: null, operation_id: null, allowed_choices: [], retry_available: false,
     } }));
+    await page.route("**/api/bootstrap/backups", route => route.fulfill({ json: {
+      backups: [], pending_restore: null, last_restore: null,
+    } }));
     await use();
   }, { auto: true }],
 });

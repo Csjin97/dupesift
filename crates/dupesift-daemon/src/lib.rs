@@ -63,6 +63,7 @@ pub mod priority;
 mod rebuild_history;
 mod reconcile;
 pub mod redact;
+pub mod restore;
 mod review;
 mod run_controller;
 mod scan_exec;
@@ -92,7 +93,7 @@ use dupesift_core::{BusyKind, Error, Result};
 use dupesift_db::Database;
 use dupesift_db::repo::{Task, TaskQueueRepo, TaskState};
 use dupesift_ipc::DaemonSettings;
-use dupesift_matcher::ranking::assign_best_copies;
+use dupesift_matcher::ranking::assign_best_copies_with_mode;
 
 pub use autostart::Autostart;
 pub use bridge::{DaemonRequestHandler, ReadPool, ThumbnailBinaryOutcome};
@@ -216,10 +217,13 @@ pub trait TaskHandler {
 
     fn set_partial_max_distance_live(&mut self, _max_distance: u32) {}
 
+    fn set_best_copy_mode_live(&mut self, _mode: dupesift_core::types::BestCopyMode) {}
+
     /// 매칭 설정 한 묶음을 적용한다. 거리 상한을 먼저 바꿔, 함께 켜지는 부분 클립 인덱스가 새 값으로 만들어지게 한다.
     fn apply_matching_settings(&mut self, settings: MatchingSettings) {
         self.set_partial_max_distance_live(settings.partial_max_distance);
         self.set_partial_clips_live(settings.partial);
+        self.set_best_copy_mode_live(settings.best_copy_mode);
     }
 
     /// 켜져 있으면 다음 매칭 패스 동안 인덱싱 결과 반영을 막아 세대 충돌 없이 끝까지 계산한다.
@@ -367,15 +371,20 @@ fn apply_runtime_settings_snapshot<H: TaskHandler>(
     _task_kind: &str,
     now: i64,
     active: &mut DaemonSettings,
-    (generation, settings): (u64, DaemonSettings),
+    (generation, mut settings): (u64, DaemonSettings),
 ) {
     // 세 분석 종류(완전 동일·재인코딩·부분 클립)는 항상 켜져 있어 설정으로 바뀌지 않는다.
     // 분석 요구 경계는 시작 때 한 번 적용한다(`Daemon::run_throttled`).
+    // 새 모드는 전체 재선정이 끝나야 적용된다. 실패하면 이전 모드를 유지하고 다음 경계에서 다시
+    // 시도해, 그룹마다 모드가 섞인 채 재시도 계기가 사라지지 않게 한다.
     if settings.best_copy_mode != active.best_copy_mode
-        && let Err(error) = assign_best_copies(db, now)
+        && let Err(error) = assign_best_copies_with_mode(db, now, settings.best_copy_mode)
     {
-        tracing::warn!(error = %error, "could not re-pick best copies after best-copy-mode change");
+        tracing::warn!(error = %error, "could not re-pick best copies after best-copy-mode change; retrying at the next task boundary");
+        control.retry_settings(generation, settings.clone());
+        settings.best_copy_mode = active.best_copy_mode;
     }
+    control.set_best_copy_mode(settings.best_copy_mode);
 
     control.set_level(settings.cpu_throttle);
     control.set_idle_workers(crate::settings::clamp_idle_workers(
@@ -972,6 +981,9 @@ impl Daemon {
         handler.link_shutdown(shutdown.shutdown_flag());
         handler.link_cancel_source(Arc::clone(&self.config.throttle_control));
         let mut active_settings = crate::settings::load(db);
+        self.config
+            .throttle_control
+            .set_best_copy_mode(active_settings.best_copy_mode);
         self.config
             .throttle_control
             .apply_acceleration_settings(&active_settings);
@@ -2169,6 +2181,82 @@ mod tests {
                 .best_file_id,
             Some(small),
             "MinSize must select the smaller file at the task boundary"
+        );
+    }
+
+    /// A failed full re-pick keeps the old mode in force (for the next matching job too) and the
+    /// change pending, so the next boundary retries and every group ends on the saved mode.
+    #[test]
+    fn failed_best_copy_repick_keeps_the_old_mode_and_retries() {
+        use dupesift_core::types::NormalizedPath;
+        use dupesift_db::repo::{DuplicateGroupsRepo, FilesRepo, NewFile, TrustLevel};
+        use dupesift_ipc::BestCopyMode;
+
+        let mut db = dupesift_db::open_in_memory().expect("open db");
+        let files = FilesRepo::new(db.conn());
+        let insert = |name: &str, size_bytes| {
+            files
+                .insert(&NewFile {
+                    path: NormalizedPath::new(format!("/lib/{name}.mp4")),
+                    size_bytes,
+                    ..NewFile::default()
+                })
+                .expect("insert")
+        };
+        let big = insert("big", 100_000_000);
+        let small = insert("small", 10_000_000);
+        let groups = DuplicateGroupsRepo::new(db.conn());
+        let group = groups.create(TrustLevel::Exact, 0).expect("create group");
+        groups.add_member(group, big).expect("add big");
+        groups.add_member(group, small).expect("add small");
+        groups.set_best(group, Some(big), 1).expect("seed best");
+        let best = |db: &dupesift_db::Database| {
+            DuplicateGroupsRepo::new(db.conn())
+                .list_all()
+                .expect("groups")[0]
+                .best_file_id
+        };
+
+        let control = ThrottleControl::default();
+        let mut active = DaemonSettings::default();
+        let old_mode = active.best_copy_mode;
+        let desired = DaemonSettings {
+            best_copy_mode: BestCopyMode::MinSize,
+            ..active.clone()
+        };
+        crate::settings::save(&db, &desired).expect("persist settings");
+        control.queue_settings(desired.clone());
+        db.conn()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_repick BEFORE UPDATE ON duplicate_groups \
+                 BEGIN SELECT RAISE(ABORT, 'synthetic repick failure'); END;",
+            )
+            .expect("install failure");
+
+        let mut handler = SettingsBoundaryHandler::default();
+        apply_pending_runtime_settings(&mut db, &mut handler, &control, "scan", 2, &mut active);
+        assert_eq!(
+            active.best_copy_mode, old_mode,
+            "failed re-pick keeps the old mode"
+        );
+        assert_eq!(control.matching_settings().best_copy_mode, old_mode);
+        assert!(control.settings_pending(), "the change waits for a retry");
+        assert_eq!(best(&db), Some(big));
+
+        db.conn()
+            .execute_batch("DROP TRIGGER fail_repick")
+            .expect("remove failure");
+        apply_pending_runtime_settings(&mut db, &mut handler, &control, "scan", 3, &mut active);
+        assert_eq!(active, desired);
+        assert_eq!(
+            control.matching_settings().best_copy_mode,
+            BestCopyMode::MinSize
+        );
+        assert!(!control.settings_pending());
+        assert_eq!(
+            best(&db),
+            Some(small),
+            "the retry re-picks with the saved mode"
         );
     }
 

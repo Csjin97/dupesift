@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const PROTOCOL_VERSION: u32 = 74;
+pub const PROTOCOL_VERSION: u32 = 76;
 
 /// Product identifier in the handshake, so a client never talks to another program on the port.
 pub const PRODUCT_ID: &str = "dupesift";
@@ -696,6 +696,22 @@ pub enum Action {
     RestoreReviewDecisions {
         groups: Vec<Vec<i64>>,
         decisions: Vec<ReviewPairDecision>,
+    },
+    /// Replaces registered folder `old` (offline) with `new`, the path it now lives at, keeping
+    /// the index rows and so the review decisions. With `apply` false the change is checked and
+    /// counted but not kept. Replies `Action` with code `RELOCATE_PREVIEW`, `RELOCATE_APPLIED`
+    /// (params `files`, `staging`) or a `RELOCATE_*` refusal.
+    RelocateFolder {
+        old: String,
+        new: String,
+        #[serde(default)]
+        apply: bool,
+    },
+    /// Asked before adding folder `new`: whether it looks like the moved copy of the one
+    /// registered folder that is offline. Changes nothing. Replies `Action` with code
+    /// `RELOCATE_SUGGESTED` (params `old`, `matched`, `sampled`) or `RELOCATE_NO_SUGGESTION`.
+    SuggestRelocation {
+        new: String,
     },
 }
 

@@ -4,6 +4,7 @@
   import { cancelPendingAuthWaits, login, onAuthRequired, onAuthRestored } from "#lib/ipc/rpc.ts";
   import { t, translateServerError, type TranslationKey } from "#lib/i18n/index.ts";
   import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
+  import BackupsSection from "#lib/components/BackupsSection.svelte";
   import DbLocationPicker from "#lib/components/DbLocationPicker.svelte";
 
   let { children }: { children: Snippet } = $props();
@@ -18,6 +19,7 @@
   let errorText = $state("");
   const error = $derived(errorKey ? t(errorKey) : errorText);
   let stopped = $state(false);
+  let showBackups = $state(false);
 
   function clearError(): void {
     errorKey = null;
@@ -69,6 +71,9 @@
       const next = await bootstrapRequest("state", controller.signal, undefined, candidate);
       if (!active || current !== sequence) return;
       snapshot = next;
+      if (next?.phase !== "update_failed" && next?.phase !== "update_decision_recovery_required") {
+        showBackups = false;
+      }
       needsAuth = false;
       failures = 0;
       clearError();
@@ -169,6 +174,7 @@
   function requireAuthFromPicker(): void {
     clearTimeout(timer);
     poll?.abort();
+    showBackups = false;
     needsAuth = true;
     setErrorKey("bootstrap.token_required");
   }
@@ -276,6 +282,21 @@
         {:else}
           <p>{t("bootstrap.recovery_no_record")}</p>
         {/if}
+        <div class="startup__recovery-backups">
+          <button
+            type="button"
+            class="btn btn--outline"
+            data-testid="bootstrap-open-backups"
+            aria-expanded={showBackups}
+            disabled={busy}
+            onclick={() => (showBackups = !showBackups)}
+          >
+            {showBackups ? t("bootstrap.recovery_hide_backups") : t("bootstrap.recovery_open_backups")}
+          </button>
+        </div>
+        {#if showBackups}
+          <BackupsSection compact onauthrequired={requireAuthFromPicker} />
+        {/if}
       {:else}
         <h2>{t("bootstrap.checking_title")}</h2>
         <p role="status">{t("bootstrap.checking_desc")}</p>
@@ -299,6 +320,7 @@
   form { display: grid; gap: var(--space-md); }
   input { min-width: 0; }
   .startup__actions { display: flex; flex-wrap: wrap; gap: var(--space-md); }
+  .startup__recovery-backups { margin-top: var(--space-sm); }
   .startup__shutdown { margin-top: var(--space-lg); }
   .startup__error { color: var(--color-warning-text); overflow-wrap: anywhere; }
   .startup__reason { overflow-wrap: anywhere; }

@@ -103,7 +103,9 @@ posting을 메모리로 만든다(`whole.rs`). 처음 검사와 바뀐 파일이
 정밀 검사(심층 분석 `learned_analysis_enabled`, 기본 꺼짐)는 별도 작업자 없이 기본 인덱싱·매칭 경로 안에서 돈다.
 파일별 학습 임베딩(`student_medium256_ep30_v1`)은 위의 단일 디코드가 넘긴 RGB 프레임을 `precise/infer_pool.rs`가
 ONNX Runtime(`ort` load-dynamic, `vendor/onnxruntime`·`vendor/models` 매니페스트로 고정)에서 계산해
-`learned_embeddings`(v002)에 두고, Chromaprint AUD2는 `fingerprint_signals`에 둔다. 이미 기본 분석을 마친 파일은
+`learned_embeddings`(v002)에 두고, Chromaprint AUD3는 `fingerprint_signals`에 둔다. NULL은 미처리이고
+AUD3U는 분석 불가, AUD3S는 확인된 전체 무음, AUD3A는 분석한 단어와 유효성 정보다.
+무트랙과 분석 실패는 무음 판정에 쓰지 않는다. 이미 기본 분석을 마친 파일은
 학습 전용 backfill 작업(`LEARNED_BACKFILL_PRIORITY`)으로, 오디오가 빠진 파일은 사후 단계가 채운다.
 검증은 `indexing/mod.rs::run_learned_post_stage`가 pHash 매칭 직후 `precise/post_stage.rs`로 실행한다.
 패스마다 메모리에서 Level-1 창 색인(`dupesift-matcher/src/learned_index.rs`, 창 수로 exact/IVF 선택)을 만들고

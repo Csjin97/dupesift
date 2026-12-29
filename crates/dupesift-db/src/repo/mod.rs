@@ -13,6 +13,7 @@ mod near_index;
 mod partial_mih;
 mod progress;
 mod regroup_queue;
+mod relocation;
 mod reset;
 mod review_decisions;
 mod scan_checkpoint;
@@ -51,6 +52,7 @@ pub use partial_mih::{
 };
 pub use progress::{ProgressRepo, ProgressTotals, RootProgressTotals};
 pub use regroup_queue::RegroupQueueRepo;
+pub use relocation::{RelocationOutcome, RelocationRefusal, RelocationRepo, rebase_storage};
 pub use reset::ResetRepo;
 pub use review_decisions::{
     ReviewDecision, ReviewDecisionsRepo, ReviewPair, StagingReviewDecision,

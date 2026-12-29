@@ -5,6 +5,8 @@
   import FailureAccordion from "#lib/components/FailureAccordion.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import ProgressSparkline from "#lib/components/ProgressSparkline.svelte";
+  import RelocateFolderDialog from "#lib/components/RelocateFolderDialog.svelte";
+  import RelocateSuggestionDialog from "#lib/components/RelocateSuggestionDialog.svelte";
   import { loadMissingHoldsDialog } from "#lib/components/lazy-shell.ts";
   import { createLazyComponent } from "#lib/util/lazy-component.svelte.ts";
   import { dataSource } from "#lib/app-data.ts";
@@ -14,7 +16,7 @@
     loadDashboardPollMs,
     saveDashboardPollMs,
   } from "#lib/data/dashboard-prefs.ts";
-  import { addScanFolder } from "#lib/data/settings.ts";
+  import { addScanFolder, loadSettings } from "#lib/data/settings.ts";
   import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
   import { fileName, formatBytes, formatNumber } from "#lib/model/format.ts";
   import {
@@ -485,6 +487,27 @@
     }
   }
 
+  let suggestOpen = $state(false);
+  let suggestOldPath = $state("");
+  let suggestNewPath = $state("");
+  let suggestMatched = $state(0);
+  let suggestSampled = $state(0);
+  let relocateOpen = $state(false);
+  let relocateOldPath = $state("");
+  let relocateInitialNewPath = $state("");
+  let relocateFromSuggestion = $state(false);
+
+  async function commitDashboardAddFolder(picked: string): Promise<void> {
+    const updated = await addScanFolder(picked);
+    settingsStore.update(updated);
+    scanFolderCount = updated.scanFolders.length;
+    folderActionMessage = t("dashboard.folder_added_msg", { path: picked });
+    lastFolderStatsMs = 0;
+    prevFolderStatsKey = null;
+    folderStatsRequestId += 1;
+    await progressStore.refreshAfterControl();
+  }
+
   async function addFolderFromDashboard(): Promise<void> {
     if (addingFolder) return;
     addingFolder = true;
@@ -492,18 +515,80 @@
     try {
       const picked = await pickFolder();
       if (!picked) return;
-      const updated = await addScanFolder(picked);
+      let suggested = false;
+      try {
+        const res =
+          typeof dataSource.suggestRelocation === "function"
+            ? await dataSource.suggestRelocation(picked)
+            : { suggested: false as const };
+        if (res.suggested) {
+          suggestOldPath = res.oldPath;
+          suggestNewPath = picked;
+          suggestMatched = res.matched;
+          suggestSampled = res.sampled;
+          suggestOpen = true;
+          suggested = true;
+        }
+      } catch {
+        // Fall back to plain add on suggestion failure.
+      }
+      if (!suggested) {
+        await commitDashboardAddFolder(picked);
+      }
+    } catch (err) {
+      errorStore.reportError(err);
+    } finally {
+      addingFolder = false;
+    }
+  }
+
+  function handleDashboardSuggestionYes(): void {
+    relocateOldPath = suggestOldPath;
+    relocateInitialNewPath = suggestNewPath;
+    relocateFromSuggestion = true;
+    relocateOpen = true;
+  }
+
+  $effect(() => {
+    if (!relocateOpen && relocateFromSuggestion) {
+      relocateFromSuggestion = false;
+      suggestOpen = true;
+    }
+  });
+
+  async function handleDashboardSuggestionNo(): Promise<void> {
+    if (addingFolder) return;
+    addingFolder = true;
+    folderActionMessage = "";
+    try {
+      await commitDashboardAddFolder(suggestNewPath);
+    } catch (err) {
+      errorStore.reportError(err);
+    } finally {
+      addingFolder = false;
+    }
+  }
+
+  async function handleDashboardRelocated(result: {
+    oldPath: string;
+    newPath: string;
+    files: number;
+    staging: number;
+  }): Promise<void> {
+    relocateFromSuggestion = false;
+    try {
+      const updated = await loadSettings();
       settingsStore.update(updated);
       scanFolderCount = updated.scanFolders.length;
-      folderActionMessage = t("dashboard.folder_added_msg", { path: picked });
+      folderActionMessage = t("options.relocate_applied_notice", {
+        count: formatNumber(result.files),
+      });
       lastFolderStatsMs = 0;
       prevFolderStatsKey = null;
       folderStatsRequestId += 1;
       await progressStore.refreshAfterControl();
     } catch (err) {
       errorStore.reportError(err);
-    } finally {
-      addingFolder = false;
     }
   }
 
@@ -883,6 +968,21 @@
   {#if LoadedMissingHoldsDialog}
     <LoadedMissingHoldsDialog bind:open={missingHoldsOpen} onresolved={() => void progressStore.refresh()} />
   {/if}
+  <RelocateSuggestionDialog
+    bind:open={suggestOpen}
+    oldPath={suggestOldPath}
+    newPath={suggestNewPath}
+    matched={suggestMatched}
+    sampled={suggestSampled}
+    onyes={handleDashboardSuggestionYes}
+    onno={() => void handleDashboardSuggestionNo()}
+  />
+  <RelocateFolderDialog
+    bind:open={relocateOpen}
+    oldPath={relocateOldPath}
+    initialNewPath={relocateInitialNewPath}
+    onrelocated={(result) => void handleDashboardRelocated(result)}
+  />
 </section>
 
 <style>

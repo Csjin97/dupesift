@@ -1007,9 +1007,18 @@ pub(crate) fn accept_pair_on_grid(
         if solid.len() < 2 {
             return solid.iter().map(|a| a.clip_dense_ms).sum();
         }
-        let mut union: Vec<usize> = solid_offsets.iter().flat_map(|&o| matched(o)).collect();
-        union.sort_unstable();
-        union.dedup();
+        // A repeated scene may support every offset. Keep only one flag per clip position.
+        let mut seen = vec![false; clip.len()];
+        for &offset in &solid_offsets {
+            for i in matched(offset) {
+                seen[i] = true;
+            }
+        }
+        let union: Vec<_> = seen
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, hit)| hit.then_some(i))
+            .collect();
         dense_over_matches(clip, &union, params.max_missed_scenes)
     })?;
     // A union of scattered votes at unrelated offsets can explain an entire

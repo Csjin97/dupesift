@@ -267,6 +267,9 @@ export async function mockRpc(
       case "count_redownloads":
         out = redownloads.length;
         break;
+      case "suggest_relocation":
+        out = { accepted: true, detail: "", code: "RELOCATE_NO_SUGGESTION", params: {} };
+        break;
       case "delete_redownloaded": {
         const ids: number[] = body.file_ids ?? [];
         const removed = redownloads.filter((r) => ids.includes(r.file_id));

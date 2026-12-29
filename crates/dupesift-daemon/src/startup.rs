@@ -20,8 +20,9 @@ pub fn prepare_database(db: &mut Database) -> Result<DaemonSettings> {
         crate::path_profile::PROFILE_KEY,
         &crate::path_profile::FORMAT_VERSION.to_string(),
     )?;
-    if let Err(error) =
-        crate::backup::cleanup_incomplete_snapshots(&crate::backup::default_backup_dir())
+    if let Some(path) = db.path()
+        && let Err(error) =
+            crate::backup::cleanup_incomplete_snapshots(&crate::backup::dir_for(path))
     {
         tracing::warn!(%error, "failed to clean up incomplete backup");
     }

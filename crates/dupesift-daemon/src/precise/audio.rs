@@ -4,7 +4,9 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use dupesift_core::{Error, Result};
-use dupesift_matcher::audio::{AudioFingerprint, DELAY_SAMPLES, MAX_WORDS, SAMPLE_RATE, word_ms};
+use dupesift_matcher::audio::{
+    AudioFingerprint, AudioSidecar, DELAY_SAMPLES, MAX_WORDS, SAMPLE_RATE, word_ms,
+};
 use dupesift_parser::fallback::{
     FfmpegBinaries, run_with_timeout, run_with_timeout_cancellable_fn,
 };
@@ -13,12 +15,7 @@ const MAX_AUDIO_DURATION_MS: u64 = 2 * 60 * 60 * 1000;
 const AUDIO_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) fn unavailable() -> Vec<u8> {
-    AudioFingerprint {
-        duration_ms: 0,
-        words: Vec::new(),
-        valid: Vec::new(),
-    }
-    .encode()
+    AudioSidecar::Unavailable.encode()
 }
 
 /// A muxer listing returns at once; the bound only keeps a hung FFmpeg from stalling server start.
@@ -119,18 +116,20 @@ pub(crate) fn is_audio_stderr_line(line: &str) -> bool {
 /// [`is_audio_stderr_line`] and `fingerprint` the Chromaprint output file.
 pub(crate) fn finish_merged(
     path: &Path,
+    duration_ms: u64,
     stderr: &str,
     fingerprint: &[u8],
     elapsed: Duration,
 ) -> Result<Vec<u8>> {
     // A merged stderr stream may lose timeline records. Leave this file
     // pending for standalone extraction instead of caching missing evidence.
-    if !fingerprint.is_empty() && decoded_duration(stderr).is_none() {
+    let state = finish_output(path, duration_ms, true, None, stderr, fingerprint, elapsed);
+    if state == AudioSidecar::Unavailable {
         return Err(Error::Unsupported(
             "Incomplete merged audio timeline".into(),
         ));
     }
-    finish_output(path, true, None, stderr, fingerprint, elapsed)
+    Ok(state.encode())
 }
 
 pub fn build(
@@ -153,61 +152,71 @@ pub fn build(
     let mut command = chromaprint_command(bins, path);
     let start = Instant::now();
     let decoded =
-        run_with_timeout_cancellable_fn(&mut command, AUDIO_TIMEOUT, cancelled, "precise_audio")?;
+        run_with_timeout_cancellable_fn(&mut command, AUDIO_TIMEOUT, cancelled, "precise_audio");
     if cancelled() {
         return Err(Error::Cancelled);
     }
-    finish_output(
+    let decoded = match decoded {
+        Ok(output) => output,
+        Err(Error::Decode(_)) => {
+            tracing::warn!(path = %crate::redact::redact_fs_path(path), "audio decode timed out");
+            return Ok(unavailable());
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(finish_output(
         path,
+        duration_ms,
         decoded.status.success(),
         decoded.status.code(),
         &String::from_utf8_lossy(&decoded.stderr),
         &decoded.stdout,
         start.elapsed(),
     )
+    .encode())
 }
 
 /// `fingerprint` is the raw Chromaprint output; `code` is only logged.
 fn finish_output(
     path: &Path,
+    duration_ms: u64,
     success: bool,
     code: Option<i32>,
     stderr: &str,
     fingerprint: &[u8],
     elapsed: Duration,
-) -> Result<Vec<u8>> {
+) -> AudioSidecar {
     if !success {
         if stderr.contains("matches no streams") {
             tracing::debug!(
                 path = %crate::redact::redact_fs_path(path),
                 "video has no primary audio stream"
             );
-            return Ok(unavailable());
+            return AudioSidecar::Unavailable;
         }
         tracing::warn!(
             status = ?code,
             path = %crate::redact::redact_fs_path(path),
             "Chromaprint extraction failed"
         );
-        return Err(Error::Unsupported(
-            "Optional Chromaprint decode failed".into(),
-        ));
+        return AudioSidecar::Unavailable;
     }
     if !stderr.contains("progress=end") || stderr.matches("Audio:").count() > 2 {
         tracing::warn!(
             path = %crate::redact::redact_fs_path(path),
             "Chromaprint output lacks a complete single-audio timeline"
         );
-        return Ok(unavailable());
+        return AudioSidecar::Unavailable;
     }
     let Some(covered) = decoded_duration(stderr) else {
         tracing::warn!(
             path = %crate::redact::redact_fs_path(path),
             "Chromaprint output has a gapped audio timeline"
         );
-        return Ok(unavailable());
+        return AudioSidecar::Unavailable;
     };
-    if covered > MAX_AUDIO_DURATION_MS
+    if covered == 0
+        || covered > MAX_AUDIO_DURATION_MS
         || !fingerprint.len().is_multiple_of(4)
         || fingerprint.len() / 4 > MAX_WORDS
     {
@@ -215,11 +224,25 @@ fn finish_output(
             path = %crate::redact::redact_fs_path(path),
             covered_ms = covered,
             bytes = fingerprint.len(),
-            "Chromaprint output exceeded the bounded AUD2 limits"
+            "invalid Chromaprint output for AUD3"
         );
-        return Ok(unavailable());
+        return AudioSidecar::Unavailable;
     }
-    let silences = silent_intervals(stderr, covered)?;
+    let Ok(silences) = silent_intervals(stderr, covered) else {
+        return AudioSidecar::Unavailable;
+    };
+    // Invalid windows alone cannot prove silence. Require a complete decoded
+    // timeline and a measured silence span covering it, including the tail.
+    if covered >= duration_ms
+        && silences
+            .iter()
+            .any(|&(start, end)| start == 0 && end >= covered)
+    {
+        return AudioSidecar::Silent;
+    }
+    if fingerprint.is_empty() {
+        return AudioSidecar::Unavailable;
+    }
     let words: Vec<_> = fingerprint
         .chunks_exact(4)
         .map(|bytes| u32::from_ne_bytes(bytes.try_into().expect("four bytes")))
@@ -244,7 +267,7 @@ fn finish_output(
         covered_ms = covered,
         "Chromaprint audio extracted"
     );
-    Ok(fingerprint.encode())
+    AudioSidecar::Analyzed(fingerprint)
 }
 
 fn silent_intervals(stderr: &str, end: u64) -> Result<Vec<(u64, u64)>> {
@@ -271,7 +294,12 @@ fn silent_intervals(stderr: &str, end: u64) -> Result<Vec<(u64, u64)>> {
                         ));
                     }
                 } else {
-                    spans.push((start.take().unwrap_or(0), ms));
+                    let Some(begin) = start.take().filter(|&begin| begin <= ms) else {
+                        return Err(Error::Unsupported(
+                            "Incomplete audio silence interval".into(),
+                        ));
+                    };
+                    spans.push((begin, ms));
                 }
             }
         }
@@ -333,6 +361,43 @@ mod tests {
     }
 
     #[test]
+    fn failed_decode_and_incomplete_timelines_never_prove_silence() {
+        let classify = |success, log: &str| {
+            finish_output(
+                Path::new("synthetic.mp4"),
+                4000,
+                success,
+                None,
+                log,
+                &[0; 48],
+                Duration::ZERO,
+            )
+        };
+        let full = "ashowinfo pts:0 nb_samples:44100\nsilence_start: 0\nprogress=end";
+        assert_eq!(classify(true, full), AudioSidecar::Silent);
+        assert_eq!(classify(false, full), AudioSidecar::Unavailable);
+        assert_eq!(
+            classify(false, "matches no streams"),
+            AudioSidecar::Unavailable
+        );
+        assert_eq!(
+            classify(true, "silence_start: 0\nprogress=end"),
+            AudioSidecar::Unavailable
+        );
+        assert_eq!(
+            classify(true, "ashowinfo pts:1 nb_samples:44100\nprogress=end"),
+            AudioSidecar::Unavailable
+        );
+        assert_eq!(
+            classify(true, "ashowinfo pts:0 nb_samples:44100"),
+            AudioSidecar::Unavailable
+        );
+        assert!(
+            matches!(classify(true, "ashowinfo pts:0 nb_samples:44100\nsilence_start: 0.1\nprogress=end"), AudioSidecar::Analyzed(fp) if !fp.valid.iter().any(|&v| v))
+        );
+    }
+
+    #[test]
     fn decoded_duration_rejects_gaps() {
         assert_eq!(
             decoded_duration(
@@ -344,6 +409,7 @@ mod tests {
         assert!(
             finish_merged(
                 Path::new("sample.mp4"),
+                10_000,
                 "ashowinfo pts:1 nb_samples:11025\nprogress=end",
                 &[1; 400],
                 Duration::ZERO,
@@ -374,12 +440,12 @@ mod tests {
                     .success()
             );
             let blob = build(&bins, &path, 12_000, &|| false).unwrap();
-            let fingerprint = AudioFingerprint::decode(&blob).expect("timestamped Chromaprint");
-            assert!(!fingerprint.words.is_empty());
-            assert_eq!(
-                fingerprint.valid.iter().any(|valid| *valid),
-                name == "tone.wav"
-            );
+            if name == "tone.wav" {
+                let fp = AudioFingerprint::decode(&blob).expect("timestamped Chromaprint");
+                assert!(fp.valid.iter().any(|valid| *valid));
+            } else {
+                assert_eq!(AudioSidecar::decode(&blob), Some(AudioSidecar::Silent));
+            }
         }
     }
 

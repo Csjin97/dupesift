@@ -500,6 +500,16 @@ fn protocol_v65_review_undo_and_cluster_search_round_trip() {
         groups: vec![vec![1, 2]],
         decisions: vec![pair],
     }));
+    for apply in [false, true] {
+        round_trip_request(&Request::Action(Action::RelocateFolder {
+            old: "/synthetic/old".into(),
+            new: "/synthetic/new".into(),
+            apply,
+        }));
+    }
+    round_trip_request(&Request::Action(Action::SuggestRelocation {
+        new: "/synthetic/new".into(),
+    }));
     round_trip_response(&Response::ReviewPairDecisions(vec![pair]));
     round_trip_request(&Request::ClusterSearch {
         trust: None,
@@ -660,7 +670,7 @@ fn protocol_v58_version_and_comparison_evidence_contract() {
     };
 
     // The production compatibility gate is covered by app/src/daemon.test.ts.
-    assert_eq!(PROTOCOL_VERSION, 74);
+    assert_eq!(PROTOCOL_VERSION, 76);
     round_trip_request(&Request::ClusterTabCounts {
         trust: None,
         review: dupesift_ipc::protocol::ReviewStatus::Unreviewed,

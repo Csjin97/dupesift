@@ -16,11 +16,11 @@ use dupesift_db::Database;
 use dupesift_db::repo::{FingerprintSignalsRepo, FingerprintsRepo};
 use dupesift_fingerprint::format::decode_tier2_with_views;
 
-use crate::audio::{AudioFingerprint, HOP_SAMPLES, SAMPLE_RATE, route_candidates};
+use crate::audio::{AudioFingerprint, AudioSidecar, HOP_SAMPLES, SAMPLE_RATE, route_candidates};
 use crate::learned_verify::LearnedSequence;
 
 /// 파생 색인·학습 관계 버전에 포함되는 오디오 게이트 규칙 버전.
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 17;
 
 mod silent_panel;
 pub use silent_panel::SilentPanels;
@@ -419,7 +419,7 @@ impl PhashGateDecisionCache {
 
 /// pHash 경로(`near`/`whole`/`partial`) 공통 입력 로더.
 ///
-/// 오디오를 추출하지 않은 파일은 짧은 정적 영상 검사에만 추가한다.
+/// 전체 무음이 확인된 파일만 무음 전용 패널 검사에 추가한다.
 /// `prefer_partial`이면 `partial` 블롭을 우선 쓰고, 없는 파일만 `tier2`로 폴백한다.
 pub(crate) fn load_phash_inputs(
     db: &Database,
@@ -440,30 +440,30 @@ pub(crate) fn load_gate_inputs(
     }
     let mut audio = HashMap::new();
     let mut silent = Vec::new();
-    let mut untracked = Vec::new();
+    let mut short_candidates = Vec::new();
     for sig in FingerprintSignalsRepo::new(db.conn()).get_by_ids(ids)? {
-        if sig.audio_fingerprint.is_none() {
-            untracked.push(sig.file_id);
-        }
-        if let Some(fp) = sig
+        match sig
             .audio_fingerprint
             .as_deref()
-            .and_then(AudioFingerprint::decode)
+            .and_then(AudioSidecar::decode)
         {
-            if fp.words.is_empty() {
-                silent.push(sig.file_id);
-            } else if has_min_valid_audio(&fp) {
+            Some(AudioSidecar::Silent) => silent.push(sig.file_id),
+            Some(AudioSidecar::Analyzed(fp)) if has_min_valid_audio(&fp) => {
                 audio.insert(sig.file_id, fp);
             }
+            Some(AudioSidecar::Unavailable) => short_candidates.push(sig.file_id),
+            Some(AudioSidecar::Analyzed(_)) | None => {}
         }
     }
-    untracked.extend_from_slice(&silent);
-    if !include_silent && audio.len() < 2 && untracked.len() < 2 {
+    // Short repetitive clips need visual anchors even when audio cannot be decoded.
+    // Keep the silence-only motion and montage checks restricted to confirmed silence.
+    short_candidates.extend_from_slice(&silent);
+    if !include_silent && audio.len() < 2 && short_candidates.len() < 2 {
         return Ok(None);
     }
     silent.sort_unstable();
     let mut panels = SilentPanels::load(db, &silent)?;
-    panels.load_short(db, &untracked)?;
+    panels.load_short(db, &short_candidates)?;
     let mut audio_ids: Vec<FileId> = if include_silent {
         ids.to_vec()
     } else {
@@ -621,6 +621,7 @@ pub fn rejects_learned_alignment(
     alignment: &crate::partial::ClipAlignment,
     audio_clip: Option<&AudioFingerprint>,
     audio_source: Option<&AudioFingerprint>,
+    both_silent: bool,
 ) -> bool {
     rejects_learned(
         clip,
@@ -628,9 +629,7 @@ pub fn rejects_learned_alignment(
         alignment.source_offset,
         audio_clip,
         audio_source,
-    ) || (audio_clip.is_some_and(|fp| fp.words.is_empty())
-        && audio_source.is_some_and(|fp| fp.words.is_empty())
-        && rejects_silent_montage(clip, source, alignment))
+    ) || (both_silent && rejects_silent_montage(clip, source, alignment))
 }
 
 #[inline]
@@ -2172,6 +2171,74 @@ mod tests {
             ids.push(file_id);
         }
         (db, [ids[0], ids[1]], audio)
+    }
+
+    #[test]
+    fn unavailable_audio_still_checks_short_repetitive_visual_matches() {
+        use dupesift_fingerprint::format::encode_tier2_with_views;
+        use dupesift_fingerprint::tier2::{SceneHash, Tier2Fingerprint};
+
+        let (db, ids, _) = cached_gate_fixture();
+        db.conn()
+            .execute("UPDATE files SET duration_ms=6000", [])
+            .unwrap();
+        db.conn()
+            .execute(
+                "UPDATE fingerprint_signals SET audio_fingerprint=?1",
+                [AudioSidecar::Unavailable.encode()],
+            )
+            .unwrap();
+        let set_views = |id: FileId, hash: u64| {
+            let fp = Tier2Fingerprint {
+                scenes: (0..6)
+                    .map(|i| SceneHash {
+                        timestamp_ms: i * 1000,
+                        phash: hash,
+                    })
+                    .collect(),
+            };
+            let (blob, _) = encode_tier2_with_views(&fp, &[[hash; 2]; 6], &[[hash; 3]; 6]).unwrap();
+            db.conn()
+                .execute(
+                    "UPDATE fingerprints SET partial_temporal=?1 WHERE file_id=?2",
+                    (blob, id.0),
+                )
+                .unwrap();
+        };
+        set_views(ids[0], 0xffff);
+        set_views(ids[1], 0xff00);
+        assert!(fresh_gate_rejects(&db, &ids));
+        let gate = load_gate_inputs(&db, &ids, true, true).unwrap().unwrap();
+        assert!(gate.silent.is_empty());
+        assert!(gate.rejects_voted(ids[0], ids[1]));
+        set_views(ids[1], 0xffff);
+        assert!(!fresh_gate_rejects(&db, &ids));
+    }
+
+    #[test]
+    fn only_explicit_silence_enters_the_silent_set() {
+        let (db, ids, _) = cached_gate_fixture();
+        assert!(fresh_gate_rejects(&db, &ids));
+        for (blob, silent, check_short) in [
+            (Some(AudioSidecar::Silent.encode()), true, true),
+            (Some(AudioSidecar::Unavailable.encode()), false, true),
+            (Some(b"AUD2".to_vec()), false, false),
+            (None, false, false),
+        ] {
+            db.conn()
+                .execute(
+                    "UPDATE fingerprint_signals SET audio_fingerprint=?1",
+                    [blob],
+                )
+                .unwrap();
+            let gate = load_gate_inputs(&db, &ids, true, true).unwrap().unwrap();
+            assert_eq!(gate.silent.len(), if silent { 2 } else { 0 });
+            assert!(gate.audio.is_empty());
+            assert_eq!(
+                load_phash_inputs(&db, &ids, true).unwrap().is_some(),
+                check_short
+            );
+        }
     }
 
     fn fresh_gate_rejects(db: &Database, ids: &[FileId]) -> bool {

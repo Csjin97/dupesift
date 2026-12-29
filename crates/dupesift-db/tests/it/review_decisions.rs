@@ -516,3 +516,75 @@ fn staging_promotion_to_live_decision() {
     // staging 상태는 applied로 변경되어 더 이상 pending이 아니다.
     assert_eq!(repo.list_pending_staging().unwrap().len(), 0);
 }
+
+fn store_tier1(db: &dupesift_db::Database, file: FileId, tier1: &[u8], format_version: u32) {
+    dupesift_db::repo::FingerprintsRepo::new(db.conn())
+        .upsert(&dupesift_db::repo::Fingerprint {
+            file_id: file,
+            tier1_global: tier1.to_vec(),
+            tier2_temporal: None,
+            format_version,
+            created_at: 1,
+        })
+        .unwrap();
+}
+
+/// Same size and mtime, new content: a re-analysis that stores a different tier-1 fingerprint at
+/// the same format version takes the decision out of force. Identical bytes and a format change
+/// do not, and a new decision on the pair puts it back.
+#[test]
+fn changed_tier1_at_the_same_format_puts_the_decision_under_recheck() {
+    let db = open_in_memory().unwrap();
+    let a = seed(&db, "recheck_a");
+    let b = seed(&db, "recheck_b");
+    let fingerprints = dupesift_db::repo::FingerprintsRepo::new(db.conn());
+    let repo = ReviewDecisionsRepo::new(db.conn());
+    store_tier1(&db, a, b"tier1-a", 9);
+    store_tier1(&db, b, b"tier1-b", 9);
+    repo.set_for_files(&[a, b], ReviewDecision::NotDuplicate, 10)
+        .unwrap();
+    let in_force = || repo.get_valid_for_pair(a, b).unwrap().is_some();
+    let rows = || -> i64 {
+        db.conn()
+            .query_row("SELECT COUNT(*) FROM review_decisions", [], |r| r.get(0))
+            .unwrap()
+    };
+
+    // Forced re-analysis of identical bytes: delete, then the same blob again.
+    fingerprints.delete(a).unwrap();
+    store_tier1(&db, a, b"tier1-a", 9);
+    assert!(in_force(), "identical bytes keep the decision");
+
+    // Rebuild at a new format version: different bytes, but not evidence.
+    fingerprints.delete(b).unwrap();
+    store_tier1(&db, b, b"tier1-b-v10", 10);
+    store_tier1(&db, b, b"tier1-b-v11", 11);
+    assert!(in_force(), "a format change keeps the decision");
+
+    // Forced re-analysis of rewritten content (delete then insert).
+    fingerprints.delete(a).unwrap();
+    fingerprints.delete(a).unwrap();
+    store_tier1(&db, a, b"tier1-a-rewritten", 9);
+    assert!(
+        !in_force(),
+        "changed content takes the decision out of force"
+    );
+    assert!(repo.list_valid().unwrap().is_empty());
+    assert_eq!(rows(), 1, "the row stays for audit");
+
+    // A new decision clears the recheck.
+    repo.set_for_files(&[a, b], ReviewDecision::KeepBoth, 20)
+        .unwrap();
+    assert_eq!(
+        repo.get_valid_for_pair(a, b).unwrap(),
+        Some(ReviewDecision::KeepBoth)
+    );
+
+    // In-place upsert (no delete) of rewritten content on the other side.
+    store_tier1(&db, b, b"tier1-b-rewritten", 11);
+    assert!(!in_force(), "an in-place change also takes it out of force");
+    assert!(
+        repo.list_valid_among(&[a, b]).unwrap().is_empty(),
+        "every validity reader agrees"
+    );
+}

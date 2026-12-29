@@ -66,12 +66,14 @@ pub struct ReviewDecisionsRepo<'a> {
     conn: &'a Connection,
 }
 
-/// 두 파일이 모두 활성이고 판단 때와 같은 파일일 때만 판단이 유효하다.
+/// 두 파일이 모두 활성이고 판단 때와 같은 파일일 때만 판단이 유효하다. 같은 형식 버전에서
+/// tier-1 지문이 바뀐 파일(같은 크기·mtime으로 덮어쓴 내용)은 `recheck_since`가 붙어 빠진다(v008).
 const VALID_JOIN: &str = "FROM review_decisions r \
      JOIN files fa ON fa.id = r.file_a AND fa.deleted_at IS NULL \
          AND fa.size_bytes = r.a_size_bytes AND fa.mtime_ns = r.a_mtime_ns \
      JOIN files fb ON fb.id = r.file_b AND fb.deleted_at IS NULL \
-         AND fb.size_bytes = r.b_size_bytes AND fb.mtime_ns = r.b_mtime_ns";
+         AND fb.size_bytes = r.b_size_bytes AND fb.mtime_ns = r.b_mtime_ns \
+         AND r.recheck_since IS NULL";
 
 /// 중복 없는 파일 ID와 `?1,?2,…` 자리표시자 목록. 한 문장이 모든 쌍을 다루도록 같은 목록을
 /// `IN`에 두 번 쓴다. 두 개 미만이면 쌍이 없으므로 `None`.
@@ -129,7 +131,9 @@ impl<'a> ReviewDecisionsRepo<'a> {
                         decision = excluded.decision, \
                         a_size_bytes = excluded.a_size_bytes, a_mtime_ns = excluded.a_mtime_ns, \
                         b_size_bytes = excluded.b_size_bytes, b_mtime_ns = excluded.b_mtime_ns, \
-                        decided_at = excluded.decided_at",
+                        decided_at = excluded.decided_at, recheck_since = NULL, \
+                        a_prior_tier1 = NULL, a_prior_format = NULL, \
+                        b_prior_tier1 = NULL, b_prior_format = NULL",
                     d = n + 1,
                     t = n + 2,
                 ),

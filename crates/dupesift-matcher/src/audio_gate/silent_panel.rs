@@ -147,7 +147,7 @@ fn agrees(a: &ViewScene, b: &ViewScene, limit: u32) -> bool {
 }
 
 impl SilentPanels {
-    /// With no audio evidence, only inspect short clips with complete views.
+    /// Check repetitive short clips with complete views and no supporting audio evidence.
     /// Filter by actual duration: the last scene can precede a long static tail.
     pub fn load_short(&mut self, db: &Database, ids: &[FileId]) -> Result<()> {
         if ids.len() < 2 {
@@ -178,7 +178,7 @@ impl SilentPanels {
         Ok(())
     }
 
-    /// Only pass IDs with an explicitly empty audio track.
+    /// Only pass IDs with confirmed full-track silence.
     pub fn load(db: &Database, ids: &[FileId]) -> Result<Self> {
         let mut panels = Self::default();
         if ids.len() >= 2 {

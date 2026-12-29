@@ -144,6 +144,14 @@ impl SequenceAssembler {
                     let row = rows
                         .next()
                         .ok_or_else(|| Error::Decode("missing model output row".into()))?;
+                    // NaN or infinity would quantize to zeros (NaN casts to 0), so the file would be
+                    // stored as analysed with embeddings that match nothing. Fail the file like a
+                    // malformed batch. An all-zero row keeps its existing handling (stored as zero).
+                    if row.iter().any(|x| !x.is_finite()) {
+                        return Err(Error::Decode(
+                            "precise model returned a non-finite embedding value".into(),
+                        ));
+                    }
                     l2_normalize(row);
                     quantize_into(row, &mut self.resolved);
                 }
@@ -224,6 +232,22 @@ mod tests {
         let mut ends = Vec::new();
         quantize_into(&[1.0, -1.0, 2.0, -2.0], &mut ends);
         assert_eq!(dequantize(&ends, 1.0), vec![127.0, -127.0, 127.0, -127.0]);
+    }
+
+    #[test]
+    fn non_finite_model_output_fails_the_file() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut model = move |_: &[f32], n: usize| -> Result<Vec<f32>> {
+                let mut out = vec![0.5; n * EMBEDDING_DIMS];
+                out[EMBEDDING_DIMS + 3] = bad;
+                Ok(out)
+            };
+            let mut seq = SequenceAssembler::new(16);
+            seq.push(1, b"a", fill(1.0));
+            seq.push(2, b"b", fill(2.0));
+            let err = seq.finish(&mut model).unwrap_err();
+            assert!(err.to_string().contains("non-finite"), "{bad}: {err}");
+        }
     }
 
     #[test]

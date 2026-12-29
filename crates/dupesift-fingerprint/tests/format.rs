@@ -30,9 +30,9 @@ fn sample_tier2() -> Tier2Fingerprint {
 }
 
 #[test]
-fn dupesift_format_8_rejects_other_magic_and_future_versions() {
+fn dupesift_format_9_rejects_other_magic_and_future_versions() {
     assert_eq!(MAGIC, *b"DPSF");
-    assert_eq!(FORMAT_VERSION, 8);
+    assert_eq!(FORMAT_VERSION, 9);
     let tier1 = sample_tier1();
     let bytes = format::encode_tier1_with_crops(&tier1, None).unwrap();
     assert_eq!(&bytes[HEADER_LEN..], tier1.to_bytes().unwrap());
@@ -235,7 +235,7 @@ fn golden_empty_tier1_bytes() {
     let fp = build_tier1(VideoDuration::from_millis(0), Codec::H264, &[], &[]);
     let bytes = format::encode_tier1_with_crops(&fp, None).unwrap();
     let expected = [
-        0x44, 0x50, 0x53, 0x46, 0x08, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x44, 0x50, 0x53, 0x46, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     ];
     assert_eq!(bytes, expected);
     assert_eq!(format::decode_tier1(&bytes).unwrap(), fp);
@@ -245,7 +245,7 @@ fn golden_empty_tier1_bytes() {
 fn golden_empty_tier2_bytes() {
     let fp = Tier2Fingerprint::default();
     let bytes = format::encode_tier2(&fp).unwrap();
-    let expected = [0x44, 0x50, 0x53, 0x46, 0x08, 0x02, 0x00];
+    let expected = [0x44, 0x50, 0x53, 0x46, 0x09, 0x02, 0x00];
     assert_eq!(bytes, expected);
     assert_eq!(format::decode_tier2(&bytes).unwrap(), fp);
 }
@@ -322,12 +322,12 @@ fn golden_nonempty_tier1_and_tier2_bytes() {
     let tier2_bytes = format::encode_tier2(&tier2).unwrap();
     assert_eq!(
         hex(&tier1_bytes),
-        "445053460801904e0004c413c41382c4d682daabf5bed701",
+        "445053460901904e0004c413c41382c4d682daabf5bed701",
         "tier1 golden"
     );
     assert_eq!(
         hex(&tier2_bytes),
-        "4450534608020400aad5aaedadb59591aa01c413c3fc8fe089e5b594d70188278285f686d0bbd5eebb01cc3ad5abd786d2cacae2d501",
+        "4450534609020400aad5aaedadb59591aa01c413c3fc8fe089e5b594d70188278285f686d0bbd5eebb01cc3ad5abd786d2cacae2d501",
         "tier2 golden"
     );
     assert_eq!(format::decode_tier1(&tier1_bytes).unwrap(), tier1);

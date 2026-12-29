@@ -152,7 +152,7 @@ pub(crate) struct SessionAudioDir(tempfile::TempDir);
 impl SessionAudioDir {
     pub(crate) fn new_in(parent: &Path) -> std::io::Result<Self> {
         tempfile::Builder::new()
-            .prefix("dupesift-aud2-")
+            .prefix("dupesift-aud3-")
             .tempdir_in(parent)
             .map(Self)
     }

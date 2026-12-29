@@ -66,8 +66,10 @@ pub(crate) use delete::reconcile_pending_deletes;
 pub(crate) use delete::remove_deleted_from_groups;
 mod library_view;
 mod precise_counts;
+mod relocation;
 mod run_control;
 use library_view::{LibraryPublisher, LibrarySettings, LibraryViewSnapshot, PublishedView};
+pub use relocation::{RelocateRefusal, RelocateResult};
 
 /// 읽기 전용 IPC 요청(`ClusterSummaries`·HTTP 썸네일 등)이 쓰기 경로와
 /// 같은 뮤텍스에 줄서지 않도록 별도로 여는 커넥션 풀. WAL 모드에서 리더는 서로
@@ -2166,6 +2168,10 @@ impl DaemonRequestHandler {
             Action::RestoreReviewDecisions { groups, decisions } => {
                 self.restore_review_decisions(&groups, &decisions)
             }
+            Action::RelocateFolder { old, new, apply } => {
+                self.relocate_folder_reply(&old, &new, apply)
+            }
+            Action::SuggestRelocation { new } => self.suggest_relocation_reply(&new),
             Action::ClearLearnedEmbeddings => self.clear_learned_embeddings(),
             Action::SetPrecisePaused { paused } => self.set_precise_paused(paused),
         }

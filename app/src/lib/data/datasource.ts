@@ -1,6 +1,8 @@
 import type { DeleteMode } from "../model/safe-delete";
 import type { EngineStatus } from "../model/engine-status";
 import type {
+  BackupListState,
+  CancelRestoreResult,
   ClipOverlap,
   ComparisonFramePair,
   ContentCluster,
@@ -14,6 +16,10 @@ import type {
   MissingHold,
   MissingHoldAction,
   Redownload,
+  RelocateFolderOutcome,
+  RelocationSuggestion,
+  RestorePreview,
+  RestoreRequestResult,
   ReviewDecision,
   ReviewPairDecision,
   ReviewStatus,
@@ -231,4 +237,30 @@ export interface DataSource {
 
   /** 정밀 검사 신경망 임베딩 캐시를 삭제한다. 삭제된 레코드 수를 반환한다. */
   clearLearnedEmbeddings(): Promise<number>;
+
+  /** 등록 폴더를 새 경로로 옮긴다(`apply: false`는 미리보기만 수행). */
+  relocateFolder(
+    oldPath: string,
+    newPath: string,
+    apply: boolean,
+  ): Promise<RelocateFolderOutcome>;
+
+  /** 새 폴더가 오프라인 상태인 기존 등록 폴더의 이동 사본인지 제안한다. */
+  suggestRelocation(newPath: string): Promise<RelocationSuggestion>;
+
+  /** 백업 폴더의 백업 목록, 예약된 복원, 마지막 복원 결과를 조회한다(부트스트랩 경로). */
+  listBackups(signal?: AbortSignal): Promise<BackupListState>;
+
+  /** 선택한 백업으로 복원할 때의 변경 사항을 미리 본다(부트스트랩 경로). */
+  previewRestore(name: string, signal?: AbortSignal): Promise<RestorePreview>;
+
+  /** 다음 시작 시 적용할 백업 복원을 예약한다(부트스트랩 경로). */
+  requestRestore(
+    name: string,
+    acceptLostUndo?: boolean,
+    signal?: AbortSignal,
+  ): Promise<RestoreRequestResult>;
+
+  /** 아직 시작되지 않은 복원 예약을 취소한다(부트스트랩 경로). */
+  cancelRestore(signal?: AbortSignal): Promise<CancelRestoreResult>;
 }

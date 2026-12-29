@@ -1,12 +1,25 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { IpcValidationError } from "../ipc/validate";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  IpcValidationError,
+  WIRE_RESTORE_OUTCOME_CODES,
+} from "../ipc/validate";
+import { BootstrapError } from "../ipc/bootstrap";
+import { localeStore } from "../i18n";
+import { RELOCATE_REFUSAL_CODES } from "../model/types";
 
 const invokeSafe = vi.fn();
 vi.mock("../ipc/rpc", () => ({
   invokeSafe: (...args: unknown[]) => invokeSafe(...args),
+  getAuthToken: () => null,
 }));
 
-const { RpcDataSource } = await import("./rpc-datasource");
+const { RpcDataSource, relocateRefusalMessage, restoreRefusalMessage } = await import(
+  "./rpc-datasource"
+);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 beforeEach(() => {
   invokeSafe.mockReset();
@@ -848,5 +861,300 @@ describe("RpcDataSource clusterChanges limit and clusterLocate", () => {
       invokeSafe.mockResolvedValueOnce(bad);
       await expect(ds.clusterLocate(999, ["UNREVIEWED"])).rejects.toBeInstanceOf(IpcValidationError);
     }
+  });
+});
+
+describe("RpcDataSource.relocateFolder", () => {
+  it("forwards old, new, apply and parses preview/applied counts", async () => {
+    const ds = new RpcDataSource();
+    invokeSafe.mockResolvedValueOnce({
+      accepted: true,
+      detail: "",
+      code: "RELOCATE_PREVIEW",
+      params: { files: "42", staging: "3" },
+    });
+    await expect(
+      ds.relocateFolder("/synthetic/old", "/synthetic/new", false),
+    ).resolves.toEqual({
+      accepted: true,
+      applied: false,
+      files: 42,
+      staging: 3,
+    });
+    expect(invokeSafe).toHaveBeenLastCalledWith("relocate_folder", {
+      old: "/synthetic/old",
+      new: "/synthetic/new",
+      apply: false,
+    });
+
+    invokeSafe.mockResolvedValueOnce({
+      accepted: true,
+      detail: "",
+      code: "RELOCATE_APPLIED",
+      params: { files: "42", staging: "0" },
+    });
+    await expect(
+      ds.relocateFolder("/synthetic/old", "/synthetic/new", true),
+    ).resolves.toEqual({
+      accepted: true,
+      applied: true,
+      files: 42,
+      staging: 0,
+    });
+    expect(invokeSafe).toHaveBeenLastCalledWith("relocate_folder", {
+      old: "/synthetic/old",
+      new: "/synthetic/new",
+      apply: true,
+    });
+  });
+
+  it("maps refusals without exposing raw detail and translates every refusal code in ko and en", async () => {
+    const ds = new RpcDataSource();
+    await localeStore.set("ko");
+    const fallbackKo = relocateRefusalMessage("RELOCATE_SOME_FUTURE_CODE");
+    expect(fallbackKo).not.toContain("RELOCATE_");
+    expect(relocateRefusalMessage(null)).toBe(fallbackKo);
+
+    for (const code of RELOCATE_REFUSAL_CODES) {
+      invokeSafe.mockResolvedValueOnce({
+        accepted: false,
+        detail: "raw english backend detail",
+        code,
+        params: {},
+      });
+      const outcome = await ds.relocateFolder("/synthetic/old", "/synthetic/new", false);
+      expect(outcome).toEqual({ accepted: false, code });
+
+      await localeStore.set("ko");
+      const koMsg = relocateRefusalMessage(code);
+      expect(koMsg).not.toBe(fallbackKo);
+      expect(koMsg).not.toContain("RELOCATE_");
+      expect(koMsg).not.toContain("raw english");
+
+      await localeStore.set("en");
+      const enMsg = relocateRefusalMessage(code);
+      expect(enMsg).not.toContain("RELOCATE_");
+      expect(enMsg).not.toBe(koMsg);
+    }
+    await localeStore.set("ko");
+  });
+
+  it("rejects malformed accepted payloads and mismatched preview/apply codes", async () => {
+    const ds = new RpcDataSource();
+    const badReplies: Array<[boolean, unknown]> = [
+      [false, "ok"],
+      [false, { accepted: true, detail: "", code: "RELOCATE_APPLIED", params: { files: "1", staging: "0" } }],
+      [true, { accepted: true, detail: "", code: "RELOCATE_PREVIEW", params: { files: "1", staging: "0" } }],
+      [false, { accepted: true, detail: "", code: "RELOCATE_PREVIEW", params: { staging: "0" } }],
+      [false, { accepted: true, detail: "", code: "RELOCATE_PREVIEW", params: { files: "-1", staging: "0" } }],
+      [false, { accepted: true, detail: "", code: "RELOCATE_PREVIEW", params: { files: "1.5", staging: "0" } }],
+      [false, { accepted: true, detail: "", code: "RELOCATE_PREVIEW", params: { files: "1", staging: "abc" } }],
+      [false, { accepted: true, detail: "", code: "RELOCATE_PREVIEW", params: { files: "99999999999999999999", staging: "0" } }],
+    ];
+    for (const [apply, raw] of badReplies) {
+      invokeSafe.mockResolvedValueOnce(raw);
+      await expect(ds.relocateFolder("/synthetic/old", "/synthetic/new", apply)).rejects.toBeInstanceOf(
+        IpcValidationError,
+      );
+    }
+  });
+});
+
+describe("RpcDataSource.suggestRelocation", () => {
+  it("maps RELOCATE_SUGGESTED and RELOCATE_NO_SUGGESTION and rejects unknown codes", async () => {
+    const ds = new RpcDataSource();
+    invokeSafe.mockResolvedValueOnce({
+      accepted: true,
+      detail: "",
+      code: "RELOCATE_SUGGESTED",
+      params: { old: "/synthetic/old", matched: "9", sampled: "10" },
+    });
+    await expect(ds.suggestRelocation("/synthetic/new")).resolves.toEqual({
+      suggested: true,
+      oldPath: "/synthetic/old",
+      matched: 9,
+      sampled: 10,
+    });
+    expect(invokeSafe).toHaveBeenLastCalledWith("suggest_relocation", { new: "/synthetic/new" });
+
+    invokeSafe.mockResolvedValueOnce({
+      accepted: true,
+      detail: "",
+      code: "RELOCATE_NO_SUGGESTION",
+      params: {},
+    });
+    await expect(ds.suggestRelocation("/synthetic/new")).resolves.toEqual({ suggested: false });
+
+    invokeSafe.mockResolvedValueOnce({
+      accepted: true,
+      detail: "",
+      code: "RELOCATE_MYSTERY",
+      params: {},
+    });
+    await expect(ds.suggestRelocation("/synthetic/new")).rejects.toBeInstanceOf(IpcValidationError);
+  });
+});
+
+describe("RpcDataSource backup restore methods", () => {
+  it("calls the four bootstrap backup routes and maps wire payloads to UI types", async () => {
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("X-dupesift-Request")).toBe("1");
+      if (url === "/api/bootstrap/backups") {
+        expect(init?.method).toBe("GET");
+        return Response.json({
+          backups: [
+            {
+              name: "index-1700000000.db",
+              kind: "after_delete",
+              created_at: 1700000000,
+              size_bytes: 8192,
+              schema_version: 5,
+              restorable: true,
+            },
+          ],
+          pending_restore: { name: "index-1700000000.db", requested_at: 1700000100 },
+          last_restore: {
+            name: "before-restore-1699999900.db",
+            ok: true,
+            finished_at: 1699999950,
+            before_restore: "before-restore-1699999950.db",
+          },
+        });
+      }
+      if (url === "/api/bootstrap/backups/preview") {
+        expect(JSON.parse(String(init?.body))).toEqual({ name: "index-1700000000.db" });
+        return Response.json({
+          name: "index-1700000000.db",
+          backup: { schema_version: 5, files: 12, decisions: 3, folders: ["/synthetic/a"] },
+          current: { schema_version: 5, files: 10, decisions: 2, folders: ["/synthetic/b"] },
+          folders_added: ["/synthetic/a"],
+          folders_removed: ["/synthetic/b"],
+          needs_update: true,
+          undoable_deletes: 2,
+          refusal: null,
+        });
+      }
+      if (url === "/api/bootstrap/backups/restore") {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          name: "index-1700000000.db",
+          accept_lost_undo: true,
+        });
+        return Response.json({
+          name: "index-1700000000.db",
+          backup: { schema_version: 5, files: 12, decisions: 3, folders: ["/synthetic/a"] },
+          current: null,
+          folders_added: ["/synthetic/a"],
+          folders_removed: [],
+          needs_update: false,
+          undoable_deletes: 0,
+          refusal: null,
+          restart_required: true,
+        });
+      }
+      if (url === "/api/bootstrap/backups/cancel") {
+        expect(init?.method).toBe("POST");
+        return Response.json({ cancelled: true });
+      }
+      return new Response("", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const ds = new RpcDataSource();
+    const list = await ds.listBackups();
+    expect(list).toEqual({
+      backups: [
+        {
+          name: "index-1700000000.db",
+          kind: "after_delete",
+          createdAt: 1700000000,
+          sizeBytes: 8192,
+          schemaVersion: 5,
+          restorable: true,
+        },
+      ],
+      pendingRestore: { name: "index-1700000000.db", requestedAt: 1700000100 },
+      lastRestore: {
+        name: "before-restore-1699999900.db",
+        ok: true,
+        code: null,
+        reason: null,
+        finishedAt: 1699999950,
+        beforeRestore: "before-restore-1699999950.db",
+      },
+    });
+
+    const preview = await ds.previewRestore("index-1700000000.db");
+    expect(preview.foldersAdded).toEqual(["/synthetic/a"]);
+    expect(preview.foldersRemoved).toEqual(["/synthetic/b"]);
+    expect(preview.needsUpdate).toBe(true);
+    expect(preview.undoableDeletes).toBe(2);
+
+    const restored = await ds.requestRestore("index-1700000000.db", true);
+    expect(restored.restartRequired).toBe(true);
+
+    expect(await ds.cancelRestore()).toEqual({ cancelled: true });
+  });
+
+  it("propagates BootstrapError with code/params on HTTP 409 refusal and rejects unknown backup kinds", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json(
+          { code: "restore.pending_deletes", params: { count: "4" }, error: "refused" },
+          { status: 409 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          backups: [
+            {
+              name: "x.db",
+              kind: "mystery_kind",
+              created_at: 1,
+              size_bytes: 10,
+              schema_version: 5,
+              restorable: true,
+            },
+          ],
+          pending_restore: null,
+          last_restore: null,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const ds = new RpcDataSource();
+
+    await expect(ds.requestRestore("x.db", false)).rejects.toMatchObject({
+      status: 409,
+      code: "restore.pending_deletes",
+      params: { count: "4" },
+    });
+    expect(
+      await ds.listBackups().catch((e) => e),
+    ).toBeInstanceOf(Error);
+  });
+
+  it("translates every restore refusal/outcome code in ko and en without raw codes or placeholders", async () => {
+    for (const locale of ["ko", "en"] as const) {
+      await localeStore.set(locale);
+      const fallback = restoreRefusalMessage("restore.future_unknown");
+      expect(fallback).not.toContain("restore.");
+      for (const code of WIRE_RESTORE_OUTCOME_CODES) {
+        const withCount = restoreRefusalMessage(code, { count: "3" });
+        expect(withCount).not.toBe(fallback);
+        expect(withCount).not.toContain("restore.");
+        expect(withCount).not.toContain("{count}");
+
+        const withoutCount = restoreRefusalMessage(code);
+        expect(withoutCount).not.toBe(fallback);
+        expect(withoutCount).not.toContain("restore.");
+        expect(withoutCount).not.toContain("{count}");
+      }
+    }
+    await localeStore.set("ko");
+    // Ensure BootstrapError is exported/used as expected
+    expect(new BootstrapError(409, "err", "restore.update_running").code).toBe(
+      "restore.update_running",
+    );
   });
 });

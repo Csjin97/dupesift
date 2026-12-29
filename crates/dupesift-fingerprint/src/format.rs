@@ -26,9 +26,10 @@ pub const MAGIC: [u8; 4] = *b"DPSF";
 /// 6: lossless PIP6 variable-width blocks or a length-tagged raw fallback.
 /// 7: partial fingerprints track stable side bars within compilations. Same payload layout.
 /// 8: recheck dark pillarbox height inside the centered image. Same payload layout.
+/// 9: rebuild with explicit AUD3 audio evidence states. Visual payloads are unchanged.
 /// Foreign magic and future versions are rejected. Older DPSF envelopes remain
 /// readable for tools; active libraries require the explicit profile rebuild gate.
-pub const FORMAT_VERSION: u8 = 8;
+pub const FORMAT_VERSION: u8 = 9;
 
 const CROP_BYTES: usize = std::mem::size_of::<CropHashes>();
 

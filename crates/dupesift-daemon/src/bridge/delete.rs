@@ -1206,13 +1206,40 @@ pub(super) fn journal_mode(mode: DeleteMode) -> DeleteBatchMode {
     }
 }
 
-/// Delete verified the file against this record, so a restored original still has the same size
-/// and mtime. Anything else at the path is a different file.
+/// Whether the file at the original path is the deleted original, put back outside dupesift.
+/// Size and mtime are not enough: a different file can carry both. It must be a regular file
+/// (a link is never followed), keep the recorded inode where one was recorded, and match a
+/// recorded content hash: the sampled quick hash when its version is current, else the full hash.
+/// With no hash on record there is no content evidence, and the journal keeps the entry.
 fn file_matches_record(path: &std::path::Path, record: &dupesift_db::repo::FileRecord) -> bool {
-    std::fs::metadata(path).is_ok_and(|meta| {
-        meta.is_file()
-            && i64::try_from(meta.len()).is_ok_and(|len| len == record.size_bytes)
-            && fs_mtime_ns(&meta) == Some(record.mtime_ns)
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    let Ok(size) = u64::try_from(record.size_bytes) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != size || fs_mtime_ns(&meta) != Some(record.mtime_ns) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if record
+            .inode
+            .is_some_and(|inode| u64::try_from(inode).ok() != Some(meta.ino()))
+        {
+            return false;
+        }
+    }
+    let quick = record
+        .quick_hash
+        .filter(|_| record.quick_hash_version == Some(dupesift_fingerprint::QUICK_HASH_VERSION));
+    if let Some(expected) = quick {
+        return dupesift_fingerprint::content_hash::quick_hash_file(path, size, || false, |_| {})
+            .is_ok_and(|actual| actual == expected);
+    }
+    record.content_hash.is_some_and(|expected| {
+        dupesift_fingerprint::content_hash::hash_file(path).is_ok_and(|actual| actual == expected)
     })
 }
 

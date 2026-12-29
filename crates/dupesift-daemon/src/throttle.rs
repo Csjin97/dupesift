@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, AtomicUsize,
 use std::time::{Duration, Instant};
 
 use dupesift_core::types::NormalizedPath;
-use dupesift_ipc::{CpuThrottle, DaemonSettings};
+use dupesift_ipc::{BestCopyMode, CpuThrottle, DaemonSettings};
 
 use crate::bridge::path_under_root;
 use crate::cancel_registry::CancelRegistry;
@@ -19,6 +19,8 @@ pub struct MatchingSettings {
     pub partial_max_distance: u32,
     /// 매칭 병렬 계산(rayon)에 쓸 스레드 수. 성능 모드의 작업자 예산과 같다.
     pub threads: usize,
+    /// 적용된(active) 추천본 모드. 저장만 된 새 모드는 작업 경계의 전체 재선정에서 쓴다.
+    pub best_copy_mode: BestCopyMode,
 }
 
 #[derive(Debug)]
@@ -35,6 +37,7 @@ pub struct ThrottleControl {
     idle_workers: AtomicUsize,
     io_budget_cap: AtomicUsize,
     partial_clips: AtomicBool,
+    best_copy_mode: Mutex<BestCopyMode>,
     precise_scan: AtomicBool,
     gpu_inference: AtomicBool,
     /// Shared with the GPU check thread, which publishes its verdict the moment it ends.
@@ -91,6 +94,7 @@ impl Default for ThrottleControl {
             idle_workers: AtomicUsize::new(0),
             io_budget_cap: AtomicUsize::new(0),
             partial_clips: AtomicBool::new(false),
+            best_copy_mode: Mutex::new(BestCopyMode::default()),
             precise_scan: AtomicBool::new(false),
             gpu_inference: AtomicBool::new(false),
             gpu_inference_fallback: Arc::new(RwLock::new(None)),
@@ -180,6 +184,18 @@ impl ThrottleControl {
         self.coordinator_wake.notify();
         self.watch_wake.notify();
         generation
+    }
+
+    /// 적용에 실패한 설정을 다음 작업 경계에서 다시 시도하도록 되돌려 놓는다. 그 사이 새로 저장된
+    /// 설정이 있으면 그쪽이 최신이므로 덮지 않는다.
+    pub(crate) fn retry_settings(&self, generation: u64, settings: DaemonSettings) {
+        let mut pending = self
+            .pending_settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if pending.is_none() {
+            *pending = Some((generation, settings));
+        }
     }
 
     #[must_use]
@@ -520,7 +536,19 @@ impl ThrottleControl {
                 cores,
                 Activity::Idle,
             ),
+            best_copy_mode: *self
+                .best_copy_mode
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         }
+    }
+
+    /// 적용된 추천본 모드를 다음 매칭 작업 스냅샷에 싣는다.
+    pub fn set_best_copy_mode(&self, mode: BestCopyMode) {
+        *self
+            .best_copy_mode
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = mode;
     }
 
     pub fn request_rematch(&self) {

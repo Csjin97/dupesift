@@ -362,19 +362,23 @@ fn on_disk_mtime_ns(path: &std::path::Path) -> i64 {
 }
 
 fn seed_rich(db: &Database, path: &str, size_bytes: i64, hash_byte: u8) -> FileId {
-    let (size_bytes, mtime_ns) = match std::fs::metadata(path) {
+    // A file on disk records its real content hash, as indexing would; undo uses it as evidence.
+    let (size_bytes, mtime_ns, content_hash) = match std::fs::metadata(path) {
         Ok(meta) => (
             i64::try_from(meta.len()).unwrap_or(i64::MAX),
             on_disk_mtime_ns(std::path::Path::new(path)),
+            // A file the test holds locked cannot be read; it keeps the synthetic hash.
+            dupesift_fingerprint::content_hash::hash_file(std::path::Path::new(path))
+                .unwrap_or_else(|_| Blake3Hash::from_bytes([hash_byte; HASH_LEN])),
         ),
-        Err(_) => (size_bytes, 0),
+        Err(_) => (size_bytes, 0, Blake3Hash::from_bytes([hash_byte; HASH_LEN])),
     };
     let new_file = NewFile {
         path: NormalizedPath::new(path),
         size_bytes,
         mtime_ns,
         inode: None,
-        content_hash: Some(Blake3Hash::from_bytes([hash_byte; HASH_LEN])),
+        content_hash: Some(content_hash),
         codec: Some(Codec::H264),
         container: Some("mp4".to_owned()),
         duration: Some(VideoDuration::from_millis(60_000)),
@@ -3088,12 +3092,17 @@ async fn rebuild_history_undo_restores_identity_without_old_automatic_group() {
     let files = tempfile::tempdir().unwrap();
     let restored_path = real_file(files.path(), "restored.mp4");
     let h = spawn_seeded(move |db| {
-        // Undo accepts a file already at the path only when it matches the deleted record.
+        // Undo accepts a file already at the path only when it matches the deleted record,
+        // content hash included (rebuild history keeps it).
         let id = FilesRepo::new(db.conn())
             .insert(&NewFile {
                 path: NormalizedPath::new(&restored_path),
                 size_bytes: 13,
                 mtime_ns: on_disk_mtime_ns(Path::new(&restored_path)),
+                content_hash: Some(
+                    dupesift_fingerprint::content_hash::hash_file(Path::new(&restored_path))
+                        .unwrap(),
+                ),
                 ..Default::default()
             })
             .unwrap();
@@ -3206,6 +3215,70 @@ async fn undo_restores_a_trashed_member_when_the_file_is_back_on_disk() {
         "the consumed journal leaves nothing to undo"
     );
     h.shutdown.trigger();
+}
+
+#[tokio::test]
+async fn undo_does_not_take_a_same_size_same_mtime_file_for_the_original() {
+    // The trash entry is gone (as after a restore outside dupesift) and the path holds other
+    // bytes with the original's size and mtime.
+    let files_dir = tempfile::tempdir().expect("files dir");
+    let p1 = real_file(files_dir.path(), "best.mp4");
+    let p2 = real_file(files_dir.path(), "dupe1.mp4");
+    let mtime = std::fs::metadata(&p2).unwrap().modified().unwrap();
+    let h = spawn_seeded_with(Arc::new(RecordingRemover::default()), {
+        let (p1, p2) = (p1.clone(), p2.clone());
+        move |db| {
+            let f1 = seed_rich(db, &p1, 0, 0xaa);
+            let f2 = seed_rich(db, &p2, 0, 0xaa);
+            let repo = DuplicateGroupsRepo::new(db.conn());
+            let gid = repo.create(DbTrust::Exact, T0).expect("group");
+            repo.add_member(gid, f1).expect("f1");
+            repo.add_member(gid, f2).expect("f2");
+            repo.set_best(gid, Some(f1), T0).expect("best");
+        }
+    });
+    let mut client = InProcessClient::new(h.handler.clone());
+    let deleted = client
+        .request(&Request::Action(Action::MoveToTrash(DeleteRequest {
+            group_id: 1,
+            file_ids: vec![2],
+            confirm_best: false,
+        })))
+        .await
+        .expect("delete");
+    assert!(matches!(&deleted, Response::Delete(r) if r.ok));
+
+    let replacement = b"video paylode";
+    assert_eq!(replacement.len(), b"video payload".len());
+    std::fs::write(&p2, replacement).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&p2)
+        .and_then(|f| f.set_times(std::fs::FileTimes::new().set_modified(mtime)))
+        .expect("set mtime");
+
+    let undone = client
+        .request(&Request::Action(Action::UndoLastDelete {
+            expected_batch_id: None,
+        }))
+        .await
+        .expect("undo");
+    assert!(
+        matches!(undone, Response::Undo(ref r) if !r.ok && r.restored_file_ids.is_empty() && r.missing_paths.len() == 1),
+        "{undone:?}"
+    );
+    assert_eq!(std::fs::read(&p2).unwrap(), replacement, "file untouched");
+    h.shutdown.trigger();
+    let db = dupesift_db::open_file(&h.dir.path().join("dupesift.db")).unwrap();
+    assert!(
+        FilesRepo::new(db.conn())
+            .get(FileId(2))
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some(),
+        "the deleted record stays deleted and its journal entry stays"
+    );
 }
 
 fn undo_outcomes(replies: Vec<dupesift_ipc::Reply>) -> Vec<(bool, Vec<i64>, Option<String>)> {

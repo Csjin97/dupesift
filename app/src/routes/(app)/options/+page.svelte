@@ -35,8 +35,12 @@
   import { progressStore } from "#lib/stores/progressStore.svelte.ts";
   import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
   import { normalizeError } from "#lib/errors/normalizeError.ts";
+  import { dataSource } from "#lib/app-data.ts";
   import { formatNumber } from "#lib/model/format.ts";
+  import BackupsSection from "#lib/components/BackupsSection.svelte";
   import ConfirmDialog from "#lib/components/ConfirmDialog.svelte";
+  import RelocateFolderDialog from "#lib/components/RelocateFolderDialog.svelte";
+  import RelocateSuggestionDialog from "#lib/components/RelocateSuggestionDialog.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import "#lib/components/options/options-shared.css";
   import OptionsSecuritySection from "#lib/components/options/OptionsSecuritySection.svelte";
@@ -334,7 +338,15 @@
     }
   }
 
-  async function addFolderPath(path: string): Promise<boolean> {
+  let checkingSuggestion = $state(false);
+  let suggestOpen = $state(false);
+  let suggestOldPath = $state("");
+  let suggestNewPath = $state("");
+  let suggestMatched = $state(0);
+  let suggestSampled = $state(0);
+  let relocateFromSuggestion = $state(false);
+
+  async function commitAddFolderPath(path: string): Promise<boolean> {
     if (resettingLibrary || !path.trim()) return false;
     const gen = beginSave();
     try {
@@ -352,6 +364,49 @@
     }
   }
 
+  async function addFolderPath(path: string): Promise<boolean> {
+    const trimmed = path.trim();
+    if (resettingLibrary || checkingSuggestion || !trimmed) return false;
+    checkingSuggestion = true;
+    try {
+      const suggestion =
+        typeof dataSource.suggestRelocation === "function"
+          ? await dataSource.suggestRelocation(trimmed)
+          : { suggested: false as const };
+      if (!mounted) return false;
+      if (suggestion.suggested) {
+        suggestOldPath = suggestion.oldPath;
+        suggestNewPath = trimmed;
+        suggestMatched = suggestion.matched;
+        suggestSampled = suggestion.sampled;
+        suggestOpen = true;
+        return false;
+      }
+    } catch {
+      // On error, fall back silently to the plain add.
+    } finally {
+      checkingSuggestion = false;
+    }
+    if (!mounted) return false;
+    return commitAddFolderPath(trimmed);
+  }
+
+  function handleSuggestionYes(): void {
+    relocateTarget = suggestOldPath;
+    relocateInitialNewPath = suggestNewPath;
+    relocateFromSuggestion = true;
+    relocateOpen = true;
+  }
+
+  async function handleSuggestionNo(): Promise<void> {
+    const target = suggestNewPath;
+    if (await commitAddFolderPath(target)) {
+      if (newFolder.trim() === target) {
+        newFolder = "";
+      }
+    }
+  }
+
   async function addFolder(): Promise<void> {
     const trimmed = newFolder.trim();
     if (!trimmed) return;
@@ -361,7 +416,7 @@
   }
 
   async function browseFolder(): Promise<void> {
-    if (resettingLibrary) return;
+    if (resettingLibrary || checkingSuggestion) return;
     let picked: string | null = null;
     try {
       picked = await pickFolder(newFolder || undefined);
@@ -378,6 +433,52 @@
 
   let removeOpen = $state(false);
   let removeTarget = $state("");
+  let relocateOpen = $state(false);
+  let relocateTarget = $state("");
+  let relocateInitialNewPath = $state("");
+
+  function openRelocate(path: string): void {
+    if (rescanBusy || saving || resettingLibrary) return;
+    relocateTarget = path;
+    relocateInitialNewPath = "";
+    relocateFromSuggestion = false;
+    relocateOpen = true;
+  }
+
+  $effect(() => {
+    if (!relocateOpen && relocateFromSuggestion) {
+      relocateFromSuggestion = false;
+      suggestOpen = true;
+    }
+  });
+
+  async function handleFolderRelocated(result: {
+    oldPath: string;
+    newPath: string;
+    files: number;
+    staging: number;
+  }): Promise<void> {
+    relocateFromSuggestion = false;
+    if (newFolder.trim() === result.newPath) {
+      newFolder = "";
+    }
+    const gen = ++settingsLoadGen;
+    try {
+      const next = await loadSettings();
+      if (!mounted || gen !== settingsLoadGen) return;
+      apply(next);
+      loadFailed = false;
+      const count = formatNumber(result.files);
+      rescanMessage = t("options.relocate_applied_notice", { count });
+      reportSavedNotice(t("options.relocate_saved_pill", { count }));
+    } catch (err) {
+      if (!mounted || gen !== settingsLoadGen) return;
+      saveState = "error";
+      saveNotice = "";
+      saveError = t("options.load_error", { error: normalizeError(err).message });
+    }
+  }
+
   async function removeFolder(path: string): Promise<void> {
     if (resettingLibrary || !folders.includes(path)) return;
     const gen = beginSave();
@@ -512,6 +613,7 @@
     folders: "library",
     exclusions: "library",
     "folder-match": "library",
+    backups: "library",
     presets: "scan",
     kinds: "scan",
     "best-copy": "scan",
@@ -884,8 +986,8 @@
               placeholder={t("options.folder_placeholder")}
               onkeydown={(e) => isPlainEnter(e) && addFolder()}
             />
-            <button class="btn btn--outline" type="button" disabled={resettingLibrary} onclick={browseFolder}>{t("options.browse_btn")}</button>
-            <button class="btn btn--outline btn--add" type="button" disabled={resettingLibrary} onclick={() => void addFolder()}>{t("options.add_btn")}</button>
+            <button class="btn btn--outline" type="button" disabled={resettingLibrary || checkingSuggestion} onclick={browseFolder}>{t("options.browse_btn")}</button>
+            <button class="btn btn--outline btn--add" type="button" disabled={resettingLibrary || checkingSuggestion} aria-busy={checkingSuggestion} onclick={() => void addFolder()}>{t("options.add_btn")}</button>
           </div>
           {#if folders.length === 0}
             <p class="opt-empty">{t("options.no_folders_hint")}</p>
@@ -897,6 +999,7 @@
                   <div class="opt-list__actions">
                     <button class="btn btn--ghost" type="button" disabled={rescanBusy || saving || resettingLibrary} onclick={() => void requestRescan([folder], false)}>{t("options.rescan_btn")}</button>
                     <button class="btn btn--ghost" type="button" disabled={rescanBusy || saving || resettingLibrary} onclick={() => void requestRescan([folder], true)}>{t("options.rescan_force_btn")}</button>
+                    <button class="btn btn--ghost" type="button" data-testid="relocate-folder-btn" disabled={rescanBusy || saving || resettingLibrary} onclick={() => openRelocate(folder)}>{t("options.relocate_folder_btn")}</button>
                     <button class="btn btn--ghost opt-btn-caution" type="button" disabled={resettingLibrary}
                       onclick={() => { removeTarget = folder; removeOpen = true; }}><Icon name="close" />{t("options.remove_folder")}</button>
                   </div>
@@ -930,6 +1033,21 @@
             description={t("options.remove_folder_detail", { path: removeTarget })}
             confirmLabel={t("options.remove_folder")}
             onconfirm={() => void removeFolder(removeTarget)}
+          />
+          <RelocateSuggestionDialog
+            bind:open={suggestOpen}
+            oldPath={suggestOldPath}
+            newPath={suggestNewPath}
+            matched={suggestMatched}
+            sampled={suggestSampled}
+            onyes={handleSuggestionYes}
+            onno={() => void handleSuggestionNo()}
+          />
+          <RelocateFolderDialog
+            bind:open={relocateOpen}
+            oldPath={relocateTarget}
+            initialNewPath={relocateInitialNewPath}
+            onrelocated={(result) => void handleFolderRelocated(result)}
           />
           <ConfirmDialog
             bind:open={forceRescanOpen}
@@ -1001,6 +1119,11 @@
                 <option value="across_roots_only">{t("options.folder_match_across_only")}</option>
               </select>
             </label>
+          </div>
+
+          <!-- Backups & restore subcard -->
+          <div id="backups" class="opt-subcard">
+            <BackupsSection onstatus={reportSavedNotice} />
           </div>
         </section>
         </div>

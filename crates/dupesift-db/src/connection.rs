@@ -546,6 +546,54 @@ impl std::ops::Deref for ReadonlyConnection {
 }
 
 /// 자동 마이그레이션 없이 순수 원시 DB를 읽기 전용으로 연다. (백업 스냅샷 생성 전용)
+/// Result of [`checkpoint_on_exit`]: whether a reader blocked the checkpoint, the WAL frames,
+/// the frames written back, and whether the WAL file is gone after this connection closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExitCheckpoint {
+    pub busy: bool,
+    pub wal_frames: i64,
+    pub checkpointed: i64,
+    pub wal_removed: bool,
+}
+
+/// Writes the whole WAL back into the database file and truncates it, through a connection of
+/// its own, after the server released its connections. When this is the last connection, closing
+/// it also removes the WAL, so the database file alone is the library. Skips a missing WAL.
+///
+/// # Errors
+///
+/// Fails when the database cannot be opened or the checkpoint statement fails.
+pub fn checkpoint_on_exit(path: &Path) -> Result<Option<ExitCheckpoint>> {
+    let wal = companion(path, "-wal");
+    if !wal.try_exists()? {
+        return Ok(None);
+    }
+    if !header_has_identity(path)? {
+        return Err(Error::ForeignDatabase);
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(map_err)?;
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(
+        BUSY_TIMEOUT_MS.unsigned_abs(),
+    ));
+    validate_identity(&conn)?;
+    let (busy, wal_frames, checkpointed): (i64, i64, i64) = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .map_err(map_err)?;
+    drop(conn);
+    Ok(Some(ExitCheckpoint {
+        busy: busy != 0,
+        wal_frames,
+        checkpointed,
+        wal_removed: !wal.try_exists()?,
+    }))
+}
+
 pub fn open_raw_readonly(path: &Path) -> Result<ReadonlyConnection> {
     // prepare_file writes identity into the main header before enabling WAL.
     if !header_has_identity(path)? {
@@ -776,6 +824,38 @@ pub fn map_err(err: rusqlite::Error) -> Error {
 mod tests {
     use super::*;
     use crate::open_file;
+
+    #[test]
+    fn exit_checkpoint_writes_the_wal_back_and_removes_it_when_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("exit.db");
+        let db = prepare_file(&path).unwrap();
+        crate::repo::SystemMetadataRepo::new(db.conn())
+            .set("exit", "1")
+            .unwrap();
+        // Another connection is still open: the WAL is written back and truncated, but stays.
+        let done = checkpoint_on_exit(&path).unwrap().unwrap();
+        assert!(!done.busy && !done.wal_removed);
+        assert_eq!(done.checkpointed, done.wal_frames);
+        assert_eq!(
+            std::fs::metadata(companion(&path, "-wal")).unwrap().len(),
+            0
+        );
+        drop(db);
+        assert_eq!(
+            checkpoint_on_exit(&path).unwrap(),
+            None,
+            "closing the last connection removed it"
+        );
+        let reopened = open_raw_readonly(&path).unwrap();
+        assert_eq!(
+            crate::repo::SystemMetadataRepo::new(&reopened)
+                .get("exit")
+                .unwrap()
+                .as_deref(),
+            Some("1")
+        );
+    }
 
     #[test]
     fn durable_transaction_commits_with_full_sync_and_restores_normal() {

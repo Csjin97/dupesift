@@ -174,10 +174,32 @@ pub struct BestCopyOutcome {
     pub groups_without_active_members: usize,
 }
 
+/// Re-picks every group with the mode saved in the settings row.
 pub fn assign_best_copies(db: &mut Database, now_unix_s: i64) -> Result<BestCopyOutcome> {
+    assign_all(db, now_unix_s, None)
+}
+
+/// Re-picks every group with `mode`. The daemon passes the mode it is applying, so a newer
+/// saved mode that has not reached its task boundary yet does not leak in.
+pub fn assign_best_copies_with_mode(
+    db: &mut Database,
+    now_unix_s: i64,
+    mode: BestCopyMode,
+) -> Result<BestCopyOutcome> {
+    assign_all(db, now_unix_s, Some(mode))
+}
+
+fn assign_all(
+    db: &mut Database,
+    now_unix_s: i64,
+    mode: Option<BestCopyMode>,
+) -> Result<BestCopyOutcome> {
     db.transaction(|conn| {
         let groups = DuplicateGroupsRepo::new(conn);
-        let mode = load_best_copy_mode(&DaemonSettingsRepo::new(conn))?;
+        let mode = match mode {
+            Some(mode) => mode,
+            None => load_best_copy_mode(&DaemonSettingsRepo::new(conn))?,
+        };
 
         #[cfg(test)]
         bump_read_query_count();
@@ -191,7 +213,17 @@ pub fn assign_best_copies_for_changes(
     now_unix_s: i64,
     changed: &BTreeSet<FileId>,
 ) -> Result<BestCopyOutcome> {
-    assign_best_copies_seeded(db, now_unix_s, changed, &BTreeSet::new())
+    assign_best_copies_seeded(db, now_unix_s, changed, &BTreeSet::new(), None)
+}
+
+/// [`assign_best_copies_for_changes`] with the matching job's snapshot mode.
+pub fn assign_best_copies_for_changes_with_mode(
+    db: &mut Database,
+    now_unix_s: i64,
+    changed: &BTreeSet<FileId>,
+    mode: BestCopyMode,
+) -> Result<BestCopyOutcome> {
+    assign_best_copies_seeded(db, now_unix_s, changed, &BTreeSet::new(), Some(mode))
 }
 
 /// 구성원이 바뀐 그룹 ID를 이미 아는 경로(삭제)용. 나머지 그룹은 구성원·파일 기록이
@@ -201,7 +233,7 @@ pub fn assign_best_copies_for_groups(
     now_unix_s: i64,
     group_ids: &BTreeSet<i64>,
 ) -> Result<BestCopyOutcome> {
-    assign_best_copies_seeded(db, now_unix_s, &BTreeSet::new(), group_ids)
+    assign_best_copies_seeded(db, now_unix_s, &BTreeSet::new(), group_ids, None)
 }
 
 fn assign_best_copies_seeded(
@@ -209,10 +241,14 @@ fn assign_best_copies_seeded(
     now_unix_s: i64,
     changed: &BTreeSet<FileId>,
     seed_groups: &BTreeSet<i64>,
+    mode: Option<BestCopyMode>,
 ) -> Result<BestCopyOutcome> {
     db.transaction(|conn| {
         let groups = DuplicateGroupsRepo::new(conn);
-        let mode = load_best_copy_mode(&DaemonSettingsRepo::new(conn))?;
+        let mode = match mode {
+            Some(mode) => mode,
+            None => load_best_copy_mode(&DaemonSettingsRepo::new(conn))?,
+        };
         let mut group_ids: BTreeSet<i64> = groups
             .list_group_ids_without_best_with_active_members()?
             .into_iter()

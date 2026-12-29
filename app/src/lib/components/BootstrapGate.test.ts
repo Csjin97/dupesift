@@ -520,3 +520,73 @@ it("selecting a new DB location clears persisted reviewBannerStore from sessionS
   expect(reviewBannerStore.get().deleteBatchIds).toEqual([]);
   expect(window.sessionStorage.getItem(REVIEW_BANNER_STORAGE_KEY)).toBeNull();
 });
+
+it("복구 화면에서 백업 목록을 열고 미리보기 후 복원을 예약할 수 있다", async () => {
+  let pending: { name: string; requested_at: number } | null = null;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === "/api/bootstrap/state") {
+      return Response.json(state("update_decision_recovery_required"));
+    }
+    if (url === "/api/bootstrap/backups") {
+      return Response.json({
+        backups: [
+          {
+            name: "index-1700000000.db",
+            kind: "before_update",
+            created_at: 1700000000,
+            size_bytes: 4096,
+            schema_version: 5,
+            restorable: true,
+          },
+        ],
+        pending_restore: pending,
+        last_restore: null,
+      });
+    }
+    if (url === "/api/bootstrap/backups/preview") {
+      return Response.json({
+        name: "index-1700000000.db",
+        backup: { schema_version: 5, files: 10, decisions: 2, folders: ["/synthetic/a"] },
+        current: null,
+        folders_added: ["/synthetic/a"],
+        folders_removed: [],
+        needs_update: false,
+        undoable_deletes: 0,
+        refusal: null,
+      });
+    }
+    if (url === "/api/bootstrap/backups/restore") {
+      expect(JSON.parse(String(init?.body))).toEqual({
+        name: "index-1700000000.db",
+        accept_lost_undo: false,
+      });
+      pending = { name: "index-1700000000.db", requested_at: 1700000100 };
+      return Response.json({
+        name: "index-1700000000.db",
+        backup: { schema_version: 5, files: 10, decisions: 2, folders: ["/synthetic/a"] },
+        current: null,
+        folders_added: ["/synthetic/a"],
+        folders_removed: [],
+        needs_update: false,
+        undoable_deletes: 0,
+        refusal: null,
+        restart_required: true,
+      });
+    }
+    return new Response("", { status: 404 });
+  });
+
+  render(Harness);
+  const openBtn = await screen.findByTestId("bootstrap-open-backups");
+  expect(fetchMock.mock.calls.some(([url]) => url === "/api/bootstrap/backups")).toBe(false);
+
+  await fireEvent.click(openBtn);
+  const restoreBtn = await screen.findByTestId("backup-restore-btn");
+  await fireEvent.click(restoreBtn);
+
+  await screen.findByTestId("preview-current-unreadable");
+  await fireEvent.click(screen.getByTestId("restore-apply-btn"));
+
+  await screen.findByTestId("restore-restart-notice");
+  await waitFor(() => expect(screen.getByTestId("pending-restore-banner")).toBeInTheDocument());
+});

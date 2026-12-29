@@ -49,8 +49,7 @@ pub const STATIC_MAX_PHASH_DISTANCE: u32 = 2;
 pub const STATIC_MIN_SHARE_X1000: u32 = 800;
 /// Spacing of learned samples (1 fps).
 pub const SAMPLE_INTERVAL_MS: u64 = 1_000;
-/// Similarity cells (clip samples x source samples) above which offset voting is limited to a band
-/// around the candidate's offset hint (two 1-hour files: 13 M cells, under the limit).
+/// Above this many cells, use the candidate's hint band or stream all votes without a cache.
 pub const MAX_DENSE_CELLS: usize = 16_000_000;
 /// Half width of the voting band around the offset hint for pairs above [`MAX_DENSE_CELLS`].
 pub const HINT_BAND_MS: i64 = 120_000;
@@ -313,6 +312,21 @@ impl SampleMatcher for LearnedMatcher<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct VerifyControl<'a> {
+    dense_limit: usize,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+impl Default for VerifyControl<'_> {
+    fn default() -> Self {
+        Self {
+            dense_limit: MAX_DENSE_CELLS,
+            cancelled: &|| false,
+        }
+    }
+}
+
 struct SimilarityTable {
     clip_len: usize,
     source_len: usize,
@@ -326,8 +340,19 @@ impl SimilarityTable {
         clip_grid: &[SceneHash],
         source_grid: &[SceneHash],
         offset_hint_ms: Option<i64>,
+        dense_limit: usize,
     ) -> Self {
-        let band = if clip_grid.len().saturating_mul(source_grid.len()) > MAX_DENSE_CELLS {
+        let band = if clip_grid.len().saturating_mul(source_grid.len()) > dense_limit {
+            // A missing hint must never prune offsets. Leave the cache empty so
+            // voting and subsequent alignment both use the original matcher.
+            if offset_hint_ms.is_none() {
+                return Self {
+                    clip_len: clip_grid.len(),
+                    source_len: source_grid.len(),
+                    values: Vec::new(),
+                    bands: None,
+                };
+            }
             offset_hint_ms
         } else {
             None
@@ -364,7 +389,7 @@ impl SimilarityTable {
     }
 
     fn matches_at(&self, clip: usize, source: usize) -> Option<bool> {
-        if clip >= self.clip_len || source >= self.source_len {
+        if self.values.is_empty() || clip >= self.clip_len || source >= self.source_len {
             return None;
         }
         let (start, end) = self
@@ -396,6 +421,17 @@ impl SimilarityTable {
 struct CachedMatcher<'a> {
     matcher: &'a LearnedMatcher<'a>,
     table: &'a SimilarityTable,
+}
+
+impl CachedMatcher<'_> {
+    // Unlike alignment, voting and excerpt checks never extend a hint band.
+    fn voted(&self, i: usize, j: usize, clip: &SceneHash, source: &SceneHash) -> bool {
+        if self.table.values.is_empty() {
+            self.matcher.matches(clip, source)
+        } else {
+            self.table.matches_at(i, j) == Some(true)
+        }
+    }
 }
 
 impl SampleMatcher for CachedMatcher<'_> {
@@ -563,18 +599,27 @@ fn source_bounds(index: usize, source_len: usize, band: Option<i64>) -> (usize, 
     )
 }
 
-fn offset_votes(table: &SimilarityTable, clip_grid: &[SceneHash]) -> (i64, Vec<usize>) {
+fn offset_votes(
+    matcher: &CachedMatcher<'_>,
+    clip_grid: &[SceneHash],
+    source_grid: &[SceneHash],
+    cancelled: &dyn Fn() -> bool,
+) -> Option<(i64, Vec<usize>)> {
+    let table = matcher.table;
     let min_bucket = -(i64::try_from(table.clip_len).unwrap_or(i64::MAX) - 1) - VOTE_SPREAD;
     let max_bucket = i64::try_from(table.source_len).unwrap_or(i64::MAX) - 1 + VOTE_SPREAD;
     let count = usize::try_from(max_bucket - min_bucket + 1).unwrap_or(usize::MAX);
     let mut votes = vec![0; count];
     for (i, clip_sample) in clip_grid.iter().enumerate() {
+        if table.values.is_empty() && cancelled() {
+            return None;
+        }
         if clip_sample.phash == 0 {
             continue;
         }
         let (lo, hi) = table.source_bounds(i);
-        for j in lo..hi {
-            if table.matches_at(i, j).is_some_and(|matched| matched) {
+        for (j, sample) in source_grid.iter().enumerate().take(hi).skip(lo) {
+            if matcher.voted(i, j, clip_sample, sample) {
                 let center = i64::try_from(j).unwrap_or(i64::MAX) - i64::try_from(i).unwrap_or(0);
                 for bucket in center - VOTE_SPREAD..=center + VOTE_SPREAD {
                     let index = usize::try_from(bucket - min_bucket).unwrap_or(usize::MAX);
@@ -583,7 +628,7 @@ fn offset_votes(table: &SimilarityTable, clip_grid: &[SceneHash]) -> (i64, Vec<u
             }
         }
     }
-    (min_bucket, votes)
+    Some((min_bucket, votes))
 }
 
 /// Dense time (ms) over sorted, unique matched clip positions counting only adjacent gaps that skip
@@ -613,6 +658,7 @@ fn dense_ms_over_positions(
 fn moving_excerpt(
     matcher: &CachedMatcher<'_>,
     grid: &[SceneHash],
+    source_grid: &[SceneHash],
     verified: &[(i64, ClipAlignment)],
     params: AnchorParams,
 ) -> Option<Aligned> {
@@ -645,7 +691,12 @@ fn moving_excerpt(
         let mut start = 0;
         for end in 0..=len {
             if end < len
-                && matcher.table.matches_at(clip_base + end, source_base + end) == Some(true)
+                && matcher.voted(
+                    clip_base + end,
+                    source_base + end,
+                    &grid[clip_base + end],
+                    &source_grid[source_base + end],
+                )
             {
                 continue;
             }
@@ -701,6 +752,7 @@ fn align(
     threshold: f32,
     offset_hint_ms: Option<i64>,
     params: AnchorParams,
+    control: VerifyControl<'_>,
 ) -> Option<Aligned> {
     if clip.is_empty() || source.is_empty() || clip.dims() != source.dims() {
         return None;
@@ -712,12 +764,19 @@ fn align(
     };
     let clip_grid = clip.grid();
     let source_grid = source.grid();
-    let similarity = SimilarityTable::build(&matcher, &clip_grid, &source_grid, offset_hint_ms);
+    let similarity = SimilarityTable::build(
+        &matcher,
+        &clip_grid,
+        &source_grid,
+        offset_hint_ms,
+        control.dense_limit,
+    );
     let cached_matcher = CachedMatcher {
         matcher: &matcher,
         table: &similarity,
     };
-    let (min_bucket, mut votes) = offset_votes(&similarity, &clip_grid);
+    let (min_bucket, mut votes) =
+        offset_votes(&cached_matcher, &clip_grid, &source_grid, control.cancelled)?;
     let forced_hint = offset_hint_ms.map(|hint| hint.div_euclid(BUCKET_MS));
     if let Some(bucket) = forced_hint {
         // The level-1 offset is always tried (it costs one pass over the clip).
@@ -732,6 +791,9 @@ fn align(
     for (index, &count) in votes.iter().enumerate() {
         if count < MIN_BUCKET_VOTES {
             continue;
+        }
+        if similarity.values.is_empty() && (control.cancelled)() {
+            return None;
         }
         let bucket = min_bucket + i64::try_from(index).unwrap_or(i64::MAX);
         let offset = bucket * BUCKET_MS;
@@ -767,6 +829,9 @@ fn align(
     }
     let matched_pairs = |offset: i64| -> Vec<(usize, usize)> {
         let mut pairs = Vec::new();
+        if similarity.values.is_empty() && (control.cancelled)() {
+            return pairs;
+        }
         verify_alignment_with(
             &clip_grid,
             source_id,
@@ -781,7 +846,10 @@ fn align(
     let Some(accepted) = accept_pair_on_grid(&clip_grid, &verified, params, true, |offset| {
         matched_pairs(offset).into_iter().map(|(p, _)| p).collect()
     }) else {
-        return moving_excerpt(&cached_matcher, &clip_grid, &verified, params);
+        if similarity.values.is_empty() && (control.cancelled)() {
+            return None;
+        }
+        return moving_excerpt(&cached_matcher, &clip_grid, &source_grid, &verified, params);
     };
     let best = accepted.alignment;
 
@@ -791,10 +859,19 @@ fn align(
         .iter()
         .filter(|(_, a)| !crate::partial::is_hollow(a, spacing))
         .collect();
-    let mut pairs: Vec<(usize, usize)> =
-        solid.iter().flat_map(|(o, _)| matched_pairs(*o)).collect();
-    pairs.sort_unstable();
-    pairs.dedup_by_key(|p| p.0);
+    // Lexicographic sort + dedup by clip position kept the smallest source
+    // position. Retain it directly so repeated offsets cannot fill a matrix.
+    let mut earliest = vec![usize::MAX; clip_grid.len()];
+    for &(offset, _) in &solid {
+        for (i, j) in matched_pairs(*offset) {
+            earliest[i] = earliest[i].min(j);
+        }
+    }
+    let pairs: Vec<_> = earliest
+        .into_iter()
+        .enumerate()
+        .filter(|&(_, j)| j != usize::MAX)
+        .collect();
     let solid_alignments: Vec<ClipAlignment> = solid.iter().map(|(_, a)| *a).collect();
     let base_max_missed = partial_clip_params().max_missed_scenes();
     if params.min_explained_x1000() > 0 && params.max_missed_scenes() > base_max_missed {
@@ -833,7 +910,15 @@ pub fn verify_learned_pair(
     b_seq: &LearnedSequence,
     offset_hint_ms: Option<i64>,
 ) -> Option<LearnedMatch> {
-    verify_learned_pair_at_threshold(a, a_seq, b, b_seq, offset_hint_ms, SAMPLE_THRESHOLD)
+    verify_learned_pair_at_threshold(
+        a,
+        a_seq,
+        b,
+        b_seq,
+        offset_hint_ms,
+        SAMPLE_THRESHOLD,
+        VerifyControl::default(),
+    )
 }
 
 // Alignment counts matching query positions, so a repeated background on
@@ -861,6 +946,7 @@ fn verify_learned_pair_at_threshold(
     b_seq: &LearnedSequence,
     offset_hint_ms: Option<i64>,
     threshold: f32,
+    control: VerifyControl<'_>,
 ) -> Option<LearnedMatch> {
     let a_is_clip = clip_first(a_seq, b_seq);
     let (clip, clip_seq, source, source_seq, hint) = if a_is_clip {
@@ -868,7 +954,7 @@ fn verify_learned_pair_at_threshold(
     } else {
         (b, b_seq, a, a_seq, offset_hint_ms.map(i64::wrapping_neg))
     };
-    verify_directed(clip, clip_seq, source, source_seq, hint, threshold)
+    verify_directed(clip, clip_seq, source, source_seq, hint, threshold, control)
 }
 
 /// A weak alignment against a recurring background can explain many query
@@ -886,6 +972,7 @@ pub(crate) fn reverse_support(
         clip,
         Some(hit.alignment.source_offset.saturating_neg()),
         SAMPLE_THRESHOLD,
+        VerifyControl::default(),
     )
     .is_some()
 }
@@ -897,6 +984,7 @@ fn verify_directed(
     source_seq: &LearnedSequence,
     hint: Option<i64>,
     threshold: f32,
+    control: VerifyControl<'_>,
 ) -> Option<LearnedMatch> {
     let aligned = align(
         clip_seq,
@@ -905,6 +993,7 @@ fn verify_directed(
         threshold,
         hint,
         partial_clip_params().with_max_missed_scenes(LEARNED_MAX_MISSED_SCENES),
+        control,
     )?;
     // Learned rejection keeps the single-alignment share of the raw duration on purpose: measuring it
     // as acceptance does (`aligned.explained_x1000`) let a 16 s overlap of a 73 s clip through (22%,
@@ -979,6 +1068,7 @@ pub fn temporal_veto_fails_at_threshold(
         diff_threshold,
         offset_hint_ms,
         partial_clip_params().with_min_explained(VETO_MIN_EXPLAINED_X1000),
+        VerifyControl::default(),
     ) {
         None => true,
         Some(aligned) => {
@@ -1034,25 +1124,78 @@ pub fn decide_pair_with_thresholds(
     audio_boost_threshold: f32,
     diff_threshold: f32,
 ) -> LearnedDecision {
-    let matched =
-        verify_learned_pair_at_threshold(a, a_seq, b, b_seq, offset_hint_ms, sample_threshold)
-            .or_else(|| {
-                audio.and_then(|evidence| {
-                    verify_learned_pair_at_threshold(
-                        a,
-                        a_seq,
-                        b,
-                        b_seq,
-                        Some(evidence.offset_ms),
-                        audio_boost_threshold,
-                    )
-                })
-            });
+    decide_pair_with_thresholds_cancellable(
+        a,
+        a_seq,
+        b,
+        b_seq,
+        offset_hint_ms,
+        phash_found,
+        audio,
+        sample_threshold,
+        audio_boost_threshold,
+        diff_threshold,
+        &|| false,
+    )
+    .expect("unconditional verification cannot be cancelled")
+}
+
+/// Like [`decide_pair_with_thresholds`], returning None on cancellation.
+/// A cancelled scan must not be persisted as a negative decision.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn decide_pair_with_thresholds_cancellable(
+    a: FileId,
+    a_seq: &LearnedSequence,
+    b: FileId,
+    b_seq: &LearnedSequence,
+    offset_hint_ms: Option<i64>,
+    phash_found: bool,
+    audio: Option<&AudioEvidence>,
+    sample_threshold: f32,
+    audio_boost_threshold: f32,
+    diff_threshold: f32,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<LearnedDecision> {
+    let stopped = std::cell::Cell::new(false);
+    let stop = || {
+        stopped.set(stopped.get() || cancelled());
+        stopped.get()
+    };
+    let control = VerifyControl {
+        cancelled: &stop,
+        ..VerifyControl::default()
+    };
+    let visual = verify_learned_pair_at_threshold(
+        a,
+        a_seq,
+        b,
+        b_seq,
+        offset_hint_ms,
+        sample_threshold,
+        control,
+    );
+    if stopped.get() {
+        return None;
+    }
+    let matched = visual.or_else(|| {
+        audio.and_then(|evidence| {
+            verify_learned_pair_at_threshold(
+                a,
+                a_seq,
+                b,
+                b_seq,
+                Some(evidence.offset_ms),
+                audio_boost_threshold,
+                control,
+            )
+        })
+    });
     let Some(matched) = matched else {
-        return LearnedDecision {
+        return Some(LearnedDecision {
             matched: None,
             vetoed: false,
-        };
+        });
     };
     let (clip_seq, source_seq) = if matched.clip == a {
         (a_seq, b_seq)
@@ -1068,10 +1211,10 @@ pub fn decide_pair_with_thresholds(
                     Some(matched.alignment.source_offset),
                     diff_threshold,
                 ));
-    LearnedDecision {
+    Some(LearnedDecision {
         matched: Some(matched),
         vetoed,
-    }
+    })
 }
 
 /// Verifies a pair and applies the veto when `phash_found` is false and the matched segment is static.
@@ -1588,7 +1731,74 @@ mod tests {
     }
 
     #[test]
-    fn dense_voting_runs_when_offset_hint_is_none_above_max_dense_cells() {
+    fn streamed_alignment_matches_dense_including_offsets_and_pairs() {
+        let rows = unit_rows(18, 96);
+        let clip = seq(&rows[14..78], None);
+        let source = seq(&rows, None);
+        let other = seq(&unit_rows(19, 96), None);
+        let repeated = seq(&vec![rows[0].clone(); 64], None);
+        let compare = |a: &LearnedSequence, b: &LearnedSequence| {
+            let run = |dense_limit| {
+                align(
+                    a,
+                    FileId(2),
+                    b,
+                    SAMPLE_THRESHOLD,
+                    None,
+                    partial_clip_params(),
+                    VerifyControl {
+                        dense_limit,
+                        cancelled: &|| false,
+                    },
+                )
+            };
+            let dense = run(MAX_DENSE_CELLS);
+            assert_eq!(run(0), dense);
+            dense
+        };
+        assert_eq!(
+            compare(&clip, &source).unwrap().alignment.source_offset,
+            14_000
+        );
+        assert!(compare(&clip, &other).is_none());
+        let _ = compare(&repeated, &repeated);
+    }
+
+    #[test]
+    fn long_hintless_votes_reserve_no_matrix_and_cancel_mid_scan() {
+        let seq = LearnedSequence::from_int8(&vec![127; 36_000], 1, 1.0 / 127.0, None);
+        let grid = seq.grid();
+        let matcher = LearnedMatcher {
+            clip: &seq,
+            source: &seq,
+            threshold: SAMPLE_THRESHOLD,
+        };
+        let table = SimilarityTable::build(&matcher, &grid, &grid, None, MAX_DENSE_CELLS);
+        assert_eq!(table.values.capacity(), 0);
+        assert!(table.bands.is_none());
+        let checks = std::cell::Cell::new(0);
+        let decision = decide_pair_with_thresholds_cancellable(
+            FileId(1),
+            &seq,
+            FileId(2),
+            &seq,
+            None,
+            false,
+            None,
+            SAMPLE_THRESHOLD,
+            AUDIO_BOOST_SAMPLE_THRESHOLD,
+            DIFF_THRESHOLD,
+            &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= 3
+            },
+        );
+        assert!(decision.is_none());
+        assert!(checks.get() >= 3);
+    }
+
+    #[test]
+    fn streaming_votes_when_offset_hint_is_none_above_max_dense_cells() {
         // Create sequences whose cell count exceeds MAX_DENSE_CELLS (4001 x 4001 = 16,008,001 > 16M).
         // Place matching segments at offset 200 s (200,000 ms), which is outside HINT_BAND_MS (120 s).
         let match_len = 20;
@@ -1607,7 +1817,7 @@ mod tests {
         let source = seq(&source_rows, None);
         assert!(clip.len() * source.len() > MAX_DENSE_CELLS);
 
-        // Without an offset hint, voting must search all cells (dense) and find the offset at 200 s.
+        // Without a hint, voting must still search all cells and find the offset at 200 s.
         let matched_no_hint = align(
             &clip,
             FileId(2),
@@ -1615,6 +1825,7 @@ mod tests {
             SAMPLE_THRESHOLD,
             None,
             partial_clip_params().with_min_explained(0),
+            VerifyControl::default(),
         );
         assert!(
             matched_no_hint.is_some(),
@@ -1629,6 +1840,7 @@ mod tests {
             SAMPLE_THRESHOLD,
             Some(0),
             partial_clip_params().with_min_explained(0),
+            VerifyControl::default(),
         );
         assert!(
             matched_hint_0.is_none(),
@@ -1653,7 +1865,8 @@ mod tests {
         };
         let clip_grid = clip.grid();
         let source_grid = source.grid();
-        let table = SimilarityTable::build(&matcher, &clip_grid, &source_grid, Some(0));
+        let table =
+            SimilarityTable::build(&matcher, &clip_grid, &source_grid, Some(0), MAX_DENSE_CELLS);
         assert!(
             table.matches_at(10, 131).is_none(),
             "offset +121 must lie outside the cached voting band"

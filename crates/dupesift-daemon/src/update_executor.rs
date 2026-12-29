@@ -167,7 +167,12 @@ pub fn rewind_interrupted_apply(db_path: &Path) -> Result<crate::update_sidecar:
             .as_ref()
             .is_some_and(|id| id.db_digest == backup.identity.db_digest && id.wal_digest.is_none());
         if !restored {
-            let partial = backups.join(format!("pre-restore-{tag}-{now}.db"));
+            // Named by the partial file's own digest: a rewind killed while setting it aside
+            // finishes the same move (the main file moves last, so it is still here).
+            let name = current
+                .as_ref()
+                .map_or_else(|| now.to_string(), |id| id.db_digest[..16].to_owned());
+            let partial = backups.join(format!("pre-restore-{tag}-{name}.db"));
             move_database_files(db_path, &partial, current.is_some())?;
             let copy = appended_path(db_path, ".restore-tmp");
             if copy.try_exists()? {
@@ -186,14 +191,21 @@ pub fn rewind_interrupted_apply(db_path: &Path) -> Result<crate::update_sidecar:
         // `pre-rebuild-<op>.db`. Put the original back if it was moved, after setting aside a
         // published replacement, then require the very file the update started from.
         let original = backups.join(format!("pre-rebuild-{tag}.db"));
+        // Publishing moves the original's main file first, so while it is in `backups/` the
+        // restore below is unfinished, however many times a rewind was killed.
         if original.try_exists()? {
             // The original moves completely before the new file is published, so a main file at
-            // the live path here is the new database with its own side files.
+            // the live path here is the new database with its own side files. It is set aside
+            // under its own digest with the main file last, so a killed set-aside resumes into
+            // the same name and the live slot then holds only the original's side files.
             if db_path.try_exists()? {
-                let unfinished = backups.join(format!("abandoned-rebuild-{tag}-{now}.db"));
+                let digest = SourceIdentity::compute_stable(db_path)?.db_digest;
+                let unfinished =
+                    backups.join(format!("abandoned-rebuild-{tag}-{}.db", &digest[..16]));
                 move_database_files(db_path, &unfinished, true)?;
             }
-            for suffix in ["", "-wal", "-shm"] {
+            // Side files before the main file, for the same reason.
+            for suffix in ["-wal", "-shm", ""] {
                 let moved = appended_path(&original, suffix);
                 let live = appended_path(db_path, suffix);
                 if moved.try_exists()? && !live.try_exists()? {
@@ -211,7 +223,9 @@ pub fn rewind_interrupted_apply(db_path: &Path) -> Result<crate::update_sidecar:
                 sidecar.source_identity.differing_fields(&current)
             )));
         }
-        remove_rebuild_folders(db_path);
+        if let Some(operation) = sidecar.operation_id.as_deref() {
+            remove_rebuild_folder(db_path, operation);
+        }
     }
 
     sidecar.apply_step = Some("BackupWritten".to_owned());
@@ -224,8 +238,9 @@ pub fn rewind_interrupted_apply(db_path: &Path) -> Result<crate::update_sidecar:
 }
 
 /// Moves the database file (when `main` is set) and its side files to `target` and its suffixes.
+/// The main file moves last, so a main file still in place means the move is unfinished.
 fn move_database_files(db_path: &Path, target: &Path, main: bool) -> Result<()> {
-    for suffix in ["", "-wal", "-shm"] {
+    for suffix in ["-wal", "-shm", ""] {
         if suffix.is_empty() && !main {
             continue;
         }
@@ -237,24 +252,60 @@ fn move_database_files(db_path: &Path, target: &Path, main: bool) -> Result<()> 
     Ok(())
 }
 
-/// Temporary rebuild folders a killed rebuild left beside the database. Each holds only the
-/// unfinished new database; failure to remove one is logged and left for the user.
-fn remove_rebuild_folders(db_path: &Path) {
-    let Some(dir) = db_path.parent() else { return };
-    let Ok(entries) = std::fs::read_dir(dir) else {
+/// The temporary folder one rebuild of one database works in. The name comes from the database
+/// file name and the operation the sidecar records, so recovery can find the folder this
+/// operation made and never mistakes another library's rebuild or a user's folder for it.
+fn rebuild_folder(db_path: &Path, operation_id: &str) -> std::path::PathBuf {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(
+        db_path
+            .file_name()
+            .map(std::ffi::OsStr::as_encoded_bytes)
+            .unwrap_or_default(),
+    );
+    hasher.update(b"\0");
+    hasher.update(operation_id.as_bytes());
+    let tag = hasher.finalize().to_hex();
+    db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!("dupesift-rebuild-{}", &tag[..32]))
+}
+
+/// Files a rebuild writes into its folder: the new database and its side files.
+const REBUILD_FOLDER_FILES: [&str; 4] = [
+    "library.db",
+    "library.db-wal",
+    "library.db-shm",
+    "library.db-journal",
+];
+
+/// Removes the folder a killed rebuild of `operation_id` left beside the database. Only a real
+/// folder (not a link) holding nothing but the rebuild's own files is removed; anything else is
+/// logged and left for the user.
+fn remove_rebuild_folder(db_path: &Path, operation_id: &str) {
+    let folder = rebuild_folder(db_path, operation_id);
+    let Ok(meta) = std::fs::symlink_metadata(&folder) else {
         return;
     };
-    for entry in entries.flatten() {
-        let is_rebuild = entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| name.starts_with("dupesift-rebuild-"));
-        if is_rebuild
-            && entry.file_type().is_ok_and(|t| t.is_dir())
-            && let Err(err) = std::fs::remove_dir_all(entry.path())
-        {
-            tracing::warn!(error = %err, "could not remove an interrupted rebuild folder");
-        }
+    let owned = meta.is_dir()
+        && std::fs::read_dir(&folder).is_ok_and(|entries| {
+            entries.into_iter().all(|entry| {
+                entry.is_ok_and(|entry| {
+                    entry.file_type().is_ok_and(|t| t.is_file())
+                        && entry
+                            .file_name()
+                            .to_str()
+                            .is_some_and(|name| REBUILD_FOLDER_FILES.contains(&name))
+                })
+            })
+        });
+    if !owned {
+        tracing::warn!("interrupted rebuild folder holds unexpected entries; left in place");
+        return;
+    }
+    if let Err(err) = std::fs::remove_dir_all(&folder) {
+        tracing::warn!(error = %err, "could not remove an interrupted rebuild folder");
     }
 }
 
@@ -272,11 +323,7 @@ fn verify_backup(
     artifact: &crate::update_sidecar::ArtifactRef,
     reject: impl Fn() -> Error,
 ) -> Result<VerifiedBackup> {
-    let expected_dir = db_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("backups")
-        .canonicalize()?;
+    let expected_dir = crate::backup::dir_for(db_path).canonicalize()?;
     let path = artifact.path.canonicalize()?;
     if path.parent() != Some(expected_dir.as_path()) {
         return Err(reject());
@@ -502,10 +549,7 @@ pub fn execute_update(db_path: &Path, options: &UpdateExecutionOptions) -> Resul
     }
 
     // 3. 쓰기 전 보존 (스냅샷 + 설정 + 판단 추출)
-    let backup_dir = db_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("backups");
+    let backup_dir = crate::backup::dir_for(db_path);
     let preservation_res = snapshot_and_preserve(db_path, &backup_dir, now);
 
     let preservation = match preservation_res {
@@ -630,10 +674,17 @@ fn execute_rebuild(
     sidecar.apply_step = Some("Rebuilding".to_owned());
     write_sidecar_atomic(db_path, sidecar)?;
 
-    // Own the directory while leaving the new database destination genuinely absent.
+    // Own the directory while leaving the new database destination genuinely absent. Its name is
+    // fixed by this operation so a later rewind removes this folder and no other.
+    remove_rebuild_folder(db_path, &options.operation_id);
+    let folder = rebuild_folder(db_path, &options.operation_id);
+    let folder_name = folder
+        .file_name()
+        .ok_or_else(|| Error::Database("rebuild folder name".to_owned()))?;
     let rebuild_dir = tempfile::Builder::new()
-        .prefix("dupesift-rebuild-")
-        .tempdir_in(db_path.parent().unwrap_or_else(|| Path::new(".")))?;
+        .prefix(folder_name)
+        .rand_bytes(0)
+        .tempdir_in(folder.parent().unwrap_or_else(|| Path::new(".")))?;
     let tmp_path = rebuild_dir.path().join("library.db");
 
     // 새 빈 DB를 최신 스키마로 준비한다.
@@ -1368,9 +1419,13 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        ReviewDecisionsRepo::new(&conn)
-            .set_for_files(&[id_a, id_b], ReviewDecision::KeepBoth, 100)
-            .unwrap();
+        // v001 형태 그대로 쓴다(최신 저장소 코드는 최신 스키마를 전제한다).
+        conn.execute(
+            "INSERT INTO review_decisions(file_a,file_b,decision,a_size_bytes,a_mtime_ns,b_size_bytes,b_mtime_ns,decided_at) \
+             VALUES(?1,?2,'keep_both',500,10,600,20,100)",
+            [id_a.0, id_b.0],
+        )
+        .unwrap();
 
         // 더미 설정 저장
         let settings = dupesift_ipc::DaemonSettings {
@@ -1613,19 +1668,119 @@ mod tests {
             if published {
                 std::fs::write(&path, b"unfinished new database").unwrap();
             }
-            let leftover = dir.path().join("dupesift-rebuild-synthetic");
+            let leftover = rebuild_folder(&path, "interrupted-op");
             std::fs::create_dir(&leftover).unwrap();
             std::fs::write(leftover.join("library.db"), b"partial").unwrap();
+            std::fs::write(leftover.join("library.db-wal"), b"partial").unwrap();
+            // Neighbours with the same prefix: a user's folder and another library's rebuild.
+            let neighbours = [
+                dir.path().join("dupesift-rebuild-synthetic"),
+                rebuild_folder(&dir.path().join("other.db"), "interrupted-op"),
+                rebuild_folder(&path, "other-op"),
+            ];
+            for neighbour in &neighbours {
+                std::fs::create_dir(neighbour).unwrap();
+                std::fs::write(neighbour.join("library.db"), b"not ours").unwrap();
+            }
 
             rewind_interrupted_apply(&path).unwrap();
 
             assert_eq!(SourceIdentity::compute_stable(&path).unwrap(), original);
             assert!(!archive.exists());
             assert!(!leftover.exists());
+            for neighbour in &neighbours {
+                assert!(neighbour.join("library.db").exists(), "{neighbour:?} kept");
+            }
             let aside = backup_names(&path, "abandoned-rebuild-");
             assert_eq!(aside.len(), usize::from(published), "{aside:?}");
             rewound_and_retried(&path, &options);
         }
+    }
+
+    #[test]
+    fn rewind_killed_again_mid_restore_still_returns_the_original_with_its_wal() {
+        // The original had a WAL. Kill the rewind after each file move it makes, then rerun.
+        for kills in 1..=4 {
+            let dir = tempdir().unwrap();
+            let path = dir.path().join("library.db");
+            interrupted_update(&path, "rebuild", "Publishing");
+            std::fs::write(appended_path(&path, "-wal"), b"synthetic committed wal").unwrap();
+            let original = SourceIdentity::compute_stable(&path).unwrap();
+            let SidecarLoadResult::Valid(sidecar) = load_sidecar(&path).unwrap() else {
+                panic!("sidecar");
+            };
+            let mut sidecar = *sidecar;
+            sidecar.source_identity = original.clone();
+            write_sidecar_atomic(&path, &sidecar).unwrap();
+
+            let tag = blake3::hash(b"interrupted-op").to_hex();
+            let backups = dir.path().join("backups");
+            let archive = backups.join(format!("pre-rebuild-{tag}.db"));
+            // Publishing moves the main file first, then the WAL; the new database then appears.
+            for suffix in ["", "-wal"] {
+                crate::update_sidecar::publish_new(
+                    &appended_path(&path, suffix),
+                    &appended_path(&archive, suffix),
+                )
+                .unwrap();
+            }
+            std::fs::write(appended_path(&path, "-wal"), b"new wal").unwrap();
+            std::fs::write(&path, b"unfinished new database").unwrap();
+            let new_digest = SourceIdentity::compute_stable(&path).unwrap().db_digest;
+            let aside = backups.join(format!("abandoned-rebuild-{tag}-{}.db", &new_digest[..16]));
+
+            // Replay the rewind's moves in its order and stop after `kills` of them.
+            let moves = [
+                (appended_path(&path, "-wal"), appended_path(&aside, "-wal")),
+                (path.clone(), aside.clone()),
+                (
+                    appended_path(&archive, "-wal"),
+                    appended_path(&path, "-wal"),
+                ),
+                (archive.clone(), path.clone()),
+            ];
+            for (from, to) in moves.iter().take(kills) {
+                crate::update_sidecar::publish_new(from, to).unwrap();
+            }
+
+            rewind_interrupted_apply(&path).unwrap();
+
+            assert_eq!(
+                SourceIdentity::compute_stable(&path).unwrap(),
+                original,
+                "kills={kills}"
+            );
+            assert_eq!(
+                std::fs::read(appended_path(&aside, "-wal")).unwrap(),
+                b"new wal"
+            );
+            assert_eq!(
+                backup_names(&path, "abandoned-rebuild-").len(),
+                2,
+                "kills={kills}"
+            );
+            assert!(!archive.exists() && !appended_path(&archive, "-wal").exists());
+        }
+    }
+
+    #[test]
+    fn rebuild_folder_with_foreign_entries_is_left_in_place() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let folder = rebuild_folder(&path, "op");
+        std::fs::create_dir_all(folder.join("nested")).unwrap();
+        std::fs::write(folder.join("library.db"), b"partial").unwrap();
+        remove_rebuild_folder(&path, "op");
+        assert!(folder.join("library.db").exists());
+
+        std::fs::remove_dir(folder.join("nested")).unwrap();
+        std::fs::write(folder.join("notes.txt"), b"user file").unwrap();
+        remove_rebuild_folder(&path, "op");
+        assert!(folder.join("notes.txt").exists());
+
+        std::fs::remove_file(folder.join("notes.txt")).unwrap();
+        remove_rebuild_folder(&path, "op");
+        assert!(!folder.exists(), "only the rebuild's own files: removed");
     }
 
     #[test]

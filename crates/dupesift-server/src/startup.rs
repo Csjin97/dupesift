@@ -87,6 +87,28 @@ pub async fn run_startup_gate(
 > {
     bootstrap_state.set_db_path(db_path.to_path_buf()).await;
 
+    // A restore recorded before the last stop replaces the database before anything opens it.
+    if dupesift_daemon::restore::has_request(db_path) {
+        ensure_update_lock(&bootstrap_state.update_lock, db_path)?;
+        let p = db_path.to_path_buf();
+        let applied = tokio::task::spawn_blocking(move || {
+            dupesift_daemon::restore::apply_pending(&p, &dupesift_daemon::backup::dir_for(&p))
+        })
+        .await
+        .map_err(join_error("Restore"))?;
+        if let Err(err) = applied {
+            tracing::error!(error = %err, "restore stopped half way");
+            bootstrap_state
+                .set_recovery_required_with_code(
+                    format!("Restore from backup stopped half way: {err}"),
+                    Some("restore.interrupted".to_owned()),
+                    std::collections::BTreeMap::new(),
+                )
+                .await;
+            return Ok(None);
+        }
+    }
+
     // Establish ownership before processing any update/recovery record.
     let inspect_res = {
         let p = db_path.to_path_buf();

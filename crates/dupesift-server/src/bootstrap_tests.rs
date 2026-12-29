@@ -1845,3 +1845,124 @@ async fn bootstrap_state_reports_the_database_location_source() {
         temp.path().join("foreign.db").to_string_lossy().as_ref()
     );
 }
+
+fn synthetic_root(name: &str) -> String {
+    if cfg!(windows) {
+        format!("C:\\synthetic\\{name}")
+    } else {
+        format!("/synthetic/{name}")
+    }
+}
+
+async fn call(
+    state: &bootstrap::BootstrapState,
+    method: &str,
+    uri: &str,
+    body: Option<serde_json::Value>,
+) -> (axum::http::StatusCode, serde_json::Value) {
+    let request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))
+        .unwrap();
+    let response = bootstrap::create_bootstrap_routes(state.clone())
+        .oneshot(request)
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+/// List, preview and request a restore over the bootstrap routes; the next start applies it.
+#[tokio::test]
+async fn backup_restore_is_recorded_by_the_routes_and_applied_by_the_next_start() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("library.db");
+    let save = |db: &dupesift_db::Database, names: &[&str]| {
+        let settings = dupesift_ipc::DaemonSettings {
+            scan_folders: names.iter().map(|n| synthetic_root(n)).collect(),
+            ..Default::default()
+        };
+        dupesift_daemon::settings::save(db, &settings).unwrap();
+    };
+    {
+        let db = dupesift_db::prepare_file(&path).unwrap();
+        save(&db, &["a"]);
+    }
+    let backup = dupesift_daemon::backup::snapshot_file_into(
+        &path,
+        dupesift_db::LATEST_VERSION,
+        &dupesift_daemon::backup::dir_for(&path),
+        1_700_000_000,
+    )
+    .unwrap();
+    let name = backup.file_name().unwrap().to_str().unwrap().to_owned();
+    {
+        let db = dupesift_db::prepare_file(&path).unwrap();
+        save(&db, &["a", "b"]);
+    }
+
+    let state = bootstrap::BootstrapState::new(dupesift_daemon::ShutdownToken::new());
+    state.set_db_path(path.clone()).await;
+    let (status, list) = call(&state, "GET", "/api/bootstrap/backups", None).await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(list["backups"][0]["name"], name.as_str());
+    assert_eq!(list["backups"][0]["kind"], "after_delete");
+    assert!(list["pending_restore"].is_null());
+
+    let (status, preview) = call(
+        &state,
+        "POST",
+        "/api/bootstrap/backups/preview",
+        Some(serde_json::json!({ "name": name })),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(preview["folders_removed"][0], synthetic_root("b").as_str());
+    assert!(preview["refusal"].is_null());
+
+    let (status, refused) = call(
+        &state,
+        "POST",
+        "/api/bootstrap/backups/restore",
+        Some(serde_json::json!({ "name": "../library.db" })),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+    assert_eq!(refused["code"], "restore.backup_not_found");
+
+    let (status, accepted) = call(
+        &state,
+        "POST",
+        "/api/bootstrap/backups/restore",
+        Some(serde_json::json!({ "name": name })),
+    )
+    .await;
+    assert_eq!(status, axum::http::StatusCode::OK);
+    assert_eq!(accepted["restart_required"], true);
+    let (_, list) = call(&state, "GET", "/api/bootstrap/backups", None).await;
+    assert_eq!(list["pending_restore"]["name"], name.as_str());
+
+    let restarted = bootstrap::BootstrapState::new(dupesift_daemon::ShutdownToken::new());
+    let (db, settings) = crate::startup::run_startup_gate(&path, &restarted)
+        .await
+        .unwrap()
+        .expect("restored database opens");
+    drop(db);
+    assert_eq!(settings.scan_folders, vec![synthetic_root("a")]);
+    let (_, list) = call(&restarted, "GET", "/api/bootstrap/backups", None).await;
+    assert!(list["pending_restore"].is_null());
+    assert_eq!(list["last_restore"]["ok"], true);
+    let before = list["last_restore"]["before_restore"].as_str().unwrap();
+    assert!(
+        list["backups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["name"] == before && b["kind"] == "before_restore")
+    );
+}

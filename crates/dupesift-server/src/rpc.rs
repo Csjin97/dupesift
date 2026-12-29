@@ -1394,6 +1394,38 @@ impl ServerState {
                         .await,
                 ))
             }
+            "relocate_folder" => {
+                let field =
+                    |name: &str| payload.get(name).and_then(Value::as_str).map(str::to_owned);
+                let (Some(old), Some(new)) = (field("old"), field("new")) else {
+                    return bad_request("request.invalid", "old and new folder paths are required");
+                };
+                let apply = payload
+                    .get("apply")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                // The whole ActionResult goes back, refusals included: the dialog needs the
+                // preview counts in `params` and shows its own text per refusal `code`.
+                Some(handle_single!(
+                    self.dispatch(Request::Action(Action::RelocateFolder { old, new, apply }))
+                        .await,
+                    IpcResponse::Action(result) => result
+                ))
+            }
+            "suggest_relocation" => {
+                let Some(new) = payload
+                    .get("new")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                else {
+                    return bad_request("request.invalid", "the new folder path is required");
+                };
+                Some(handle_single!(
+                    self.dispatch(Request::Action(Action::SuggestRelocation { new }))
+                        .await,
+                    IpcResponse::Action(result) => result
+                ))
+            }
             "force_rescan_paths" => {
                 // The dashboard retries up to 100 failed paths; one call takes one control slot and
                 // one library view wait instead of one per path.
@@ -2319,6 +2351,16 @@ mod tests {
                 serde_json::json!({ "batchIds": ["x"] }),
             ),
             ("undo_delete_batches", serde_json::json!({})),
+            (
+                "relocate_folder",
+                serde_json::json!({ "old": "/synthetic/a" }),
+            ),
+            (
+                "relocate_folder",
+                serde_json::json!({ "old": 1, "new": "/synthetic/b" }),
+            ),
+            ("suggest_relocation", serde_json::json!({})),
+            ("suggest_relocation", serde_json::json!({ "new": 2 })),
         ] {
             let response = state.handle_action(command, &payload).await.unwrap();
             assert_eq!(

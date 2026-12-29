@@ -9,6 +9,7 @@ mod assets;
 mod auth;
 #[cfg(test)]
 mod auth_tests;
+mod backups;
 mod bootstrap;
 #[cfg(test)]
 mod bootstrap_tests;
@@ -276,7 +277,7 @@ async fn main() -> Result<()> {
             Arc::clone(&throttle_control),
             scan_executor.clone(),
             Arc::clone(&run_controller),
-            dupesift_daemon::backup::default_backup_dir(),
+            dupesift_daemon::backup::dir_for(&startup_db_path),
         );
 
         let watch_roots = scan_roots(settings.scan_folders.clone());
@@ -339,6 +340,21 @@ async fn main() -> Result<()> {
 
     // 동기 DB 적용은 HTTP drain 타임아웃으로 중단되지 않는다. 이 동안 인스턴스 잠금을 유지한다.
     bootstrap_state.drain_update().await;
+    // Release the request handler's connections, then write the WAL back so the database file
+    // alone holds the library after a clean stop (backups and restores copy that file).
+    let handler = server_state.handler.write().await.take();
+    if let Some(handler) = handler {
+        let others = std::sync::Arc::strong_count(&handler) - 1;
+        drop(handler);
+        tracing::info!(others, "request handler released");
+    }
+    let exit_db = server_cfg.db_path.clone();
+    match tokio::task::spawn_blocking(move || dupesift_db::checkpoint_on_exit(&exit_db)).await {
+        Ok(Ok(Some(done))) => tracing::info!(?done, "database checkpointed on exit"),
+        Ok(Ok(None)) => {}
+        Ok(Err(err)) => tracing::warn!(error = %err, "exit checkpoint failed; the WAL is kept"),
+        Err(err) => tracing::warn!(error = %err, "exit checkpoint task failed"),
+    }
     tracing::info!("server stopped");
     Ok(())
 }

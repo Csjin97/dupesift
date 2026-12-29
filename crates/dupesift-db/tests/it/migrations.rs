@@ -521,16 +521,15 @@ fn v004_database_promotes_to_v005_clearing_untagged_audio() {
         .expect("seed v004 rows");
     }
 
-    let db = open_file(&path).expect("promote to latest");
-    assert_eq!(db.schema_version().unwrap(), LATEST_VERSION);
+    let mut conn = rusqlite::Connection::open(&path).unwrap();
+    dupesift_db::test_support::run_migrations_set(&mut conn, &MIGRATIONS[..5]).unwrap();
     let audio = |id: i64| -> Option<Vec<u8>> {
-        db.conn()
-            .query_row(
-                "SELECT audio_fingerprint FROM fingerprint_signals WHERE file_id = ?1",
-                [id],
-                |r| r.get(0),
-            )
-            .unwrap()
+        conn.query_row(
+            "SELECT audio_fingerprint FROM fingerprint_signals WHERE file_id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap()
     };
     assert_eq!(
         audio(1).as_deref(),
@@ -539,6 +538,114 @@ fn v004_database_promotes_to_v005_clearing_untagged_audio() {
     );
     assert_eq!(audio(2), None, "untagged audio cleared");
     assert_eq!(audio(3), None);
+}
+
+#[test]
+fn v006_promotes_to_v007_resetting_only_audio_once() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("audio.db");
+    {
+        let mut conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        dupesift_db::test_support::run_migrations_set(&mut conn, &MIGRATIONS[..6]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO files(id,path,path_key,size_bytes,mtime_ns,first_seen_at,last_seen_at)
+             VALUES(1,'/synthetic/a.mp4','/synthetic/a.mp4',100,1,1,1);
+             INSERT INTO fingerprint_signals(file_id,edge_hash,center_crop_phash,audio_fingerprint)
+             VALUES(1,17,23,x'41554432000000000000000000000000');",
+        )
+        .unwrap();
+    }
+    let db = open_file(&path).unwrap();
+    let read = |conn: &rusqlite::Connection| {
+        conn.query_row("SELECT edge_hash,center_crop_phash,audio_fingerprint FROM fingerprint_signals WHERE file_id=1", [],
+            |r| Ok((r.get::<_,i64>(0)?, r.get::<_,i64>(1)?, r.get::<_,Option<Vec<u8>>>(2)?))).unwrap()
+    };
+    assert_eq!(read(db.conn()), (17, 23, None));
+    assert_eq!(
+        db.conn()
+            .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+        0
+    );
+    db.conn()
+        .execute(
+            "UPDATE fingerprint_signals SET audio_fingerprint=?1",
+            [b"AUD3U".as_slice()],
+        )
+        .unwrap();
+    drop(db);
+    assert_eq!(
+        read(open_file(&path).unwrap().conn()),
+        (17, 23, Some(b"AUD3U".to_vec()))
+    );
+}
+
+/// A v007 database promotes to v008 with every existing decision still in force (no recheck, no
+/// prior fingerprint) and intact foreign keys; the new triggers then mark a changed tier-1.
+#[test]
+fn v007_promotes_to_v008_keeping_decisions_in_force() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("recheck.db");
+    {
+        let mut conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+        dupesift_db::test_support::run_migrations_set(&mut conn, &MIGRATIONS[..7]).unwrap();
+        conn.execute_batch(
+            "INSERT INTO files(id,path,path_key,size_bytes,mtime_ns,first_seen_at,last_seen_at)
+             VALUES(1,'/synthetic/a.mp4','/synthetic/a.mp4',100,1,1,1),
+                   (2,'/synthetic/b.mp4','/synthetic/b.mp4',100,1,1,1);
+             INSERT INTO fingerprint_blobs(id,hash,data) VALUES(1,x'01',x'aa'),(2,x'02',x'bb');
+             INSERT INTO fingerprint_refs(file_id,tier1_id,format_version,created_at)
+             VALUES(1,1,9,1),(2,2,9,1);
+             INSERT INTO review_decisions(file_a,file_b,decision,a_size_bytes,a_mtime_ns,b_size_bytes,b_mtime_ns,decided_at)
+             VALUES(1,2,'not_duplicate',100,1,100,1,5);",
+        )
+        .unwrap();
+    }
+    let db = open_file(&path).unwrap();
+    let conn = db.conn();
+    let row = || {
+        conn.query_row(
+            "SELECT decision,decided_at,recheck_since,a_prior_tier1,b_prior_tier1 FROM review_decisions",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<Vec<u8>>>(3)?,
+                    r.get::<_, Option<Vec<u8>>>(4)?,
+                ))
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(row(), ("not_duplicate".to_owned(), 5, None, None, None));
+    let repo = dupesift_db::repo::ReviewDecisionsRepo::new(conn);
+    assert_eq!(repo.list_valid().unwrap().len(), 1);
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+            .get::<_, i64>(
+            0
+        ))
+        .unwrap(),
+        0
+    );
+    conn.execute("DELETE FROM fingerprint_refs WHERE file_id=2", [])
+        .unwrap();
+    assert_eq!(row().4.as_deref(), Some(&[2u8][..]), "old tier-1 hash kept");
+    conn.execute_batch(
+        "INSERT INTO fingerprint_blobs(id,hash,data) VALUES(3,x'03',x'cc');
+         INSERT INTO fingerprint_refs(file_id,tier1_id,format_version,created_at) VALUES(2,3,9,2);",
+    )
+    .unwrap();
+    let after = row();
+    assert!(after.2.is_some() && after.4.is_none(), "{after:?}");
+    assert!(repo.list_valid().unwrap().is_empty());
 }
 
 /// A released v004 database promotes through v006: delete journal rows written before v006 are

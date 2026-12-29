@@ -24,7 +24,7 @@ use dupesift_matcher::partial::AnchorParams;
 use dupesift_matcher::partial::durable::{
     BlobSource, PartialClipIndex, clear_partial_clip_state, rebuild_partial_clip_groups_durable,
 };
-use dupesift_matcher::ranking::assign_best_copies_for_changes;
+use dupesift_matcher::ranking::assign_best_copies_for_changes_with_mode;
 use dupesift_matcher::whole::{WholeFileParams, rebuild_whole_file_groups_incremental};
 use dupesift_parser::fallback::{
     DecodeConcurrency, FfmpegBinaries, decode_sparse_strided_with_streaming,
@@ -894,12 +894,8 @@ impl IndexingWorker {
                     format_version: u32::from(FORMAT_VERSION),
                     created_at: now,
                 })?;
-                signals.upsert(&FingerprintSignals {
-                    file_id: row.id,
-                    edge_hash,
-                    center_crop_phash,
-                    audio_fingerprint: None,
-                })?;
+                // Same bytes (same full hash or the file itself): keep each row's audio sidecar.
+                signals.upsert_visual(row.id, edge_hash, center_crop_phash)?;
                 files.update_quality_stats(row.id, laplacian_variance, dct_energy, bpp)?;
                 regroup.mark(row.id, now)?;
             }
@@ -1529,6 +1525,8 @@ pub struct IndexingHandler {
     partial_state_cleared: bool,
     /// 부분 클립 장면 거리 상한(설정값).
     partial_max_distance: u32,
+    /// 매칭 작업 스냅샷의 추천본 모드. 매칭 중 저장된 새 모드는 작업 경계의 전체 재선정에서 쓴다.
+    best_copy_mode: dupesift_core::types::BestCopyMode,
     /// 켜져 있으면 매칭 패스 동안 `single_flight.commit`을 잡아 인덱싱 반영과 세대 충돌을 막는다.
     matching_exclusive: bool,
     /// 재분석 후보가 더 없다고 확인한 분석 요구 전체 값. 같은 요구에서는 drain마다 전체 후보 조회를
@@ -1586,6 +1584,7 @@ impl IndexingHandler {
             last_partial_delta_high_water: 0,
             partial_state_cleared: false,
             partial_max_distance: dupesift_core::DEFAULT_PARTIAL_MAX_DISTANCE,
+            best_copy_mode: dupesift_core::types::BestCopyMode::default(),
             matching_exclusive: false,
             base_backfill_settled: None,
             thumbnails: None,
@@ -1783,7 +1782,12 @@ impl IndexingHandler {
         self.rebuild_partial(now, &changed)?;
         let partial_ms = partial_started.elapsed().as_millis();
         let ranking_started = std::time::Instant::now();
-        let ranking = assign_best_copies_for_changes(&mut self.worker.db, now, &changed)?;
+        let ranking = assign_best_copies_for_changes_with_mode(
+            &mut self.worker.db,
+            now,
+            &changed,
+            self.best_copy_mode,
+        )?;
         let ranking_ms = ranking_started.elapsed().as_millis();
         self.worker.db.transaction(|conn| {
             RegroupQueueRepo::new(conn).acknowledge(&snapshot)?;
@@ -1967,7 +1971,12 @@ impl IndexingHandler {
             return Ok(());
         }
         self.rebuild_near_exact(now, &changed)?;
-        assign_best_copies_for_changes(&mut self.worker.db, now, &changed)?;
+        assign_best_copies_for_changes_with_mode(
+            &mut self.worker.db,
+            now,
+            &changed,
+            self.best_copy_mode,
+        )?;
         self.log_instrumentation();
         Ok(())
     }
@@ -1990,7 +1999,12 @@ impl IndexingHandler {
         }
         let partial_mutated = self.rebuild_partial(now, &changed)?;
         if partial_mutated {
-            assign_best_copies_for_changes(&mut self.worker.db, now, &changed)?;
+            assign_best_copies_for_changes_with_mode(
+                &mut self.worker.db,
+                now,
+                &changed,
+                self.best_copy_mode,
+            )?;
         }
         self.log_instrumentation();
         Ok(())
@@ -2210,6 +2224,10 @@ impl TaskHandler for IndexingHandler {
             self.configure_partial_index(true);
             self.partial_state_cleared = false;
         }
+    }
+
+    fn set_best_copy_mode_live(&mut self, mode: dupesift_core::types::BestCopyMode) {
+        self.best_copy_mode = mode;
     }
 
     fn set_partial_clips_live(&mut self, enabled: bool) {

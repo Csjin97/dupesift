@@ -75,6 +75,32 @@ impl<'a> FingerprintSignalsRepo<'a> {
         Ok(())
     }
 
+    /// Replaces only the visual signals. The audio sidecar describes the same bytes and stays; a
+    /// new row starts with audio pending (NULL). Use it where the content is known unchanged.
+    pub fn upsert_visual(
+        &self,
+        file_id: FileId,
+        edge_hash: u64,
+        center_crop_phash: u64,
+    ) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "INSERT INTO fingerprint_signals (file_id, edge_hash, center_crop_phash, audio_fingerprint) \
+                 VALUES (?1, ?2, ?3, NULL) \
+                 ON CONFLICT(file_id) DO UPDATE SET \
+                    edge_hash = excluded.edge_hash, \
+                    center_crop_phash = excluded.center_crop_phash",
+            )
+            .map_err(map_err)?
+            .execute(params![
+                file_id.0,
+                u64_sql::to_i64(edge_hash),
+                u64_sql::to_i64(center_crop_phash),
+            ])
+            .map_err(map_err)?;
+        Ok(())
+    }
+
     pub fn delete(&self, file_id: FileId) -> Result<()> {
         self.conn
             .execute(

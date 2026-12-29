@@ -34,7 +34,7 @@ use dupesift_db::repo::{
     PartialEdgeSpan, ReconcileOutcome, SystemMetadataRepo,
 };
 use dupesift_matcher::audio::{
-    AudioEvidence, AudioFingerprint, PROFILE as AUDIO_PROFILE, route_candidates,
+    AudioEvidence, AudioFingerprint, AudioSidecar, PROFILE as AUDIO_PROFILE, route_candidates,
     route_candidates_touching, strong_alignment,
 };
 use dupesift_matcher::audio_gate::{EditAudio, edit_audio};
@@ -45,7 +45,8 @@ use dupesift_matcher::learned_opening::{
     OPENING_LAYOUT, OpeningAnchor, is_shared_opening_at, opening_anchor,
 };
 use dupesift_matcher::learned_verify::{
-    DIFF_THRESHOLD, LearnedSequence, VERIFY_LAYOUT, decide_pair, decide_pair_with_thresholds,
+    AUDIO_BOOST_SAMPLE_THRESHOLD, DIFF_THRESHOLD, LearnedSequence, SAMPLE_THRESHOLD, VERIFY_LAYOUT,
+    decide_pair_with_thresholds_cancellable,
 };
 use dupesift_matcher::recurrence;
 use rayon::prelude::*;
@@ -211,9 +212,21 @@ fn load_sequences(
     Ok(out)
 }
 
+#[derive(Default)]
+struct VerifyAudio {
+    tracks: HashMap<FileId, AudioFingerprint>,
+    silent: HashSet<FileId>,
+}
+
+impl VerifyAudio {
+    fn both_silent(&self, a: FileId, b: FileId) -> bool {
+        self.silent.contains(&a) && self.silent.contains(&b)
+    }
+}
+
 type VerifyChunkData = (
     HashMap<FileId, LearnedSequence>,
-    HashMap<FileId, AudioFingerprint>,
+    VerifyAudio,
     HashMap<FileId, f64>,
 );
 
@@ -241,16 +254,28 @@ fn load_verify_chunk(
             )
         })
         .collect();
-    let audio = signal_rows
+    let decoded = signal_rows
         .into_par_iter()
         .filter_map(|signal| {
             let fingerprint = signal
                 .audio_fingerprint
                 .as_deref()
-                .and_then(AudioFingerprint::decode)?;
+                .and_then(AudioSidecar::decode)?;
             Some((signal.file_id, fingerprint))
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let mut audio = VerifyAudio::default();
+    for (id, sidecar) in decoded {
+        match sidecar {
+            AudioSidecar::Unavailable => {}
+            AudioSidecar::Silent => {
+                audio.silent.insert(id);
+            }
+            AudioSidecar::Analyzed(track) => {
+                audio.tracks.insert(id, track);
+            }
+        }
+    }
     let ratios = preview_rows
         .into_iter()
         .filter_map(|f| {
@@ -292,17 +317,48 @@ fn nanos_to_ms(nanos: u64) -> u64 {
 
 fn verify_pair_preloaded(
     sequences: &HashMap<FileId, LearnedSequence>,
-    audio: &HashMap<FileId, AudioFingerprint>,
+    audio: &VerifyAudio,
     ratios: &HashMap<FileId, f64>,
     version: &str,
     (a, b): (FileId, FileId),
     hint: Option<i64>,
-    alignment_nanos: &AtomicU64,
+    cancelled: &dyn Fn() -> bool,
 ) -> Option<LearnedRelation> {
     let (sa, sb) = (sequences.get(&a)?, sequences.get(&b)?);
-    let alignment_started = Instant::now();
+    let mut decision = verify_edit_audio((a, sa), (b, sb), &audio.tracks, ratios, hint, cancelled)?;
+    refine_alignment((a, sa), (b, sb), audio, hint, &mut decision);
+    Some(learned_relation(a, b, version, &decision))
+}
+
+fn verify_edit_audio(
+    (a, sa): (FileId, &LearnedSequence),
+    (b, sb): (FileId, &LearnedSequence),
+    audio: &HashMap<FileId, AudioFingerprint>,
+    ratios: &HashMap<FileId, f64>,
+    hint: Option<i64>,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<dupesift_matcher::learned_verify::LearnedDecision> {
     let audio_ev = audio_evidence_from_map(audio, a, b, hint);
-    let mut decision = decide_pair(a, sa, b, sb, hint, false, audio_ev.as_ref());
+    let verify = |audio, sample, boost| {
+        decide_pair_with_thresholds_cancellable(
+            a,
+            sa,
+            b,
+            sb,
+            hint,
+            false,
+            audio,
+            sample,
+            boost,
+            DIFF_THRESHOLD,
+            cancelled,
+        )
+    };
+    let mut decision = verify(
+        audio_ev.as_ref(),
+        SAMPLE_THRESHOLD,
+        AUDIO_BOOST_SAMPLE_THRESHOLD,
+    )?;
     // Independently aligned audio blocks can survive both a severe crop and
     // scene permutations. Keep the visual alignment and static veto mandatory.
     if !decision.vetoed {
@@ -333,22 +389,22 @@ fn verify_pair_preloaded(
                         .zip(ratios.get(&b))
                         .is_some_and(|(&x, &y)| x.max(y) >= 1.10 * x.min(y)) =>
             {
-                decision = decide_pair_with_thresholds(
-                    a,
-                    sa,
-                    b,
-                    sb,
-                    hint,
-                    false,
-                    None,
-                    0.55,
-                    0.55,
-                    DIFF_THRESHOLD,
-                );
+                decision = verify(None, 0.55, 0.55)?;
             }
             _ => {}
         }
     }
+    Some(decision)
+}
+
+fn refine_alignment(
+    (a, sa): (FileId, &LearnedSequence),
+    (b, sb): (FileId, &LearnedSequence),
+    inputs: &VerifyAudio,
+    hint: Option<i64>,
+    decision: &mut dupesift_matcher::learned_verify::LearnedDecision,
+) {
+    let audio = &inputs.tracks;
     if !decision.vetoed
         && let Some(m) = decision.matched.as_ref()
     {
@@ -363,6 +419,7 @@ fn verify_pair_preloaded(
             &m.alignment,
             audio_clip,
             audio_source,
+            inputs.both_silent(a, b),
         ) {
             decision.vetoed = true;
         }
@@ -383,7 +440,7 @@ fn verify_pair_preloaded(
         decision.matched = Some(hit);
         decision.vetoed = false;
     }
-    recurrence::refine_leader((a, sa), (b, sb), &mut decision);
+    recurrence::refine_leader((a, sa), (b, sb), decision);
     if decision.matched.is_none() && !decision.vetoed {
         decision.matched = recurrence::changes::verify((a, sa), (b, sb), hint)
             .or_else(|| recurrence::short_insert((a, sa), (b, sb), audio.get(&a)?, audio.get(&b)?));
@@ -400,9 +457,6 @@ fn verify_pair_preloaded(
     {
         decision.vetoed = true;
     }
-    let relation = learned_relation(a, b, version, &decision);
-    add_elapsed_nanos(alignment_nanos, alignment_started);
-    Some(relation)
 }
 
 fn recover_inset(
@@ -1083,26 +1137,36 @@ pub(super) fn run_pass_with_revision_bumps(
         let read_started = Instant::now();
         let (sequences, audio, ratios) = load_verify_chunk(db, cfg.model_id, &files)?;
         add_elapsed_nanos(&verify_db_read_nanos, read_started);
+        // Latch even a transient cancellation across all workers. A missing
+        // sequence also returns None, so flattening alone cannot signal a stop.
+        let interrupted = std::sync::atomic::AtomicBool::new(false);
+        let stop = || {
+            if interrupted.load(Ordering::Relaxed) || cancelled() {
+                interrupted.store(true, Ordering::Relaxed);
+                return true;
+            }
+            false
+        };
         let mut rows: Vec<LearnedRelation> = chunk
             .par_iter()
             .map(|&(pair, hint)| {
-                verify_pair_preloaded(
-                    &sequences,
-                    &audio,
-                    &ratios,
-                    &version,
-                    pair,
-                    hint,
-                    &verify_alignment_nanos,
-                )
+                let started = Instant::now();
+                let row = verify_pair_preloaded(
+                    &sequences, &audio, &ratios, &version, pair, hint, &stop,
+                )?;
+                add_elapsed_nanos(&verify_alignment_nanos, started);
+                Some(row)
             })
             .flatten()
             .collect();
+        if interrupted.load(Ordering::Relaxed) {
+            return Err(cancel_after_upserts(db, upserted_any));
+        }
         for row in &mut rows {
             if cancelled() {
                 return Err(cancel_after_upserts(db, upserted_any));
             }
-            recover_inset(db, &sequences, &audio, row)?;
+            recover_inset(db, &sequences, &audio.tracks, row)?;
         }
         // The same backdrop can also dominate the learned embedding. Only
         // read visual evidence for otherwise accepted silent pairs in this chunk.
@@ -1110,12 +1174,7 @@ pub(super) fn run_pass_with_revision_bumps(
         let mut short = Vec::new();
         for row in &rows {
             let pair = [row.file_a, row.file_b];
-            if row.matched
-                && !row.veto_hit
-                && pair
-                    .iter()
-                    .all(|id| audio.get(id).is_some_and(|fp| fp.words.is_empty()))
-            {
+            if row.matched && !row.veto_hit && audio.both_silent(row.file_a, row.file_b) {
                 if pair
                     .iter()
                     .all(|id| (21..=60).contains(&sequences[id].len()))
@@ -1286,7 +1345,10 @@ mod tests {
                 (a, LearnedSequence::from_f32_rows(l, D)),
                 (b, LearnedSequence::from_f32_rows(r, D)),
             ]);
-            let audio = HashMap::from([(a, u.clone()), (b, v.clone())]);
+            let audio = VerifyAudio {
+                tracks: HashMap::from([(a, u.clone()), (b, v.clone())]),
+                ..VerifyAudio::default()
+            };
             verify_pair_preloaded(
                 &sequences,
                 &audio,
@@ -1294,7 +1356,7 @@ mod tests {
                 "test",
                 (a, b),
                 None,
-                &AtomicU64::new(0),
+                &|| false,
             )
             .unwrap()
         };
@@ -1333,41 +1395,28 @@ mod tests {
             valid: vec![true; words.len()],
             words,
         };
-        let audio = HashMap::from([(a, track.clone()), (b, track)]);
+        let audio = VerifyAudio {
+            tracks: HashMap::from([(a, track.clone()), (b, track)]),
+            ..VerifyAudio::default()
+        };
         let samples = |cosine: f32| {
             let rows = vec![vec![cosine, (1.0 - cosine * cosine).sqrt()]; 60];
             LearnedSequence::from_f32_rows(&rows, 2)
         };
-        let check = |similarity, tracks: &HashMap<FileId, AudioFingerprint>| {
+        let check = |similarity, tracks: &VerifyAudio| {
             let sequences = HashMap::from([(a, samples(1.0)), (b, samples(similarity))]);
             let ratios = HashMap::from([(a, 16.0 / 9.0), (b, 352.0 / 250.0)]);
             let same = HashMap::from([(a, 16.0 / 9.0), (b, 16.0 / 9.0)]);
             assert!(
-                !verify_pair_preloaded(
-                    &sequences,
-                    tracks,
-                    &same,
-                    "test",
-                    (a, b),
-                    None,
-                    &AtomicU64::new(0)
-                )
+                !verify_pair_preloaded(&sequences, tracks, &same, "test", (a, b), None, &|| false,)
+                    .unwrap()
+                    .matched
+            );
+            verify_pair_preloaded(&sequences, tracks, &ratios, "test", (a, b), None, &|| false)
                 .unwrap()
                 .matched
-            );
-            verify_pair_preloaded(
-                &sequences,
-                tracks,
-                &ratios,
-                "test",
-                (a, b),
-                None,
-                &AtomicU64::new(0),
-            )
-            .unwrap()
-            .matched
         };
-        assert!(!check(0.59, &HashMap::new()));
+        assert!(!check(0.59, &VerifyAudio::default()));
         assert!(check(0.59, &audio));
         assert!(!check(0.1, &audio));
     }
@@ -2373,6 +2422,64 @@ mod tests {
     }
 
     #[test]
+    fn same_pair_distinguishes_unavailable_silent_and_measured_audio() {
+        let db = Mutex::new(dupesift_db::open_in_memory().unwrap());
+        let (a, b) = add_audio_boost_pair(lock(&db).conn(), None);
+        let visual = LearnedSequence::from_int8(&[1; 120], 1, 1., Some(vec![1; 120]));
+        let hit = dupesift_matcher::partial::ClipAlignment {
+            source: b,
+            source_offset: 0,
+            matched_scenes: 12,
+            clip_scenes: 120,
+            coverage_x1000: 100,
+            start_ms: 0,
+            end_ms: 60_000,
+            clip_start_ms: 0,
+            clip_end_ms: 60_000,
+            clip_max_gap_ms: 10_000,
+            clip_dense_ms: 60_000,
+        };
+        let check = |left: Option<Vec<u8>>, right: Option<Vec<u8>>| {
+            for (id, blob) in [(a, left), (b, right)] {
+                lock(&db)
+                    .conn()
+                    .execute(
+                        "UPDATE fingerprint_signals SET audio_fingerprint=?1 WHERE file_id=?2",
+                        params![blob, id.0],
+                    )
+                    .unwrap();
+            }
+            let (_, inputs, _) = load_verify_chunk(&db, MODEL_ID, &[a, b]).unwrap();
+            let veto = dupesift_matcher::audio_gate::rejects_learned_alignment(
+                &visual,
+                &visual,
+                &hit,
+                inputs.tracks.get(&a),
+                inputs.tracks.get(&b),
+                inputs.both_silent(a, b),
+            );
+            let evidence = audio_evidence_from_map(&inputs.tracks, a, b, Some(0));
+            (veto, evidence.is_some())
+        };
+        let missing = Some(AudioSidecar::Unavailable.encode());
+        let silent = Some(AudioSidecar::Silent.encode());
+        let normal = Some(
+            AudioFingerprint {
+                duration_ms: dupesift_matcher::audio::word_ms(95) + 124,
+                valid: vec![true; 96],
+                words: (0_u32..96).map(|i| i.wrapping_mul(0x9E37_79B9)).collect(),
+            }
+            .encode(),
+        );
+        assert_eq!(check(None, None), (false, false));
+        assert_eq!(check(missing.clone(), missing.clone()), (false, false));
+        assert_eq!(check(silent.clone(), missing.clone()), (false, false));
+        assert_eq!(check(missing, normal.clone()), (false, false));
+        assert_eq!(check(silent.clone(), silent), (true, false));
+        assert_eq!(check(normal.clone(), normal), (false, true));
+    }
+
+    #[test]
     fn load_verify_chunk_decodes_outside_lock_with_identical_results() {
         let db = Mutex::new(dupesift_db::open_in_memory().unwrap());
         let (f1, f2, f3) = {
@@ -2450,6 +2557,8 @@ mod tests {
                 );
             }
         }
+        assert!(audio.silent.is_empty());
+        let audio = audio.tracks;
         assert_eq!(audio.len(), 1);
         assert_eq!(
             audio[&f1].words,

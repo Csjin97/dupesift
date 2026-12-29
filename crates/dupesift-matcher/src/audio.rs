@@ -5,7 +5,7 @@ use dupesift_core::types::FileId;
 
 use crate::candidate::{Candidate, Route};
 
-pub const PROFILE: &str = "chromaprint-aud2-route-v2/index-stride32-query-all-bands4x24-maxpost256-votes3/min24-sim800-search32/visual0.63";
+pub const PROFILE: &str = "chromaprint-aud3-route-v3/index-stride32-query-all-bands4x24-maxpost256-votes3/min24-sim800-search32/visual0.63";
 pub const SAMPLE_RATE: u64 = 11_025;
 pub const HOP_SAMPLES: u64 = 1_365;
 pub const DELAY_SAMPLES: u64 = 19 * HOP_SAMPLES + 2_731;
@@ -38,11 +38,40 @@ pub struct AudioFingerprint {
     pub valid: Vec<bool>,
 }
 
+/// A completed extraction. NULL in the DB still means pending. Only measured
+/// tracks can enter the audio index or provide positive/negative audio windows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AudioSidecar {
+    Unavailable,
+    Silent,
+    Analyzed(AudioFingerprint),
+}
+
+impl AudioSidecar {
+    #[must_use]
+    pub fn encode(&self) -> Vec<u8> {
+        match self {
+            Self::Unavailable => b"AUD3U".to_vec(),
+            Self::Silent => b"AUD3S".to_vec(),
+            Self::Analyzed(fp) => fp.encode(),
+        }
+    }
+
+    #[must_use]
+    pub fn decode(blob: &[u8]) -> Option<Self> {
+        match blob {
+            b"AUD3U" => Some(Self::Unavailable),
+            b"AUD3S" => Some(Self::Silent),
+            _ => AudioFingerprint::decode(blob).map(Self::Analyzed),
+        }
+    }
+}
+
 impl AudioFingerprint {
     #[must_use]
     pub fn encode(&self) -> Vec<u8> {
         assert_eq!(self.words.len(), self.valid.len());
-        let mut out = b"AUD2".to_vec();
+        let mut out = b"AUD3A".to_vec();
         out.extend_from_slice(&self.duration_ms.to_le_bytes());
         out.extend_from_slice(
             &u32::try_from(self.words.len())
@@ -56,14 +85,13 @@ impl AudioFingerprint {
         out
     }
 
+    /// Evidence-only consumers must never see silence or analysis failures as tracks.
     #[must_use]
     pub fn decode(blob: &[u8]) -> Option<Self> {
-        if blob.get(..4)? != b"AUD2" {
-            return None;
-        }
-        let duration_ms = u64::from_le_bytes(blob.get(4..12)?.try_into().ok()?);
-        let count = usize::try_from(u32::from_le_bytes(blob.get(12..16)?.try_into().ok()?)).ok()?;
-        if count > MAX_WORDS || blob.len() != 16 + count * 5 {
+        let blob = blob.strip_prefix(b"AUD3A")?;
+        let duration_ms = u64::from_le_bytes(blob.get(..8)?.try_into().ok()?);
+        let count = usize::try_from(u32::from_le_bytes(blob.get(8..12)?.try_into().ok()?)).ok()?;
+        if count > MAX_WORDS || blob.len() != 12 + count * 5 {
             return None;
         }
         let expected = duration_ms
@@ -80,7 +108,7 @@ impl AudioFingerprint {
         }
         let mut words = Vec::with_capacity(count);
         let mut valid = Vec::with_capacity(count);
-        for chunk in blob[16..].chunks_exact(5) {
+        for chunk in blob[12..].chunks_exact(5) {
             words.push(u32::from_le_bytes(chunk[..4].try_into().ok()?));
             if chunk[4] > 1 {
                 return None;
@@ -352,12 +380,19 @@ mod tests {
     }
 
     #[test]
-    fn aud2_round_trips_and_rejects_invalid_payloads() {
+    fn aud3_round_trips_and_rejects_invalid_payloads() {
+        for state in [AudioSidecar::Unavailable, AudioSidecar::Silent] {
+            let blob = state.encode();
+            assert_eq!(AudioSidecar::decode(&blob), Some(state));
+            assert!(AudioFingerprint::decode(&blob).is_none());
+        }
+        assert_eq!(AudioSidecar::decode(b"AUD3Sx"), None);
+        assert_eq!(AudioSidecar::decode(b"AUD2"), None);
         let fp = fingerprint(vec![1, 2, 3]);
         assert_eq!(AudioFingerprint::decode(&fp.encode()), Some(fp));
         assert_eq!(AudioFingerprint::decode(b"AUD1"), None);
         let mut broken = fingerprint(vec![1, 2, 3]).encode();
-        broken[20] = 2;
+        broken[21] = 2;
         assert_eq!(AudioFingerprint::decode(&broken), None);
     }
 
