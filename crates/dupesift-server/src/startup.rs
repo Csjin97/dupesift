@@ -61,7 +61,12 @@ pub async fn wait_for_database(
         if state.shutdown.is_triggered() {
             return Ok(None);
         }
-        if let Some(pair) = run_startup_gate(db_path, state).await? {
+        let checked = {
+            // Not while a decision accepted meanwhile is still executing (see `settle_update`).
+            let _settled = state.settle_update().await;
+            run_startup_gate(db_path, state).await?
+        };
+        if let Some(pair) = checked {
             return Ok(Some(pair));
         }
         tokio::select! {

@@ -213,12 +213,21 @@ impl BootstrapState {
 
     /// `spawn_blocking`은 연결 종료로 취소되지 않는다. DB 잠금을 놓기 전에 끝까지 기다린다.
     pub async fn drain_update(&self) {
-        let _decision = self.decision_lock.lock().await;
+        drop(self.settle_update().await);
+    }
+
+    /// Waits for an accepted update to finish and returns the decision guard, so no new decision
+    /// is accepted while the holder reads the database and its sidecar. A startup gate run while
+    /// an update executes would see its `ApplyingUpdate` sidecar half way and archive it or hold
+    /// recovery, and the update would then never signal completion.
+    pub async fn settle_update(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        let decision = self.decision_lock.lock().await;
         if let Some(task) = self.execution.lock().await.take()
             && let Err(error) = task.await
         {
             tracing::error!(%error, "update execution task failed while draining");
         }
+        decision
     }
 
     pub async fn set_running(&self) {
