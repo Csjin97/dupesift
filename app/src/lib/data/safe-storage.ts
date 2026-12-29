@@ -41,3 +41,47 @@ export function safeStorageRemove(key: string): void {
 
   }
 }
+
+function resolveSessionStorage(): Storage | null {
+  try {
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      return window.sessionStorage;
+    }
+    if (typeof sessionStorage !== "undefined") {
+      return sessionStorage;
+    }
+  } catch {
+
+  }
+  return null;
+}
+
+export function safeSessionStorageGet(key: string): string | null {
+  const storage = resolveSessionStorage();
+  if (!storage) return null;
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function safeSessionStorageSet(key: string, value: string): void {
+  const storage = resolveSessionStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(key, value);
+  } catch {
+
+  }
+}
+
+export function safeSessionStorageRemove(key: string): void {
+  const storage = resolveSessionStorage();
+  if (!storage) return;
+  try {
+    storage.removeItem(key);
+  } catch {
+
+  }
+}

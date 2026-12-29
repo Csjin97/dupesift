@@ -14,7 +14,6 @@
     mode = $bindable(),
     policy,
     defaultPolicy,
-    recomputing = false,
     busy = false,
     conflicts = [],
     notice = "",
@@ -27,7 +26,6 @@
     mode: DeleteMode;
     policy?: BestCopyMode;
     defaultPolicy?: BestCopyMode;
-    recomputing?: boolean;
     busy?: boolean;
     conflicts?: CrossGroupConflict[];
     notice?: string;
@@ -48,6 +46,7 @@
   let excludeConflicts = $state(false);
   let manualExcludedIds = $state.raw<ReadonlySet<number>>(new Set());
   let wasOpen = false;
+  let prevMode: DeleteMode | null = null;
 
   $effect.pre(() => {
 
@@ -59,9 +58,14 @@
         previewOffset = 0;
         excludeConflicts = false;
         manualExcludedIds = new Set();
-      }
 
-      showDetails = mode === "permanent";
+        showDetails = mode === "permanent";
+      } else if (prevMode !== mode) {
+        showDetails = mode === "permanent";
+      }
+      prevMode = mode;
+    } else {
+      prevMode = null;
     }
     wasOpen = open;
   });
@@ -192,7 +196,7 @@
     canProceed && (needsModeAcknowledgement(mode) || deleteConflicts.length > 0),
   );
   const confirmDisabled = $derived(
-    busy || recomputing || !canProceed || (requiresAck && !acknowledged),
+    busy || !canProceed || (requiresAck && !acknowledged),
   );
 
   $effect.pre(() => {
@@ -249,7 +253,7 @@
               class="input"
               data-testid="bulk-policy-select"
               value={policy}
-              disabled={busy || recomputing}
+              disabled={busy}
               onchange={(e) => onpolicychange(e.currentTarget.value as BestCopyMode)}
             >
               {#each BEST_COPY_MODE_OPTIONS as opt (opt.value)}
@@ -263,12 +267,6 @@
       {#if policy && defaultPolicy && policy !== defaultPolicy}
         <p class="dlg__policy-hint" data-testid="bulk-policy-custom-hint">
           {t("bulk_dialog.policy_custom_hint", { defaultLabel: defaultPolicyLabel })}
-        </p>
-      {/if}
-
-      {#if recomputing}
-        <p class="dlg__progress" role="status" aria-live="polite">
-          {t("bulk_dialog.policy_recomputing")}
         </p>
       {/if}
 
@@ -415,7 +413,12 @@
             {/if}
           </div>
           {#if !excludeConflicts}
-            <ul>
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <ul
+              class="dlg__conflict-list"
+              tabindex="0"
+              aria-label={t("bulk_dialog.conflict_warn", { count: formatNumber(allDeleteConflicts.length) })}
+            >
               {#each allDeleteConflicts as conflict (conflict.fileId)}
                 <li translate="no">
                   {t("bulk_dialog.conflict_item", { name: fileName(conflict.path), groups: conflict.memberships.filter((m) => m.isBest).map((m) => m.groupId).join(", #") })}
@@ -457,7 +460,7 @@
           type="button"
           class="btn {mode === 'permanent' ? 'btn--danger' : 'btn--primary'}"
           disabled={confirmDisabled}
-          aria-busy={busy || recomputing}
+          aria-busy={busy}
           onclick={() => onconfirm(allExcludedClusterIds.size > 0 ? allExcludedClusterIds : undefined)}
         >
           {t("bulk_dialog.btn_confirm_groups", { label: confirmLabel, count: formatNumber(effectivePerCluster.length) })}
@@ -467,12 +470,16 @@
 
 <style>  .dlg__controls-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
     gap: var(--space-xs);
     align-items: end;
+    flex-shrink: 0;
   }
   .dlg__policy-hint {
     margin: 0;
+    flex-shrink: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     padding: 6px 10px;
     border-radius: var(--radius-md);
     background: var(--color-info-bg);
@@ -485,6 +492,7 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
+    flex-shrink: 0;
     gap: var(--space-xs);
   }
   .dlg__reclaim-actions {
@@ -505,6 +513,9 @@
   }
   .dlg__progress {
     margin: 0;
+    flex-shrink: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     color: var(--color-muted);
@@ -518,6 +529,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-shrink: 0;
     gap: var(--space-xs);
     flex-wrap: wrap;
   }
@@ -533,13 +545,22 @@
     color: var(--color-body);
   }
   .dlg__bulk-preview {
-    max-height: 240px;
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: min(240px, 40dvh);
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: var(--space-xxs);
     background: var(--color-canvas-soft);
     border: 1px solid var(--color-hairline);
     border-radius: var(--radius-lg);
+  }
+  .dlg__conflict-list {
+    margin: var(--space-xxs) 0 0;
+    padding-left: 1.25rem;
+    max-height: min(160px, 28dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
   .dlg__bulk-groups {
     list-style: none;
@@ -651,7 +672,7 @@
     padding: 4px var(--space-xs);
     font-size: var(--type-caption-size);
   }
-  @media (pointer: coarse) {
+  @media (pointer: coarse), (max-width: 720px) {
     .dlg__pager-btn,
     .dlg__exclude-btn,
     .dlg__group-toggle {

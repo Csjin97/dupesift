@@ -3,11 +3,19 @@ import { parseServerErrorResponse } from "./error-response";
 import { getAuthToken } from "./rpc";
 import {
   IpcValidationError,
+  validateBackupList,
   validateBootstrapState,
+  validateCancelRestoreResult,
   validateDbLocationResult,
+  validateRestorePreview,
+  validateRestoreRequestResult,
+  type WireBackupList,
   type WireBootstrapPhase,
   type WireBootstrapState,
+  type WireCancelRestoreResult,
   type WireDbLocationResult,
+  type WireRestorePreview,
+  type WireRestoreRequestResult,
 } from "./validate";
 
 export type DbLocationResult = WireDbLocationResult;
@@ -58,6 +66,89 @@ export async function dbLocationRequest(
     throw new BootstrapError(response.status, parsed.message, parsed.code, parsed.params);
   }
   return parseBootstrapJson(response, validateDbLocationResult, `bootstrap/db-location/${action}`);
+}
+
+export async function backupsListRequest(
+  signal: AbortSignal,
+  token = getAuthToken(),
+): Promise<WireBackupList> {
+  const response = await fetch("/api/bootstrap/backups", {
+    method: "GET",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      "X-dupesift-Request": "1",
+    },
+    signal,
+  });
+  if (!response.ok) {
+    const parsed = await parseServerErrorResponse(response);
+    throw new BootstrapError(response.status, parsed.message, parsed.code, parsed.params);
+  }
+  return parseBootstrapJson(response, validateBackupList, "bootstrap/backups");
+}
+
+export async function backupPreviewRequest(
+  name: string,
+  signal: AbortSignal,
+  token = getAuthToken(),
+): Promise<WireRestorePreview> {
+  const response = await fetch("/api/bootstrap/backups/preview", {
+    method: "POST",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      "Content-Type": "application/json",
+      "X-dupesift-Request": "1",
+    },
+    body: JSON.stringify({ name }),
+    signal,
+  });
+  if (!response.ok) {
+    const parsed = await parseServerErrorResponse(response);
+    throw new BootstrapError(response.status, parsed.message, parsed.code, parsed.params);
+  }
+  return parseBootstrapJson(response, validateRestorePreview, "bootstrap/backups/preview");
+}
+
+export async function backupRestoreRequest(
+  name: string,
+  acceptLostUndo: boolean,
+  signal: AbortSignal,
+  token = getAuthToken(),
+): Promise<WireRestoreRequestResult> {
+  const response = await fetch("/api/bootstrap/backups/restore", {
+    method: "POST",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      "Content-Type": "application/json",
+      "X-dupesift-Request": "1",
+    },
+    body: JSON.stringify({ name, accept_lost_undo: acceptLostUndo }),
+    signal,
+  });
+  if (!response.ok) {
+    const parsed = await parseServerErrorResponse(response);
+    throw new BootstrapError(response.status, parsed.message, parsed.code, parsed.params);
+  }
+  return parseBootstrapJson(response, validateRestoreRequestResult, "bootstrap/backups/restore");
+}
+
+export async function backupCancelRestoreRequest(
+  signal: AbortSignal,
+  token = getAuthToken(),
+): Promise<WireCancelRestoreResult> {
+  const response = await fetch("/api/bootstrap/backups/cancel", {
+    method: "POST",
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      "X-dupesift-Request": "1",
+    },
+    signal,
+  });
+  if (!response.ok) {
+    const parsed = await parseServerErrorResponse(response);
+    throw new BootstrapError(response.status, parsed.message, parsed.code, parsed.params);
+  }
+  return parseBootstrapJson(response, validateCancelRestoreResult, "bootstrap/backups/cancel");
 }
 
 async function parseBootstrapJson<T>(

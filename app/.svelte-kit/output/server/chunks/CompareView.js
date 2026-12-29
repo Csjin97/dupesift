@@ -1,15 +1,13 @@
 import { a as ensure_array_like, f as attr, g as escape_html, h as run, i as derived, l as stringify, n as attr_style, r as bind_props, s as props_id, t as attr_class } from "./server2.js";
-import { t as ModalDialog } from "./ModalDialog.js";
+import { C as parentDir, E as splitFileName, S as formatResolution, T as shortParentDir, _ as fileName, b as formatBytes, g as normalizeError, o as t, r as formatNumber, v as formatBitrate, x as formatDuration } from "./i18n.js";
+import { C as Icon, T as delayedFlag, U as rejectMessage, w as ModalDialog } from "./progress.js";
 import { t as DeleteModeSelect } from "./DeleteModeSelect.js";
-import { C as splitFileName, S as shortParentDir, _ as formatBytes, b as parentDir, h as formatBitrate, m as fileName, o as t, p as normalizeError, r as formatNumber, v as formatDuration, y as formatResolution } from "./i18n.js";
 import { S as resolveAllModeBestIds, a as defaultClusterSelection, c as deleteModeConfirmLabel, g as memberTrustLevels, n as assessDeletion, o as defaultSelection, s as deleteModeActionLabel, t as assessClusterDeletion, x as membersByQuality } from "./safe-delete.js";
-import { w as Icon, z as rejectMessage } from "./progress.js";
 import { a as differingSpecs, i as describeRelation, n as introOutroVisibilityStore, o as keepReason, r as computeSpecDiff, s as TrustBadge, t as IntroOutroToggleBar } from "./IntroOutroToggleBar.js";
-import { r as Thumbnail } from "./delete-execution.js";
+import { i as Thumbnail } from "./delete-execution.js";
 import "./index-server.js";
 import { t as createCopyFeedback } from "./copyFeedback.svelte.js";
 import { n as BEST_COPY_MODE_OPTIONS, t as settingsStore } from "./settingsStore.svelte.js";
-import { t as delayedFlag } from "./delayed-flag.svelte.js";
 // src/lib/components/DeleteDialog.svelte
 function DeleteDialog($$renderer, $$props) {
 	$$renderer.component(($$renderer) => {
@@ -230,7 +228,7 @@ function OverlapTimeline($$renderer, $$props) {
 				total: sortedRows().length
 			}))}</span> <button class="btn btn--outline" type="button"${attr("disabled", offset + pageRows().length >= sortedRows().length, true)}>${escape_html(t("timeline.next"))}</button></div>`);
 			else $$renderer.push("<!--[-1-->");
-			$$renderer.push(`<!--]--> <div class="timeline__lanes svelte-1eblzmg"${attr_style(`height: ${stringify(Math.max(1, lanes()) * LANE_HEIGHT)}px`)}><!--[-->`);
+			$$renderer.push(`<!--]--> <div class="timeline__lanes-scroll svelte-1eblzmg"${attr("role", Math.max(1, lanes()) * LANE_HEIGHT > 240 ? "region" : void 0)}${attr("aria-label", Math.max(1, lanes()) * LANE_HEIGHT > 240 ? headingLabel : void 0)}${attr("tabindex", Math.max(1, lanes()) * LANE_HEIGHT > 240 ? 0 : void 0)}><div class="timeline__lanes svelte-1eblzmg"${attr_style(`height: ${stringify(Math.max(1, lanes()) * LANE_HEIGHT)}px`)}><!--[-->`);
 			const each_array = ensure_array_like(ticks());
 			for (let $$index = 0, $$length = each_array.length; $$index < $$length; $$index++) {
 				let tick = each_array[$$index];
@@ -245,7 +243,7 @@ function OverlapTimeline($$renderer, $$props) {
 					"timeline__bar--active": selectedClipId === seg.clipFileId
 				})} data-testid="overlap-bar"${attr_style(` left: ${stringify(seg.startFraction * 100)}%; width: ${stringify(Math.max(.6, (seg.endFraction - seg.startFraction) * 100))}%; top: ${stringify(seg.lane * LANE_HEIGHT)}px; opacity: ${stringify(.4 + seg.coverage * .6)}; `)}${attr("title", `${formatClipLabel(seg.clipFileId)} · ${formatDuration(seg.startMs)}–${formatDuration(seg.endMs)} · ${t("timeline.match_rate", { percent: Math.round(seg.coverage * 100) })}${seg.introOutro ? t("timeline.intro_outro_suspect_suffix") : ""}`)}></div>`);
 			}
-			$$renderer.push(`<!--]--></div> <div class="timeline__ruler svelte-1eblzmg"><!--[-->`);
+			$$renderer.push(`<!--]--></div></div> <div class="timeline__ruler svelte-1eblzmg"><!--[-->`);
 			const each_array_2 = ensure_array_like(ticks());
 			for (let $$index_2 = 0, $$length = each_array_2.length; $$index_2 < $$length; $$index_2++) {
 				let tick = each_array_2[$$index_2];
@@ -260,7 +258,7 @@ function OverlapTimeline($$renderer, $$props) {
 					else $$renderer.push("<!--[-1-->");
 					$$renderer.push(`<!--]--> <span class="timeline__list-coverage svelte-1eblzmg">${escape_html(t("timeline.match_rate", { percent: Math.round(coverageFraction(seg) * 100) }))}</span>`);
 				}
-				$$renderer.push(`<ul class="timeline__list svelte-1eblzmg"${attr("aria-label", t("timeline.overlaps_list_aria"))}><!--[-->`);
+				$$renderer.push(`<ul class="timeline__list svelte-1eblzmg"${attr("aria-label", t("timeline.overlaps_list_aria"))}${attr("tabindex", !onselectclip && pageRows().length > 6 ? 0 : void 0)}><!--[-->`);
 				const each_array_3 = ensure_array_like(pageRows());
 				for (let i = 0, $$length = each_array_3.length; i < $$length; i++) {
 					let seg = each_array_3[i];
@@ -451,6 +449,8 @@ function CompareView($$renderer, $$props) {
 		const isPossibleOnly = derived(() => group.trust === "POSSIBLE" && (!cluster || cluster.members.every((member) => member.trust === "POSSIBLE")));
 		const memberPaths = derived(() => group.members.map((m) => m.path));
 		const evidenceLoading = delayedFlag(() => evidencePending);
+		const displayLeftSide = derived(() => void 0);
+		const displayRightSide = derived(() => void 0);
 		function sceneTime(timestampMs) {
 			return formatDuration(timestampMs, "milliseconds");
 		}
@@ -540,10 +540,13 @@ function CompareView($$renderer, $$props) {
 				collapseAt: 428
 			});
 			$$renderer.push(`<!----> `);
-			if (selectedGrade()) $$renderer.push(`<!--[0--><span class="badge badge--learned">${escape_html(selectedGrade() === "NEEDS_REVIEW" ? t("relation.grade_review") : t("relation.grade_confirmed"))}</span>`);
-			else $$renderer.push("<!--[-1-->");
+			if (selectedGrade()) {
+				$$renderer.push("<!--[0-->");
+				const gradeLabel = selectedGrade() === "NEEDS_REVIEW" ? t("relation.grade_review") : t("relation.grade_confirmed");
+				$$renderer.push(`<span class="badge badge--learned"${attr("title", gradeLabel)}>${escape_html(gradeLabel)}</span>`);
+			} else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--> `);
-			if (group.origin === "learned") $$renderer.push(`<!--[0--><span class="badge badge--learned" data-testid="evidence-learned-badge">${escape_html(t("relation.found_by_precise_scan"))}</span>`);
+			if (group.origin === "learned") $$renderer.push(`<!--[0--><span class="badge badge--learned" data-testid="evidence-learned-badge"${attr("title", t("relation.found_by_precise_scan"))}>${escape_html(t("relation.found_by_precise_scan"))}</span>`);
 			else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--> <h2 class="compare__title svelte-17zgfxi">${escape_html(t("compare.group_heading", { groupId: group.groupId }))}</h2> <span class="compare__count svelte-17zgfxi">${escape_html(t("compare.copies_count", { count: group.members.length }))}</span></div> <div class="compare__head-actions svelte-17zgfxi">`);
 			if (canFilterDiffOnly()) $$renderer.push(`<!--[0--><button${attr_class("btn btn--outline compare__diff-toggle svelte-17zgfxi", void 0, { "compare__diff-toggle--active": diffOnly })} type="button"${attr("aria-pressed", diffOnly)} data-testid="compare-diff-toggle">${escape_html(t("compare.diff_only"))}</button>`);
@@ -626,14 +629,18 @@ function CompareView($$renderer, $$props) {
 					$$renderer.push(`<!--[0--><button class="btn btn--ghost evidence__retry svelte-17zgfxi" type="button"${attr("disabled", evidencePending, true)}${attr("aria-busy", evidencePending)}>${escape_html(t("app_shell.retry"))}</button>`);
 					$$renderer.push(`<!--]--></div> `);
 					$$renderer.push("<!--[-1-->");
+					$$renderer.push(`<!--]--> `);
+					$$renderer.push("<!--[-1-->");
+					$$renderer.push(`<!--]--> `);
+					$$renderer.push("<!--[-1-->");
 					$$renderer.push(`<!--]--> <div class="evidence__frames svelte-17zgfxi"><!--[-->`);
 					const each_array_2 = ensure_array_like([{
 						member: evidenceLeftMember(),
-						side: void 0,
+						side: displayLeftSide(),
 						name: "left"
 					}, {
 						member: comparisonMember(),
-						side: void 0,
+						side: displayRightSide(),
 						name: "right"
 					}]);
 					for (let $$index_2 = 0, $$length = each_array_2.length; $$index_2 < $$length; $$index_2++) {
@@ -643,7 +650,7 @@ function CompareView($$renderer, $$props) {
 						Thumbnail($$renderer, {
 							src: item.side ? null : item.member.thumbnailUrl,
 							fileId: item.member.fileId,
-							revision: item.side?.thumbnailRevision ?? item.member.thumbnailRevision,
+							revision: item.side ? item.side.thumbnailRevision : item.member.thumbnailRevision,
 							timestampMs: item.side?.timestampMs,
 							resolveThumbnailUrl,
 							fetchThumbnail,
@@ -761,13 +768,13 @@ function CompareView($$renderer, $$props) {
 				$$renderer.push(`<!--]--></dd></div> <div${attr_class("svelte-17zgfxi", void 0, {
 					"diff": diffs().has("size"),
 					"member__spec--hidden": hideSameSpecs() && !diffs().has("size")
-				})}><dt class="svelte-17zgfxi">${escape_html(t("compare.spec_size"))}</dt> <dd class="num-unit svelte-17zgfxi">${escape_html(formatBytes(member.sizeBytes))} `);
+				})}><dt class="svelte-17zgfxi">${escape_html(t("compare.spec_size"))}</dt> <dd class="svelte-17zgfxi"><span class="num-unit">${escape_html(formatBytes(member.sizeBytes))}</span> `);
 				if (specDiff && !specDiff.isBest && specDiff.sizeDiffText !== t("common.same")) $$renderer.push(`<!--[0--><span class="spec-delta svelte-17zgfxi" data-testid="diff-size">(${escape_html(specDiff.sizeDiffText)})</span>`);
 				else $$renderer.push("<!--[-1-->");
 				$$renderer.push(`<!--]--></dd></div> <div${attr_class("svelte-17zgfxi", void 0, {
 					"diff": diffs().has("bitrate"),
 					"member__spec--hidden": hideSameSpecs() && !diffs().has("bitrate")
-				})}><dt class="svelte-17zgfxi">${escape_html(t("compare.spec_bitrate"))}</dt> <dd class="num-unit svelte-17zgfxi">${escape_html(formatBitrate(member.bitrateBps))} `);
+				})}><dt class="svelte-17zgfxi">${escape_html(t("compare.spec_bitrate"))}</dt> <dd class="svelte-17zgfxi"><span class="num-unit">${escape_html(formatBitrate(member.bitrateBps))}</span> `);
 				if (specDiff && !specDiff.isBest && specDiff.bitrateDiffText !== t("common.same")) $$renderer.push(`<!--[0--><span class="spec-delta svelte-17zgfxi" data-testid="diff-bitrate">(${escape_html(specDiff.bitrateDiffText)})</span>`);
 				else $$renderer.push("<!--[-1-->");
 				$$renderer.push(`<!--]--></dd></div> <div${attr_class("svelte-17zgfxi", void 0, {
@@ -802,7 +809,7 @@ function CompareView($$renderer, $$props) {
 			$$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--> <div class="compare__summary svelte-17zgfxi">`);
 			if (assessment().plan) {
-				$$renderer.push(`<!--[0--><span>${escape_html(t("compare.summary_selected", { count: assessment().plan.toDelete.length }))} `);
+				$$renderer.push(`<!--[0--><span class="svelte-17zgfxi">${escape_html(t("compare.summary_selected", { count: assessment().plan.toDelete.length }))} `);
 				if (mode === "permanent") $$renderer.push(`<!--[0-->${escape_html(t("compare.summary_permanent_reclaim", { size: formatBytes(assessment().plan.reclaimedBytes) }))}`);
 				else $$renderer.push(`<!--[-1-->${escape_html(t("compare.summary_trash_reclaim", { size: formatBytes(assessment().plan.reclaimedBytes) }))} <span class="compare__hint svelte-17zgfxi">${escape_html(t("compare.trash_hint"))}</span>`);
 				$$renderer.push(`<!--]--></span>`);
@@ -818,12 +825,12 @@ function CompareView($$renderer, $$props) {
 				$$renderer.push("<!--[0-->");
 				const leftFrame = {
 					member: evidenceLeftMember(),
-					side: void 0,
+					side: displayLeftSide(),
 					name: "left"
 				};
 				const rightFrame = {
 					member: comparisonMember(),
-					side: void 0,
+					side: displayRightSide(),
 					name: "right"
 				};
 				const visibleLightboxFrames = lightboxView === "side-by-side" ? [leftFrame, rightFrame] : [lightboxSide === "left" ? leftFrame : rightFrame];
@@ -852,7 +859,7 @@ function CompareView($$renderer, $$props) {
 							Thumbnail($$renderer, {
 								src: item.side ? null : item.member.thumbnailUrl,
 								fileId: item.member.fileId,
-								revision: item.side?.thumbnailRevision ?? item.member.thumbnailRevision,
+								revision: item.side ? item.side.thumbnailRevision : item.member.thumbnailRevision,
 								timestampMs: item.side?.timestampMs,
 								resolveThumbnailUrl,
 								fetchThumbnail,

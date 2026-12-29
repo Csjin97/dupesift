@@ -748,9 +748,8 @@ pub(crate) fn verify_alignment_with(
         let center = ms_to_i64(clip_scene.timestamp_ms) + offset;
         let lo = center - MATCH_TOLERANCE_MS;
         let hi = center + MATCH_TOLERANCE_MS;
-        while src_ptr < scenes.len() && ms_to_i64(scenes[src_ptr].timestamp_ms) < lo {
-            src_ptr += 1;
-        }
+
+        src_ptr += scenes[src_ptr..].partition_point(|s| ms_to_i64(s.timestamp_ms) < lo);
         let mut probe = src_ptr;
         missed += 1;
         while probe < scenes.len() && ms_to_i64(scenes[probe].timestamp_ms) <= hi {
@@ -934,9 +933,18 @@ pub(crate) fn accept_pair_on_grid(
         if solid.len() < 2 {
             return solid.iter().map(|a| a.clip_dense_ms).sum();
         }
-        let mut union: Vec<usize> = solid_offsets.iter().flat_map(|&o| matched(o)).collect();
-        union.sort_unstable();
-        union.dedup();
+
+        let mut seen = vec![false; clip.len()];
+        for &offset in &solid_offsets {
+            for i in matched(offset) {
+                seen[i] = true;
+            }
+        }
+        let union: Vec<_> = seen
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, hit)| hit.then_some(i))
+            .collect();
         dense_over_matches(clip, &union, params.max_missed_scenes)
     })?;
 

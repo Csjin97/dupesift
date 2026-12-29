@@ -16,7 +16,7 @@ pub const OPENING_BOUNDARY_SLACK_SAMPLES: usize = 2;
 
 const OPENING_MAX_HITS: usize = 64;
 
-pub const OPENING_LAYOUT: &str = "open3-80-65-edge2-short4x4-span16-v4";
+pub const OPENING_LAYOUT: &str = "open3-80-65-edge2-short4x4-span16-v5";
 const SHORT_SAMPLES: usize = 4;
 const SHORT_FAMILIES: usize = 4;
 
@@ -84,6 +84,10 @@ pub fn is_shared_opening(
 #[must_use]
 pub fn opening_anchor(clip: &LearnedSequence, first: usize, last: usize) -> Option<OpeningAnchor> {
     if last < first || last - first + 1 < WINDOW_SAMPLES || last >= clip.len() {
+        return None;
+    }
+
+    if last + 1 == clip.len() && clip.static_leader_len() == Some(first) {
         return None;
     }
 

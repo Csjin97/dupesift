@@ -1,5 +1,5 @@
 import { f as attr, g as escape_html, i as derived, l as stringify, t as attr_class } from "./server2.js";
-import { E as trustShortLabel, T as trustLabel, g as formatByteMagnitude, m as fileName, o as t, r as formatNumber, v as formatDuration, w as trustClass } from "./i18n.js";
+import { D as trustClass, O as trustLabel, _ as fileName, k as trustShortLabel, o as t, r as formatNumber, x as formatDuration, y as formatByteMagnitude } from "./i18n.js";
 import { b as shouldShowIntroOutroBar } from "./safe-delete.js";
 // src/lib/components/TrustBadge.svelte
 function TrustBadge($$renderer, $$props) {
@@ -10,8 +10,8 @@ function TrustBadge($$renderer, $$props) {
 		if (derived(() => collapseAt !== void 0 && short() !== full())()) $$renderer.push(`<!--[0--><span${attr_class(`badge badge--${stringify(trustClass(trust))}`, "svelte-115hvdj", {
 			"badge--at470": collapseAt === 470,
 			"badge--at428": collapseAt === 428
-		})}><span class="badge__full svelte-115hvdj">${escape_html(full())}</span> <span class="badge__short svelte-115hvdj">${escape_html(short())}</span></span>`);
-		else $$renderer.push(`<!--[-1--><span${attr_class(`badge badge--${stringify(trustClass(trust))}`, "svelte-115hvdj")}>${escape_html(full())}</span>`);
+		})}${attr("title", full())}><span class="badge__full svelte-115hvdj">${escape_html(full())}</span> <span class="badge__short svelte-115hvdj">${escape_html(short())}</span></span>`);
+		else $$renderer.push(`<!--[-1--><span${attr_class(`badge badge--${stringify(trustClass(trust))}`, "svelte-115hvdj")}${attr("title", full())}>${escape_html(full())}</span>`);
 		$$renderer.push(`<!--]-->`);
 	});
 }

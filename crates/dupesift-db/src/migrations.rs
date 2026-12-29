@@ -31,6 +31,26 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "redownload_dismissals",
         sql: include_str!("schema/v004.sql"),
     },
+    Migration {
+        version: 5,
+        name: "clear_legacy_audio",
+        sql: include_str!("schema/v005.sql"),
+    },
+    Migration {
+        version: 6,
+        name: "delete_disposed_at",
+        sql: include_str!("schema/v006.sql"),
+    },
+    Migration {
+        version: 7,
+        name: "reset_audio_for_aud3",
+        sql: include_str!("schema/v007.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "review_decision_recheck",
+        sql: include_str!("schema/v008.sql"),
+    },
 ];
 
 pub const LATEST_VERSION: u32 = latest_version_const();

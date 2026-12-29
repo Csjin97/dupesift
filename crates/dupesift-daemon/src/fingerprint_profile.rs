@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn older_formats_require_explicit_rebuild_from_marker_refs_or_blob() {
-        for prev in [1u8, 2u8, 3u8, 4u8, 5u8] {
+        for prev in 1..FORMAT_VERSION {
             let prev_str = prev.to_string();
             let db = dupesift_db::open_in_memory().unwrap();
             SystemMetadataRepo::new(db.conn())

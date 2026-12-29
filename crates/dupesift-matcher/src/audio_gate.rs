@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
 
 use dupesift_core::Result;
 use dupesift_core::types::FileId;
@@ -6,10 +7,10 @@ use dupesift_db::Database;
 use dupesift_db::repo::{FingerprintSignalsRepo, FingerprintsRepo};
 use dupesift_fingerprint::format::decode_tier2_with_views;
 
-use crate::audio::{AudioFingerprint, HOP_SAMPLES, SAMPLE_RATE, route_candidates};
+use crate::audio::{AudioFingerprint, AudioSidecar, HOP_SAMPLES, SAMPLE_RATE, route_candidates};
 use crate::learned_verify::LearnedSequence;
 
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 17;
 
 mod silent_panel;
 pub use silent_panel::SilentPanels;
@@ -88,7 +89,7 @@ fn discordant_timeline(a: Option<&AudioFingerprint>, b: Option<&AudioFingerprint
         return false;
     };
     has_usable_audio_pair(Some(a), Some(b))
-        && matches!(eval_shift(a, b, 0), ShiftOutcome::NotConfirmed { compared } if compared >= MIN_WORDS)
+        && matches!(eval_shift(a, b, 0), ShiftOutcome::NotConfirmed { compared, .. } if compared >= MIN_WORDS)
 }
 
 #[must_use]
@@ -115,28 +116,28 @@ pub fn edit_audio(a: Option<&AudioFingerprint>, b: Option<&AudioFingerprint>) ->
     }
 }
 
-const PHASH_MAX_OFFMIN: f64 = VOTE_DISTANCE as f64;
+pub(crate) const PHASH_MAX_OFFMIN: f64 = VOTE_DISTANCE as f64;
 
-const LEARNED_MIN_OFFMAX: f32 = 0.70;
+pub(crate) const LEARNED_MIN_OFFMAX: f32 = 0.70;
 
-const MIN_WHOLE_SIM: f64 = 0.75;
+pub(crate) const MIN_WHOLE_SIM: f64 = 0.75;
 
-const MIN_WIN40_SIM: f64 = 0.80;
+pub(crate) const MIN_WIN40_SIM: f64 = 0.80;
 
-const MIN_WORDS: usize = 24;
+pub(crate) const MIN_WORDS: usize = 24;
 
-const OFF_MARGIN_MS: i64 = 10_000;
-const SHORT_OFF_MARGIN_MS: i64 = 5_000;
-const LEARNED_OFF_MARGIN_S: isize = 10;
-const VOTE_DISTANCE: u32 = 10;
-const MIN_OFF_SCENES: usize = 3;
-const WIN40_WORDS: usize = 40;
+pub(crate) const OFF_MARGIN_MS: i64 = 10_000;
+pub(crate) const SHORT_OFF_MARGIN_MS: i64 = 5_000;
+pub(crate) const LEARNED_OFF_MARGIN_S: isize = 10;
+pub(crate) const VOTE_DISTANCE: u32 = 10;
+pub(crate) const MIN_OFF_SCENES: usize = 3;
+pub(crate) const WIN40_WORDS: usize = 40;
 
-const MAX_EXHAUSTIVE_WORD_PAIRS: usize = 10_000_000;
+pub(crate) const MAX_EXHAUSTIVE_WORD_PAIRS: usize = 10_000_000;
 
-const LONG_FILE_HALF_WINDOW: i64 = 240;
+pub(crate) const LONG_FILE_HALF_WINDOW: i64 = 240;
 
-fn has_min_valid_audio(fp: &AudioFingerprint) -> bool {
+pub(crate) fn has_min_valid_audio(fp: &AudioFingerprint) -> bool {
     let mut count = 0usize;
     for &valid in &fp.valid {
         if valid {
@@ -379,9 +380,13 @@ impl PhashGateDecisionCache {
             );
         }
         for (file_id, state) in states {
-            if self.audio_states.get(&file_id) != Some(&state) {
+
+            if self
+                .audio_states
+                .insert(file_id, state)
+                .is_some_and(|old| old != state)
+            {
                 self.invalidate_file(file_id);
-                self.audio_states.insert(file_id, state);
             }
         }
         Ok(())
@@ -407,30 +412,29 @@ pub(crate) fn load_gate_inputs(
     }
     let mut audio = HashMap::new();
     let mut silent = Vec::new();
-    let mut untracked = Vec::new();
+    let mut short_candidates = Vec::new();
     for sig in FingerprintSignalsRepo::new(db.conn()).get_by_ids(ids)? {
-        if sig.audio_fingerprint.is_none() {
-            untracked.push(sig.file_id);
-        }
-        if let Some(fp) = sig
+        match sig
             .audio_fingerprint
             .as_deref()
-            .and_then(AudioFingerprint::decode)
+            .and_then(AudioSidecar::decode)
         {
-            if fp.words.is_empty() {
-                silent.push(sig.file_id);
-            } else if has_min_valid_audio(&fp) {
+            Some(AudioSidecar::Silent) => silent.push(sig.file_id),
+            Some(AudioSidecar::Analyzed(fp)) if has_min_valid_audio(&fp) => {
                 audio.insert(sig.file_id, fp);
             }
+            Some(AudioSidecar::Unavailable) => short_candidates.push(sig.file_id),
+            Some(AudioSidecar::Analyzed(_)) | None => {}
         }
     }
-    untracked.extend_from_slice(&silent);
-    if !include_silent && audio.len() < 2 && untracked.len() < 2 {
+
+    short_candidates.extend_from_slice(&silent);
+    if !include_silent && audio.len() < 2 && short_candidates.len() < 2 {
         return Ok(None);
     }
     silent.sort_unstable();
     let mut panels = SilentPanels::load(db, &silent)?;
-    panels.load_short(db, &untracked)?;
+    panels.load_short(db, &short_candidates)?;
     let mut audio_ids: Vec<FileId> = if include_silent {
         ids.to_vec()
     } else {
@@ -582,6 +586,7 @@ pub fn rejects_learned_alignment(
     alignment: &crate::partial::ClipAlignment,
     audio_clip: Option<&AudioFingerprint>,
     audio_source: Option<&AudioFingerprint>,
+    both_silent: bool,
 ) -> bool {
     rejects_learned(
         clip,
@@ -589,9 +594,7 @@ pub fn rejects_learned_alignment(
         alignment.source_offset,
         audio_clip,
         audio_source,
-    ) || (audio_clip.is_some_and(|fp| fp.words.is_empty())
-        && audio_source.is_some_and(|fp| fp.words.is_empty())
-        && rejects_silent_montage(clip, source, alignment))
+    ) || (both_silent && rejects_silent_montage(clip, source, alignment))
 }
 
 #[inline]
@@ -604,7 +607,7 @@ fn hd(x: u64, y: u64) -> u32 {
 }
 
 #[inline]
-fn views_dist(a: &ViewScene, b: &ViewScene) -> u32 {
+pub(crate) fn views_dist(a: &ViewScene, b: &ViewScene) -> u32 {
     let mut d = hd(a.views[0], b.views[0]);
     for k in 1..6 {
         d = d
@@ -615,7 +618,7 @@ fn views_dist(a: &ViewScene, b: &ViewScene) -> u32 {
 }
 
 #[allow(clippy::cast_precision_loss)]
-fn median_u32(v: &mut [u32]) -> f64 {
+pub(crate) fn median_u32(v: &mut [u32]) -> f64 {
     v.sort_unstable();
     let n = v.len();
     if n % 2 == 1 {
@@ -625,7 +628,7 @@ fn median_u32(v: &mut [u32]) -> f64 {
     }
 }
 
-fn median_f32(v: &mut [f32]) -> f32 {
+pub(crate) fn median_f32(v: &mut [f32]) -> f32 {
     v.sort_unstable_by(f32::total_cmp);
     let n = v.len();
     if n % 2 == 1 {
@@ -635,26 +638,98 @@ fn median_f32(v: &mut [f32]) -> f32 {
     }
 }
 
-fn views_offmin_at(clip: &[ViewScene], source: &[ViewScene], offset_ms: i64) -> Option<f64> {
-    if clip.len() < MIN_OFF_SCENES {
-        return None;
+pub(crate) fn stride_for_pair_cap(
+    left_len: usize,
+    right_len: usize,
+    max_pairs: usize,
+) -> (usize, usize) {
+    let cap = max_pairs.max(1);
+    if left_len == 0 || right_len == 0 || left_len.saturating_mul(right_len) <= cap {
+        return (1, 1);
     }
-
-    offmin_with_margin(clip, source, offset_ms, OFF_MARGIN_MS)
-        .or_else(|| offmin_with_margin(clip, source, offset_ms, SHORT_OFF_MARGIN_MS))
+    let mut step_l = 1usize;
+    let mut step_r = 1usize;
+    while left_len
+        .div_ceil(step_l)
+        .saturating_mul(right_len.div_ceil(step_r))
+        > cap
+    {
+        if left_len.div_ceil(step_l) >= right_len.div_ceil(step_r) {
+            step_l += 1;
+        } else {
+            step_r += 1;
+        }
+    }
+    (step_l, step_r)
 }
 
-fn offmin_with_margin(
+fn views_offmin_at(clip: &[ViewScene], source: &[ViewScene], offset_ms: i64) -> Option<f64> {
+    views_offmin_at_impl(clip, source, offset_ms, (1, 1), None)
+        .ok()
+        .flatten()
+}
+
+pub(crate) fn views_offmin_at_cancellable(
+    clip: &[ViewScene],
+    source: &[ViewScene],
+    offset_ms: i64,
+    max_pairs: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<f64>> {
+    let strides = stride_for_pair_cap(clip.len(), source.len(), max_pairs);
+    views_offmin_at_impl(clip, source, offset_ms, strides, Some(cancel))
+}
+
+fn views_offmin_at_impl(
+    clip: &[ViewScene],
+    source: &[ViewScene],
+    offset_ms: i64,
+    strides: (usize, usize),
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<f64>> {
+    if clip.len() < MIN_OFF_SCENES {
+        return Ok(None);
+    }
+
+    if let Some(v) =
+        offmin_with_margin_impl(clip, source, offset_ms, OFF_MARGIN_MS, strides, cancel)?
+    {
+        return Ok(Some(v));
+    }
+    offmin_with_margin_impl(
+        clip,
+        source,
+        offset_ms,
+        SHORT_OFF_MARGIN_MS,
+        strides,
+        cancel,
+    )
+}
+
+fn offmin_with_margin_impl(
     clip: &[ViewScene],
     source: &[ViewScene],
     offset_ms: i64,
     margin_ms: i64,
-) -> Option<f64> {
-    let mut offs = Vec::with_capacity(clip.len());
-    for sc in clip {
+    (step_c, step_s): (usize, usize),
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<f64>> {
+    let mut offs = Vec::with_capacity(clip.len().div_ceil(step_c));
+    for (row, sc) in clip.iter().step_by(step_c).enumerate() {
+        if row % 16 == 0
+            && let Some(flag) = cancel
+        {
+            crate::check_evidence_cancel(flag)?;
+        }
         let mut off = u32::MAX;
-        for ss in source {
-            if (ss.timestamp_ms - sc.timestamp_ms - offset_ms).abs() > margin_ms {
+        for ss in source.iter().step_by(step_s) {
+            if (ss
+                .timestamp_ms
+                .saturating_sub(sc.timestamp_ms)
+                .saturating_sub(offset_ms))
+            .abs()
+                > margin_ms
+            {
                 off = off.min(views_dist(sc, ss));
             }
         }
@@ -663,22 +738,54 @@ fn offmin_with_margin(
         }
     }
     if offs.len() < MIN_OFF_SCENES {
-        return None;
+        return Ok(None);
     }
-    Some(median_u32(&mut offs))
+    Ok(Some(median_u32(&mut offs)))
 }
 
 fn voted_offset_ms(clip: &[ViewScene], source: &[ViewScene]) -> Option<i64> {
+    voted_offset_ms_impl(clip, source, VOTE_DISTANCE, (1, 1), None)
+        .ok()
+        .flatten()
+}
+
+pub(crate) fn voted_offset_ms_cancellable(
+    clip: &[ViewScene],
+    source: &[ViewScene],
+    max_distance: u32,
+    max_pairs: usize,
+    cancel: &AtomicBool,
+) -> Result<Option<i64>> {
+    let strides = stride_for_pair_cap(clip.len(), source.len(), max_pairs);
+    voted_offset_ms_impl(clip, source, max_distance, strides, Some(cancel))
+}
+
+fn voted_offset_ms_impl(
+    clip: &[ViewScene],
+    source: &[ViewScene],
+    max_distance: u32,
+    (step_c, step_s): (usize, usize),
+    cancel: Option<&AtomicBool>,
+) -> Result<Option<i64>> {
     let mut votes: HashMap<i64, u32> = HashMap::new();
-    for sc in clip {
-        for ss in source {
-            if views_dist(sc, ss) <= VOTE_DISTANCE {
-                let bin = (ss.timestamp_ms - sc.timestamp_ms + 500).div_euclid(1_000);
+    for (row, sc) in clip.iter().step_by(step_c).enumerate() {
+        if row % 16 == 0
+            && let Some(flag) = cancel
+        {
+            crate::check_evidence_cancel(flag)?;
+        }
+        for ss in source.iter().step_by(step_s) {
+            if views_dist(sc, ss) <= max_distance {
+                let bin = (ss
+                    .timestamp_ms
+                    .saturating_sub(sc.timestamp_ms)
+                    .saturating_add(500))
+                .div_euclid(1_000);
                 *votes.entry(bin).or_default() += 1;
             }
         }
     }
-    votes
+    Ok(votes
         .keys()
         .map(|&k| {
             let s: u32 = (k - 1..=k + 1)
@@ -687,10 +794,10 @@ fn voted_offset_ms(clip: &[ViewScene], source: &[ViewScene]) -> Option<i64> {
             (s, -k.abs(), k)
         })
         .max()
-        .map(|(_, _, bin)| bin * 1_000)
+        .map(|(_, _, bin)| bin.saturating_mul(1_000)))
 }
 
-fn offset_ms_to_delta(offset_ms: i64) -> i64 {
+pub(crate) fn offset_ms_to_delta(offset_ms: i64) -> i64 {
     let num = i128::from(offset_ms) * i128::from(SAMPLE_RATE) / 1_000;
     let d = (num + i128::from(HOP_SAMPLES) / 2).div_euclid(i128::from(HOP_SAMPLES));
     i64::try_from(d).unwrap_or(0)
@@ -698,8 +805,20 @@ fn offset_ms_to_delta(offset_ms: i64) -> i64 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ShiftOutcome {
-    Confirmed,
-    NotConfirmed { compared: usize },
+    Confirmed {
+        similarity_x1000: u32,
+    },
+    NotConfirmed {
+        compared: usize,
+        best_sim_x1000: u32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AudioPairEval {
+    Confirmed { similarity_x1000: u32 },
+    Mismatch { similarity_x1000: u32 },
+    Unavailable,
 }
 
 #[allow(
@@ -788,8 +907,8 @@ fn no_shared_audio_window(a: &AudioFingerprint, b: &AudioFingerprint) -> bool {
     let mut adequate = false;
     for delta in 16 - na..=nb - 16 {
         match eval_window::<16>(a, b, delta, MIN_WHOLE_SIM) {
-            ShiftOutcome::Confirmed => return false,
-            ShiftOutcome::NotConfirmed { compared } => adequate |= compared >= MIN_WORDS,
+            ShiftOutcome::Confirmed { .. } => return false,
+            ShiftOutcome::NotConfirmed { compared, .. } => adequate |= compared >= MIN_WORDS,
         }
     }
     adequate
@@ -811,22 +930,35 @@ fn eval_window<const WIDTH: usize>(
     let i0 = 0_i64.max(-delta);
     let i1 = na.min(nb - delta);
     if i1 <= i0 {
-        return ShiftOutcome::NotConfirmed { compared: 0 };
+        return ShiftOutcome::NotConfirmed {
+            compared: 0,
+            best_sim_x1000: 0,
+        };
     }
     let Ok(i0_u) = usize::try_from(i0) else {
-        return ShiftOutcome::NotConfirmed { compared: 0 };
+        return ShiftOutcome::NotConfirmed {
+            compared: 0,
+            best_sim_x1000: 0,
+        };
     };
     let Ok(i1_u) = usize::try_from(i1) else {
-        return ShiftOutcome::NotConfirmed { compared: 0 };
+        return ShiftOutcome::NotConfirmed {
+            compared: 0,
+            best_sim_x1000: 0,
+        };
     };
     let Ok(j0_u) = usize::try_from(i0 + delta) else {
-        return ShiftOutcome::NotConfirmed { compared: 0 };
+        return ShiftOutcome::NotConfirmed {
+            compared: 0,
+            best_sim_x1000: 0,
+        };
     };
 
     let mut compared = 0usize;
     let mut equal_bits = 0u64;
     let mut ring = [0u8; WIDTH];
     let mut win_sum = 0u32;
+    let mut best_win_sum = 0u32;
     let threshold_bits = (threshold * (WIDTH as f64 * 32.0)).ceil() as u32;
 
     for offset in 0..(i1_u - i0_u) {
@@ -844,29 +976,53 @@ fn eval_window<const WIDTH: usize>(
         ring[slot] = eq;
         win_sum += u32::from(eq);
         compared += 1;
-        if compared >= WIDTH && win_sum >= threshold_bits {
-            return ShiftOutcome::Confirmed;
+        if compared >= WIDTH {
+            best_win_sum = best_win_sum.max(win_sum);
+            if win_sum >= threshold_bits {
+                let win_x1000 =
+                    u32::try_from(u64::from(win_sum) * 1_000 / (WIDTH as u64 * 32)).unwrap_or(1000);
+                return ShiftOutcome::Confirmed {
+                    similarity_x1000: win_x1000,
+                };
+            }
         }
     }
     if compared >= MIN_WORDS {
         let whole_sim = equal_bits as f64 / (compared as f64 * 32.0);
+        let whole_x1000 = u32::try_from(equal_bits * 1_000 / (compared as u64 * 32)).unwrap_or(0);
+        let win_x1000 =
+            u32::try_from(u64::from(best_win_sum) * 1_000 / (WIDTH as u64 * 32)).unwrap_or(0);
+        let best_sim_x1000 = whole_x1000.max(win_x1000);
         if whole_sim >= MIN_WHOLE_SIM {
-            return ShiftOutcome::Confirmed;
+            return ShiftOutcome::Confirmed {
+                similarity_x1000: best_sim_x1000,
+            };
         }
+        return ShiftOutcome::NotConfirmed {
+            compared,
+            best_sim_x1000,
+        };
     }
-    ShiftOutcome::NotConfirmed { compared }
+    ShiftOutcome::NotConfirmed {
+        compared,
+        best_sim_x1000: 0,
+    }
 }
 
-fn audio_rejects(
+pub(crate) fn evaluate_audio_pair(
     a: Option<&AudioFingerprint>,
     b: Option<&AudioFingerprint>,
     hint_offset_ms: Option<i64>,
-) -> bool {
+    cancel: Option<&AtomicBool>,
+) -> Result<AudioPairEval> {
+    if let Some(flag) = cancel {
+        crate::check_evidence_cancel(flag)?;
+    }
     let (Some(a), Some(b)) = (a, b) else {
-        return false;
+        return Ok(AudioPairEval::Unavailable);
     };
     if !has_min_valid_audio(a) || !has_min_valid_audio(b) {
-        return false;
+        return Ok(AudioPairEval::Unavailable);
     }
     let na = i64::try_from(a.words.len()).unwrap_or(i64::MAX);
     let nb = i64::try_from(b.words.len()).unwrap_or(i64::MAX);
@@ -874,19 +1030,26 @@ fn audio_rejects(
     let d_min = -(na - min_w);
     let d_max = nb - min_w;
     if d_min > d_max {
-        return false;
+        return Ok(AudioPairEval::Unavailable);
     }
 
     let mut max_compared = 0usize;
-    let mut probe = |delta: i64| -> bool {
+    let mut best_sim_x1000 = 0u32;
+    let mut probe = |delta: i64| -> Option<u32> {
         if delta < d_min || delta > d_max {
-            return false;
+            return None;
         }
         match eval_shift(a, b, delta) {
-            ShiftOutcome::Confirmed => true,
-            ShiftOutcome::NotConfirmed { compared } => {
+            ShiftOutcome::Confirmed { similarity_x1000 } => Some(similarity_x1000),
+            ShiftOutcome::NotConfirmed {
+                compared,
+                best_sim_x1000: sim,
+            } => {
                 max_compared = max_compared.max(compared);
-                false
+                if compared >= MIN_WORDS {
+                    best_sim_x1000 = best_sim_x1000.max(sim);
+                }
+                None
             }
         }
     };
@@ -894,19 +1057,30 @@ fn audio_rejects(
     if let Some(hint) = hint_offset_ms {
         let d0 = offset_ms_to_delta(hint);
         for s in -32..=32 {
-            if probe(d0 + s) {
-                return false;
+            if let Some(sim) = probe(d0 + s) {
+                return Ok(AudioPairEval::Confirmed {
+                    similarity_x1000: sim,
+                });
             }
         }
     }
-    if probe(0) {
-        return false;
+    if let Some(sim) = probe(0) {
+        return Ok(AudioPairEval::Confirmed {
+            similarity_x1000: sim,
+        });
     }
 
     if a.words.len().saturating_mul(b.words.len()) <= MAX_EXHAUSTIVE_WORD_PAIRS {
-        for delta in d_min..=d_max {
-            if probe(delta) {
-                return false;
+        for (idx, delta) in (d_min..=d_max).enumerate() {
+            if idx % 64 == 0
+                && let Some(flag) = cancel
+            {
+                crate::check_evidence_cancel(flag)?;
+            }
+            if let Some(sim) = probe(delta) {
+                return Ok(AudioPairEval::Confirmed {
+                    similarity_x1000: sim,
+                });
             }
         }
     } else {
@@ -921,15 +1095,37 @@ fn audio_rejects(
             }
         }
         for center in centers {
+            if let Some(flag) = cancel {
+                crate::check_evidence_cancel(flag)?;
+            }
             for s in -LONG_FILE_HALF_WINDOW..=LONG_FILE_HALF_WINDOW {
-                if probe(center + s) {
-                    return false;
+                if let Some(sim) = probe(center + s) {
+                    return Ok(AudioPairEval::Confirmed {
+                        similarity_x1000: sim,
+                    });
                 }
             }
         }
     }
 
-    max_compared >= MIN_WORDS
+    if max_compared >= MIN_WORDS {
+        Ok(AudioPairEval::Mismatch {
+            similarity_x1000: best_sim_x1000,
+        })
+    } else {
+        Ok(AudioPairEval::Unavailable)
+    }
+}
+
+fn audio_rejects(
+    a: Option<&AudioFingerprint>,
+    b: Option<&AudioFingerprint>,
+    hint_offset_ms: Option<i64>,
+) -> bool {
+    matches!(
+        evaluate_audio_pair(a, b, hint_offset_ms, None),
+        Ok(AudioPairEval::Mismatch { .. })
+    )
 }
 
 fn same_visual_trace(
@@ -1128,17 +1324,24 @@ fn ambiguous_samples(clip: &LearnedSequence, source: &LearnedSequence, offset: i
         || (!strong_peak && distant_hits >= MIN_OFF_SCENES && displaced * 3 >= clip.len() * 2)
 }
 
-#[must_use]
-pub fn rejects_learned(
+pub(crate) fn learned_offdiag_is_static_cancellable(
     clip: &LearnedSequence,
     source: &LearnedSequence,
     source_offset_ms: i64,
-    audio_clip: Option<&AudioFingerprint>,
-    audio_source: Option<&AudioFingerprint>,
-) -> bool {
-    if !has_usable_audio_pair(audio_clip, audio_source) {
-        return ambiguous_samples(clip, source, source_offset_ms);
-    }
+    max_pairs: usize,
+    cancel: &AtomicBool,
+) -> Result<bool> {
+    let strides = stride_for_pair_cap(clip.len(), source.len(), max_pairs);
+    learned_offdiag_is_static_impl(clip, source, source_offset_ms, strides, Some(cancel))
+}
+
+fn learned_offdiag_is_static_impl(
+    clip: &LearnedSequence,
+    source: &LearnedSequence,
+    source_offset_ms: i64,
+    (step_c, step_s): (usize, usize),
+    cancel: Option<&AtomicBool>,
+) -> Result<bool> {
     let off_sec = isize::try_from(source_offset_ms.div_euclid(1_000)).unwrap_or(0);
 
     let margin = if clip.len().max(source.len()) <= 20 {
@@ -1147,19 +1350,28 @@ pub fn rejects_learned(
         LEARNED_OFF_MARGIN_S
     };
 
-    let mut columns = if clip.len() == source.len() && (36..=120).contains(&clip.len()) {
+    let mut columns = if step_c == 1
+        && step_s == 1
+        && clip.len() == source.len()
+        && (36..=120).contains(&clip.len())
+    {
         vec![f32::NEG_INFINITY; source.len()]
     } else {
         Vec::new()
     };
-    let mut offs = Vec::with_capacity(clip.len());
-    for i in 0..clip.len() {
+    let mut offs = Vec::with_capacity(clip.len().div_ceil(step_c));
+    for (row, i) in (0..clip.len()).step_by(step_c).enumerate() {
+        if row % 16 == 0
+            && let Some(flag) = cancel
+        {
+            crate::check_evidence_cancel(flag)?;
+        }
         if !clip.is_informative_at(i) {
             continue;
         }
         let i_s = isize::try_from(i).unwrap_or(isize::MAX);
         let mut best = f32::NEG_INFINITY;
-        for j in 0..source.len() {
+        for j in (0..source.len()).step_by(step_s) {
             if !source.is_informative_at(j) {
                 continue;
             }
@@ -1180,7 +1392,23 @@ pub fn rejects_learned(
     let recurring = |values: &mut [f32]| {
         values.len() >= MIN_OFF_SCENES && median_f32(values) >= LEARNED_MIN_OFFMAX
     };
-    if !recurring(&mut offs) && !recurring(&mut columns) {
+    Ok(recurring(&mut offs) || recurring(&mut columns))
+}
+
+#[must_use]
+pub fn rejects_learned(
+    clip: &LearnedSequence,
+    source: &LearnedSequence,
+    source_offset_ms: i64,
+    audio_clip: Option<&AudioFingerprint>,
+    audio_source: Option<&AudioFingerprint>,
+) -> bool {
+    if !has_usable_audio_pair(audio_clip, audio_source) {
+        return ambiguous_samples(clip, source, source_offset_ms);
+    }
+    if !learned_offdiag_is_static_impl(clip, source, source_offset_ms, (1, 1), None)
+        .unwrap_or(false)
+    {
         return false;
     }
     audio_rejects(audio_clip, audio_source, Some(source_offset_ms))
@@ -1865,6 +2093,74 @@ mod tests {
             ids.push(file_id);
         }
         (db, [ids[0], ids[1]], audio)
+    }
+
+    #[test]
+    fn unavailable_audio_still_checks_short_repetitive_visual_matches() {
+        use dupesift_fingerprint::format::encode_tier2_with_views;
+        use dupesift_fingerprint::tier2::{SceneHash, Tier2Fingerprint};
+
+        let (db, ids, _) = cached_gate_fixture();
+        db.conn()
+            .execute("UPDATE files SET duration_ms=6000", [])
+            .unwrap();
+        db.conn()
+            .execute(
+                "UPDATE fingerprint_signals SET audio_fingerprint=?1",
+                [AudioSidecar::Unavailable.encode()],
+            )
+            .unwrap();
+        let set_views = |id: FileId, hash: u64| {
+            let fp = Tier2Fingerprint {
+                scenes: (0..6)
+                    .map(|i| SceneHash {
+                        timestamp_ms: i * 1000,
+                        phash: hash,
+                    })
+                    .collect(),
+            };
+            let (blob, _) = encode_tier2_with_views(&fp, &[[hash; 2]; 6], &[[hash; 3]; 6]).unwrap();
+            db.conn()
+                .execute(
+                    "UPDATE fingerprints SET partial_temporal=?1 WHERE file_id=?2",
+                    (blob, id.0),
+                )
+                .unwrap();
+        };
+        set_views(ids[0], 0xffff);
+        set_views(ids[1], 0xff00);
+        assert!(fresh_gate_rejects(&db, &ids));
+        let gate = load_gate_inputs(&db, &ids, true, true).unwrap().unwrap();
+        assert!(gate.silent.is_empty());
+        assert!(gate.rejects_voted(ids[0], ids[1]));
+        set_views(ids[1], 0xffff);
+        assert!(!fresh_gate_rejects(&db, &ids));
+    }
+
+    #[test]
+    fn only_explicit_silence_enters_the_silent_set() {
+        let (db, ids, _) = cached_gate_fixture();
+        assert!(fresh_gate_rejects(&db, &ids));
+        for (blob, silent, check_short) in [
+            (Some(AudioSidecar::Silent.encode()), true, true),
+            (Some(AudioSidecar::Unavailable.encode()), false, true),
+            (Some(b"AUD2".to_vec()), false, false),
+            (None, false, false),
+        ] {
+            db.conn()
+                .execute(
+                    "UPDATE fingerprint_signals SET audio_fingerprint=?1",
+                    [blob],
+                )
+                .unwrap();
+            let gate = load_gate_inputs(&db, &ids, true, true).unwrap().unwrap();
+            assert_eq!(gate.silent.len(), if silent { 2 } else { 0 });
+            assert!(gate.audio.is_empty());
+            assert_eq!(
+                load_phash_inputs(&db, &ids, true).unwrap().is_some(),
+                check_short
+            );
+        }
     }
 
     fn fresh_gate_rejects(db: &Database, ids: &[FileId]) -> bool {

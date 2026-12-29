@@ -1,5 +1,5 @@
-import { B as warnMessage, z as rejectMessage } from "./progress.js";
-import { m as fileName, o as t } from "./i18n.js";
+import { U as rejectMessage, W as warnMessage } from "./progress.js";
+import { _ as fileName, o as t } from "./i18n.js";
 // src/lib/model/best-copy.ts
 function hasMember(members, fileId) {
 	for (let i = 0; i < members.length; i += 1) if (members[i].fileId === fileId) return true;
@@ -510,30 +510,68 @@ function assessClusterDeletion(cluster, selected, mode, conflicts, bestCopyMode 
 		requiresExtraConfirm: canProceed && (needsModeAcknowledgement(mode) || extraConfirm)
 	};
 }
-function buildClusterDeleteRequests(cluster, fileIds, conflicts, bestCopyMode = "archival") {
+function indexConflictsByFileId(conflicts) {
+	const byFileId = /* @__PURE__ */ new Map();
+	if (!conflicts || conflicts.length === 0) return byFileId;
+	for (let i = 0; i < conflicts.length; i += 1) {
+		const conflict = conflicts[i];
+		let list = byFileId.get(conflict.fileId);
+		if (list === void 0) {
+			list = [];
+			byFileId.set(conflict.fileId, list);
+		}
+		list.push(conflict);
+	}
+	return byFileId;
+}
+function hasBestConflict(conflictsByFileId, fileId) {
+	const list = conflictsByFileId.get(fileId);
+	if (list === void 0) return false;
+	for (let i = 0; i < list.length; i += 1) {
+		const memberships = list[i].memberships;
+		for (let j = 0; j < memberships.length; j += 1) if (memberships[j].isBest) return true;
+	}
+	return false;
+}
+function buildClusterDeleteRequestsIndexed(cluster, fileIds, conflictsByFileId, bestCopyMode = "archival", serverBestCopyMode) {
 	const best = resolveBestFileId(clusterAsGroup(cluster), bestCopyMode, bestCopyMode);
-	const conflictedBestIds = new Set((conflicts ?? []).filter((c) => c.memberships.some((m) => m.isBest)).map((c) => c.fileId));
+	const serverBest = serverBestCopyMode && serverBestCopyMode !== bestCopyMode ? resolveBestFileId(clusterAsGroup(cluster), serverBestCopyMode, serverBestCopyMode) : null;
+	const groupIdByFileId = /* @__PURE__ */ new Map();
+	for (let i = 0; i < cluster.members.length; i += 1) {
+		const member = cluster.members[i];
+		if (!groupIdByFileId.has(member.fileId)) groupIdByFileId.set(member.fileId, member.groupId);
+	}
 	const byGroup = /* @__PURE__ */ new Map();
 	const seen = /* @__PURE__ */ new Set();
 	for (const fileId of fileIds) {
 		if (seen.has(fileId)) continue;
 		seen.add(fileId);
-		const groupId = cluster.members.find((m) => m.fileId === fileId)?.groupId;
+		const groupId = groupIdByFileId.get(fileId);
 		if (groupId === void 0) continue;
-		byGroup.set(groupId, [...byGroup.get(groupId) ?? [], fileId]);
+		let list = byGroup.get(groupId);
+		if (list === void 0) {
+			list = [];
+			byGroup.set(groupId, list);
+		}
+		list.push(fileId);
 	}
 	const subGroupsById = new Map(clusterSubGroups(cluster).map((sub) => [sub.groupId, sub]));
 	return [...byGroup].map(([groupId, ids]) => {
 		const subGroup = subGroupsById.get(groupId);
 		const subGroupBest = subGroup ? resolveBestFileId(subGroup, bestCopyMode, bestCopyMode) : null;
+		const serverSubGroupBest = subGroup && serverBestCopyMode && serverBestCopyMode !== bestCopyMode ? resolveBestFileId(subGroup, serverBestCopyMode, serverBestCopyMode) : null;
 		return {
 			groupId,
 			fileIds: ids,
-			confirmBest: best !== null && ids.includes(best) || subGroupBest !== null && ids.includes(subGroupBest) || ids.some((id) => conflictedBestIds.has(id))
+			confirmBest: cluster.bestFileId !== null && ids.includes(cluster.bestFileId) || best !== null && ids.includes(best) || serverBest !== null && ids.includes(serverBest) || subGroupBest !== null && ids.includes(subGroupBest) || serverSubGroupBest !== null && ids.includes(serverSubGroupBest) || ids.some((id) => hasBestConflict(conflictsByFileId, id))
 		};
 	});
 }
-function buildBulkDeleteRequests(plan, conflicts, bestCopyMode = "archival") {
+function buildClusterDeleteRequests(cluster, fileIds, conflicts, bestCopyMode = "archival", serverBestCopyMode) {
+	return buildClusterDeleteRequestsIndexed(cluster, fileIds, indexConflictsByFileId(conflicts), bestCopyMode, serverBestCopyMode);
+}
+function buildBulkDeleteRequests(plan, conflicts, bestCopyMode = "archival", serverBestCopyMode) {
+	const conflictsByFileId = indexConflictsByFileId(conflicts);
 	const assignedFileIds = /* @__PURE__ */ new Set();
 	const requests = [];
 	for (const { cluster, selected } of plan.perCluster) {
@@ -544,9 +582,7 @@ function buildBulkDeleteRequests(plan, conflicts, bestCopyMode = "archival") {
 			uniqueSelected.push(fileId);
 		}
 		if (uniqueSelected.length === 0) continue;
-		const selectedSet = new Set(uniqueSelected);
-		const clusterConflicts = (conflicts ?? []).filter((conflict) => selectedSet.has(conflict.fileId));
-		requests.push(...buildClusterDeleteRequests(cluster, uniqueSelected, clusterConflicts, bestCopyMode));
+		requests.push(...buildClusterDeleteRequestsIndexed(cluster, uniqueSelected, conflictsByFileId, bestCopyMode, serverBestCopyMode));
 	}
 	return requests;
 }

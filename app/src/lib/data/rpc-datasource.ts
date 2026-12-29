@@ -1,20 +1,34 @@
+import {
+  backupsListRequest,
+  backupCancelRestoreRequest,
+  backupPreviewRequest,
+  backupRestoreRequest,
+} from "../ipc/bootstrap";
 import { invokeSafe } from "../ipc/rpc";
 import {
+  IpcValidationError,
+  validateActionResult,
   validateProgressSnapshot,
   validateEngineStatus,
   validateClusterStats,
   validateClusterTabCounts,
   validateClusterChanges,
+  validateClusterLocation,
   validateClusterPage,
+  validateRelocationSuggestion,
   type WireClusterSummary,
   type WireClusterTabCounts,
+  type WireLibrarySummary,
+  type WireRestorePreview,
   validateClusterSummaryArray,
   validateDeleteResult,
   validateDeleteResultArray,
   validateMissingHolds,
+  validateRedownloadCount,
   validateRedownloads,
   validateKept,
   validateUndoResult,
+  validateUndoResultArray,
   validateClipOverlapArray,
   validateComparisonEvidence,
   validateFailedTaskArray,
@@ -28,21 +42,26 @@ import {
   validateReviewPairDecisionArray,
   type WireReviewDecision,
   type WireReviewStatus,
+  type WireLowerReviewStatus,
   type WireTrustLevel,
   type WireOperationArtifact,
   type WireClusterMemberDetail,
   type WireCrossGroupConflict,
   type WireDeleteResult,
   type WireFileDetail,
+  type WireUndoResult,
 } from "../ipc/validate";
-import type { ClusterChanges, ClusterFilter, ClusterTabCounts, DataSource, DeleteBatchRequest, DeleteOutcome, GroupPageQuery, UndoOutcome } from "./datasource";
+import type { ClusterChanges, ClusterFilter, ClusterLocation, ClusterTabCounts, DataSource, DeleteBatchRequest, DeleteOutcome, GroupPageQuery, UndoOutcome } from "./datasource";
 import {
   deleteRejectedFallback,
   wireRejectMessage,
 } from "../model/delete-messages";
-import { t, translateCode } from "../i18n";
+import { formatNumber, t, translateCode, translateServerError } from "../i18n";
 import type { DeleteMode } from "../model/safe-delete";
 import type {
+  BackupLibrarySummary,
+  BackupListState,
+  CancelRestoreResult,
   ClipOverlap,
   ClusterMember,
   ComparisonFramePair,
@@ -58,6 +77,10 @@ import type {
   MissingHold,
   MissingHoldAction,
   Redownload,
+  RelocateFolderOutcome,
+  RelocationSuggestion,
+  RestorePreview,
+  RestoreRequestResult,
   ProgressSnapshot,
   ReviewDecision,
   ReviewPairDecision,
@@ -94,6 +117,17 @@ function mapReviewStatus(status: WireReviewStatus): ReviewStatus {
     case "Hold":
       return "HOLD";
     case "Done":
+      return "DONE";
+  }
+}
+
+function mapLowerReviewStatus(status: WireLowerReviewStatus): ReviewStatus {
+  switch (status) {
+    case "unreviewed":
+      return "UNREVIEWED";
+    case "hold":
+      return "HOLD";
+    case "done":
       return "DONE";
   }
 }
@@ -282,6 +316,10 @@ export class RpcDataSource implements DataSource {
     return rows.map((row) => ({ fileId: row.file_id, path: row.path, sizeBytes: row.size_bytes, deletedAt: row.deleted_at, deletedPath: row.deleted_path }));
   }
 
+  async countRedownloads(): Promise<number> {
+    return validateRedownloadCount("count_redownloads", await invokeSafe("count_redownloads"));
+  }
+
   async deleteRedownloaded(fileIds: readonly number[], permanent: boolean): Promise<DeleteOutcome> {
     const result: WireDeleteResult = validateDeleteResult("delete_redownloaded", await invokeSafe("delete_redownloaded", { file_ids: [...fileIds], permanent }));
     return toDeleteOutcome(result);
@@ -340,16 +378,32 @@ export class RpcDataSource implements DataSource {
       .filter((cluster) => cluster.members.length > 0);
   }
 
-  async clusterChanges(query: ClusterFilter, base: string): Promise<ClusterChanges> {
+  async clusterChanges(query: ClusterFilter, base: string, limit?: number): Promise<ClusterChanges> {
     const change = validateClusterChanges(await invokeSafe("cluster_changes", {
       ...clusterFilter(query),
       base_token: base,
+      ...(limit !== undefined ? { limit } : {}),
     }));
     if (change.kind !== "delta") return change;
     return {
       ...change,
       counts: toCounts(change.counts),
       upserts: change.upserts.map(({ index, summary }) => ({ index, summary: toCluster(summary) })),
+    };
+  }
+
+  async clusterLocate(groupId: number, reviews: readonly ReviewStatus[]): Promise<ClusterLocation | null> {
+    const located = validateClusterLocation(await invokeSafe("cluster_locate", {
+      groupId,
+      reviews: reviews.map((review) => review.toLowerCase()),
+    }));
+    if (located === null) return null;
+    return {
+      review: mapLowerReviewStatus(located.review),
+      index: located.index,
+      total: located.total,
+      token: located.token,
+      revision: located.revision,
     };
   }
 
@@ -420,13 +474,113 @@ export class RpcDataSource implements DataSource {
     return validateLearnedEmbeddingsCleared("clear_learned_embeddings", raw);
   }
 
+  async relocateFolder(
+    oldPath: string,
+    newPath: string,
+    apply: boolean,
+  ): Promise<RelocateFolderOutcome> {
+    const raw = await invokeSafe("relocate_folder", {
+      old: oldPath,
+      new: newPath,
+      apply,
+    });
+    const wire = validateActionResult("relocate_folder", raw);
+    if (!wire.accepted) {
+      return { accepted: false, code: wire.code };
+    }
+    const expectedCode = apply ? "RELOCATE_APPLIED" : "RELOCATE_PREVIEW";
+    if (wire.code !== expectedCode) {
+      throw new IpcValidationError("relocate_folder", "code", wire.code);
+    }
+    return {
+      accepted: true,
+      applied: apply,
+      files: parseNonNegativeDecimalParam("relocate_folder", "params.files", wire.params.files),
+      staging: parseNonNegativeDecimalParam(
+        "relocate_folder",
+        "params.staging",
+        wire.params.staging,
+      ),
+    };
+  }
+
+  async suggestRelocation(newPath: string): Promise<RelocationSuggestion> {
+    const raw = await invokeSafe("suggest_relocation", { new: newPath });
+    const wire = validateRelocationSuggestion("suggest_relocation", raw);
+    if (wire.code === "RELOCATE_NO_SUGGESTION") {
+      return { suggested: false };
+    }
+    return {
+      suggested: true,
+      oldPath: wire.old,
+      matched: wire.matched,
+      sampled: wire.sampled,
+    };
+  }
+
+  async listBackups(signal?: AbortSignal): Promise<BackupListState> {
+    const wire = await backupsListRequest(signal ?? AbortSignal.timeout(15000));
+    return {
+      backups: wire.backups.map((b) => ({
+        name: b.name,
+        kind: b.kind,
+        createdAt: b.created_at,
+        sizeBytes: b.size_bytes,
+        schemaVersion: b.schema_version,
+        restorable: b.restorable,
+      })),
+      pendingRestore: wire.pending_restore
+        ? {
+            name: wire.pending_restore.name,
+            requestedAt: wire.pending_restore.requested_at,
+          }
+        : null,
+      lastRestore: wire.last_restore
+        ? {
+            name: wire.last_restore.name,
+            ok: wire.last_restore.ok,
+            code: wire.last_restore.code,
+            reason: wire.last_restore.reason,
+            finishedAt: wire.last_restore.finished_at,
+            beforeRestore: wire.last_restore.before_restore,
+          }
+        : null,
+    };
+  }
+
+  async previewRestore(name: string, signal?: AbortSignal): Promise<RestorePreview> {
+    const wire = await backupPreviewRequest(name, signal ?? AbortSignal.timeout(15000));
+    return toRestorePreview(wire);
+  }
+
+  async requestRestore(
+    name: string,
+    acceptLostUndo = false,
+    signal?: AbortSignal,
+  ): Promise<RestoreRequestResult> {
+    const wire = await backupRestoreRequest(
+      name,
+      acceptLostUndo,
+      signal ?? AbortSignal.timeout(15000),
+    );
+    return {
+      ...toRestorePreview(wire),
+      restartRequired: wire.restart_required,
+    };
+  }
+
+  async cancelRestore(signal?: AbortSignal): Promise<CancelRestoreResult> {
+    const wire = await backupCancelRestoreRequest(signal ?? AbortSignal.timeout(15000));
+    return { cancelled: wire.cancelled };
+  }
+
   thumbnailUrl(
     fileId: number,
     revision?: string,
     timestampMs?: number,
   ): string | null {
     let query = "";
-    if (revision !== undefined) {
+    if (revision !== undefined && revision !== "") {
       query = `rev=${encodeURIComponent(revision)}`;
     }
     if (timestampMs !== undefined) {
@@ -479,6 +633,34 @@ export class RpcDataSource implements DataSource {
             clipScenes: wire.alignment.clip_scenes,
           }
         : undefined,
+      segments: wire.segments.map((s) => ({
+        leftStartMs: s.left_start_ms,
+        leftEndMs: s.left_end_ms,
+        rightStartMs: s.right_start_ms,
+        rightEndMs: s.right_end_ms,
+        matchedScenes: s.matched_scenes,
+        totalScenes: s.total_scenes,
+        introOutro: s.intro_outro,
+      })),
+      summary: {
+        pictureSource: wire.summary.picture_source,
+        matchedScenes: wire.summary.matched_scenes,
+        totalScenes: wire.summary.total_scenes,
+        audioStatus: wire.summary.audio_status,
+        ...(wire.summary.audio_similarity_x1000 !== undefined &&
+        wire.summary.audio_similarity_x1000 !== null
+          ? { audioSimilarityX1000: wire.summary.audio_similarity_x1000 }
+          : {}),
+        continuity: wire.summary.continuity,
+        maxGapMs: wire.summary.max_gap_ms,
+        staticBackgroundCaution: wire.summary.static_background_caution,
+      },
+      differingScenes: wire.differing_scenes.map((sample) => ({
+        leftTimestampMs: sample.left_timestamp_ms,
+        rightTimestampMs: sample.right_timestamp_ms,
+        leftThumbnailRevision: sample.left_thumbnail_revision,
+        rightThumbnailRevision: sample.right_thumbnail_revision,
+      })),
     };
   }
 
@@ -496,21 +678,6 @@ export class RpcDataSource implements DataSource {
     const raw = await invokeSafe("cluster_stats", { trust: null });
     const stats = validateClusterStats("cluster_stats", raw);
     return stats.reclaimable_bytes;
-  }
-
-  async deleteFiles(
-    groupId: number,
-    fileIds: readonly number[],
-    mode: DeleteMode,
-    confirmBest = false,
-  ): Promise<DeleteOutcome> {
-    const raw = await invokeSafe("delete_files", {
-      groupId,
-      fileIds: [...fileIds],
-      mode,
-      confirmBest,
-    });
-    return toDeleteOutcome(validateDeleteResult("delete_files", raw));
   }
 
   async bulkDeleteFiles(
@@ -571,8 +738,10 @@ export class RpcDataSource implements DataSource {
     };
   }
 
-  async partialOverlaps(groupIds: readonly number[]): Promise<ClipOverlap[]> {
-    const raw = await invokeSafe("partial_overlaps", { groupIds: [...groupIds] });
+  async partialOverlaps(groupIds: readonly number[], signal?: AbortSignal): Promise<ClipOverlap[]> {
+    const raw = signal
+      ? await invokeSafe("partial_overlaps", { groupIds: [...groupIds] }, { signal })
+      : await invokeSafe("partial_overlaps", { groupIds: [...groupIds] });
     const overlaps = validateClipOverlapArray("partial_overlaps", raw);
     return overlaps.map((o) => ({
       clipFileId: o.clip_file_id,
@@ -653,17 +822,27 @@ export class RpcDataSource implements DataSource {
       expectedBatchId === undefined
         ? await invokeSafe("undo_last_delete")
         : await invokeSafe("undo_last_delete", { batchId: expectedBatchId });
-    const result = validateUndoResult("undo_last_delete", raw);
-    return {
-      ok: result.ok,
-      groupId: result.group_id,
-      restoredFileIds: result.restored_file_ids,
-      missingPaths: result.missing_paths,
-      detail: undoMessage(result.code, result.params) ?? result.detail,
-      ...(result.code !== null ? { code: result.code } : {}),
-      ...(result.params && Object.keys(result.params).length > 0 ? { params: result.params } : {}),
-    };
+    return toUndoOutcome(validateUndoResult("undo_last_delete", raw));
   }
+
+  async undoDeleteBatches(batchIds: readonly number[]): Promise<UndoOutcome[]> {
+    const raw = await invokeSafe("undo_delete_batches", {
+      batchIds: [...batchIds],
+    });
+    return validateUndoResultArray("undo_delete_batches", raw).map(toUndoOutcome);
+  }
+}
+
+function toUndoOutcome(result: WireUndoResult): UndoOutcome {
+  return {
+    ok: result.ok,
+    groupId: result.group_id,
+    restoredFileIds: result.restored_file_ids,
+    missingPaths: result.missing_paths,
+    detail: undoMessage(result.code, result.params) ?? result.detail,
+    ...(result.code !== null ? { code: result.code } : {}),
+    ...(result.params && Object.keys(result.params).length > 0 ? { params: result.params } : {}),
+  };
 }
 
 export function undoMessage(
@@ -672,6 +851,68 @@ export function undoMessage(
 ): string | null {
   if (!code) return null;
   return translateCode("undo_messages", code.replace(/^undo_/i, ""), params) ?? null;
+}
+
+export function relocateRefusalMessage(code: string | null | undefined): string {
+  if (code) {
+    const translated = translateCode("relocate_refusal", code.replace(/^relocate_/i, ""));
+    if (translated) return translated;
+  }
+  return t("relocate_refusal.unknown");
+}
+
+export function restoreRefusalMessage(
+  code: string | null | undefined,
+  params?: Record<string, string> | null,
+): string {
+  if (!code) return t("backups.refusal_unknown");
+  const normalized = code.toLowerCase();
+  const countRaw = params?.count;
+  const hasCount = typeof countRaw === "string" && /^\d+$/.test(countRaw);
+  if (normalized === "restore.pending_deletes" && !hasCount) {
+    return t("backups.refusal_pending_deletes_generic");
+  }
+  if (normalized === "restore.undoable_deletes" && !hasCount) {
+    return t("backups.refusal_undoable_deletes_generic");
+  }
+  const formattedParams =
+    params && hasCount
+      ? { ...params, count: formatNumber(Number(countRaw)) }
+      : params ?? undefined;
+  return translateServerError(normalized, formattedParams) ?? t("backups.refusal_unknown");
+}
+
+function toBackupLibrarySummary(s: WireLibrarySummary): BackupLibrarySummary {
+  return {
+    schemaVersion: s.schema_version,
+    files: s.files,
+    decisions: s.decisions,
+    folders: [...s.folders],
+  };
+}
+
+function toRestorePreview(wire: WireRestorePreview): RestorePreview {
+  return {
+    name: wire.name,
+    backup: toBackupLibrarySummary(wire.backup),
+    current: wire.current ? toBackupLibrarySummary(wire.current) : null,
+    foldersAdded: [...wire.folders_added],
+    foldersRemoved: [...wire.folders_removed],
+    needsUpdate: wire.needs_update,
+    undoableDeletes: wire.undoable_deletes,
+    refusal: wire.refusal ? { code: wire.refusal.code, params: { ...wire.refusal.params } } : null,
+  };
+}
+
+function parseNonNegativeDecimalParam(cmd: string, field: string, raw: string | undefined): number {
+  if (typeof raw !== "string" || !/^\d+$/.test(raw)) {
+    throw new IpcValidationError(cmd, field, raw);
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new IpcValidationError(cmd, field, raw);
+  }
+  return n;
 }
 
 function toOperationArtifact(a: WireOperationArtifact): OperationArtifact {

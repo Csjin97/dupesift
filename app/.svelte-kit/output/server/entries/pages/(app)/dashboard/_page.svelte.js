@@ -1,13 +1,13 @@
 import { a as ensure_array_like, f as attr, g as escape_html, i as derived, l as stringify, n as attr_style, o as head, t as attr_class } from "../../../../chunks/server2.js";
-import { _ as formatBytes, d as safeStorageSet, f as errorStore, m as fileName, o as t, p as normalizeError, r as formatNumber, u as safeStorageRemove } from "../../../../chunks/i18n.js";
+import { A as IpcValidationError, _ as fileName, b as formatBytes, c as translateServerError, h as errorStore, m as safeStorageSet, o as t, p as safeStorageRemove, r as formatNumber } from "../../../../chunks/i18n.js";
 import { t as DataFreshness } from "../../../../chunks/DataFreshness.js";
 import "../../../../chunks/index-server.js";
 import { t as createCopyFeedback } from "../../../../chunks/copyFeedback.svelte.js";
-import { t as delayedFlag } from "../../../../chunks/delayed-flag.svelte.js";
-import { O as forceRescanDirectory, S as dataSource, b as sparklinePath, c as isFolderScanning, d as lastPassLabel, f as partialFailedTotal, h as partialSkippedTotal, i as dashboardPercent, l as isPassOpen, m as partialSkippedBreakdown, n as ProgressHistory, p as partialOutstanding, s as formatRelativeActivity, t as EtaEstimator, u as isScanning, v as remaining, w as Icon, x as totalTasks } from "../../../../chunks/progress.js";
+import { C as Icon, E as dataSource, M as forceRescanPaths, T as delayedFlag, b as sparklinePath, c as isFolderScanning, d as lastPassLabel, f as partialFailedTotal, h as partialSkippedTotal, i as dashboardPercent, l as isPassOpen, m as partialSkippedBreakdown, n as ProgressHistory, p as partialOutstanding, s as formatRelativeActivity, t as EtaEstimator, u as isScanning, v as remaining, x as totalTasks } from "../../../../chunks/progress.js";
+import { n as RelocateFolderDialog, t as RelocateSuggestionDialog } from "../../../../chunks/RelocateSuggestionDialog.js";
 import { r as loadMissingHoldsDialog } from "../../../../chunks/lazy-shell.js";
 import { t as createLazyComponent } from "../../../../chunks/lazy-component.svelte.js";
-import "../../../../chunks/settingsStore.svelte.js";
+import { i as addScanFolder, s as loadSettings, t as settingsStore } from "../../../../chunks/settingsStore.svelte.js";
 import { t as progressStore } from "../../../../chunks/progressStore.svelte.js";
 // src/lib/components/FailureAccordion.svelte
 function FailureAccordion($$renderer, $$props) {
@@ -32,10 +32,10 @@ function FailureAccordion($$renderer, $$props) {
 			})}><button class="failures__toggle svelte-1oxgjg8" type="button"${attr("aria-expanded", open)}${attr("title", open ? t("failure_accordion.toggle_collapse") : t("failure_accordion.toggle_expand"))}><span${attr_class("failures__chevron svelte-1oxgjg8", void 0, { "failures__chevron--alert": count() > 0 })} aria-hidden="true">${escape_html(open ? "▾" : "▸")}</span> <span${attr_class("failures__title svelte-1oxgjg8", void 0, { "failures__title--alert": count() > 0 })}>${escape_html(t("failure_accordion.title_count", { count: count() }))}</span> <span class="failures__hint svelte-1oxgjg8">${escape_html(t("failure_accordion.hint"))}</span></button> `);
 			if (open) {
 				$$renderer.push("<!--[0-->");
-				if (error) $$renderer.push(`<!--[0--><p role="alert">${escape_html(error)}</p>`);
+				if (error) $$renderer.push(`<!--[0--><p class="failures__notice failures__notice--error svelte-1oxgjg8" role="alert">${escape_html(error)}</p>`);
 				else $$renderer.push("<!--[-1-->");
 				$$renderer.push(`<!--]--> `);
-				if (message) $$renderer.push(`<!--[0--><p role="status">${escape_html(message)}</p>`);
+				if (message) $$renderer.push(`<!--[0--><p class="failures__notice svelte-1oxgjg8" role="status">${escape_html(message)}</p>`);
 				else $$renderer.push("<!--[-1-->");
 				$$renderer.push(`<!--]--> <div class="failures__controls svelte-1oxgjg8">`);
 				if (onreload) $$renderer.push(`<!--[0--><button class="chip-btn" type="button"${attr("disabled", loading || retrying, true)}>${escape_html(t("failure_accordion.reload_list"))}</button>`);
@@ -154,6 +154,7 @@ function _page($$renderer, $$props) {
 		let throughput = [];
 		let reclaimable = 0;
 		let folders = [];
+		let scanFolderCount = null;
 		let missingHoldsOpen = false;
 		const missingHoldsLoader = createLazyComponent(() => loadMissingHoldsDialog());
 		const LoadedMissingHoldsDialog = derived(() => missingHoldsLoader.component);
@@ -170,6 +171,7 @@ function _page($$renderer, $$props) {
 		const controlBusy = derived(() => false);
 		let rescanningFolder = null;
 		let addingFolder = false;
+		let folderActionMessage = "";
 		let lastActivityMs = null;
 		let nowMs = Date.now();
 		let pollMs = null;
@@ -178,6 +180,7 @@ function _page($$renderer, $$props) {
 		let failedTasksInFlight = null;
 		let failedTasksRequestedCount = null;
 		let failedTasksRefreshQueued = false;
+		let folderStatsRequestId = 0;
 		let skippedBreakdownOpen = false;
 		const skippedBreakdown = derived(() => snapshot() ? partialSkippedBreakdown(snapshot()) : "");
 		const failedCount = derived(() => Math.max(snapshot()?.failed ?? 0, failedTasks.length));
@@ -382,25 +385,78 @@ function _page($$renderer, $$props) {
 		}
 		async function retryFailures(tasks) {
 			if (retryingFailures || tasks.length === 0) return;
+			const uniquePaths = [...new Set(tasks.map((task) => task.path).filter(Boolean))];
+			if (uniquePaths.length === 0) return;
 			retryingFailures = true;
 			retryMessage = t("dashboard.retry_requesting");
 			let accepted = 0;
 			const errors = [];
 			try {
-				for (const path of new Set(tasks.map((task) => task.path).filter(Boolean))) try {
-					await forceRescanDirectory(path);
-					accepted += 1;
-				} catch (err) {
-					errors.push(`${path}: ${normalizeError(err).message}`);
+				const results = await forceRescanPaths(uniquePaths);
+				if (results.length !== uniquePaths.length) throw new IpcValidationError("force_rescan_paths", "length", results.length);
+				for (let i = 0; i < uniquePaths.length; i += 1) {
+					const path = uniquePaths[i];
+					const result = results[i];
+					if (result.accepted) accepted += 1;
+					else {
+						const reason = translateServerError(result.code, result.params) ?? result.detail;
+						errors.push(`${path}: ${reason}`);
+					}
 				}
 				retryMessage = t("dashboard.retry_accepted", { accepted });
 				if (errors.length) retryMessage += t("dashboard.retry_failures", { errors: errors.join(" / ") });
 				await progressStore.refreshAfterControl();
 				await refreshFailedTasks();
 			} catch (err) {
+				retryMessage = "";
 				errorStore.reportError(err);
 			} finally {
 				retryingFailures = false;
+			}
+		}
+		let suggestOpen = false;
+		let suggestOldPath = "";
+		let suggestNewPath = "";
+		let suggestMatched = 0;
+		let suggestSampled = 0;
+		let relocateOpen = false;
+		let relocateOldPath = "";
+		let relocateInitialNewPath = "";
+		async function commitDashboardAddFolder(picked) {
+			const updated = await addScanFolder(picked);
+			settingsStore.update(updated);
+			scanFolderCount = updated.scanFolders.length;
+			folderActionMessage = t("dashboard.folder_added_msg", { path: picked });
+			folderStatsRequestId += 1;
+			await progressStore.refreshAfterControl();
+		}
+		function handleDashboardSuggestionYes() {
+			relocateOldPath = suggestOldPath;
+			relocateInitialNewPath = suggestNewPath;
+			relocateOpen = true;
+		}
+		async function handleDashboardSuggestionNo() {
+			if (addingFolder) return;
+			addingFolder = true;
+			folderActionMessage = "";
+			try {
+				await commitDashboardAddFolder(suggestNewPath);
+			} catch (err) {
+				errorStore.reportError(err);
+			} finally {
+				addingFolder = false;
+			}
+		}
+		async function handleDashboardRelocated(result) {
+			try {
+				const updated = await loadSettings();
+				settingsStore.update(updated);
+				scanFolderCount = updated.scanFolders.length;
+				folderActionMessage = t("options.relocate_applied_notice", { count: formatNumber(result.files) });
+				folderStatsRequestId += 1;
+				await progressStore.refreshAfterControl();
+			} catch (err) {
+				errorStore.reportError(err);
 			}
 		}
 		function onPollChange(event) {
@@ -417,7 +473,7 @@ function _page($$renderer, $$props) {
 					$$renderer.push(`<title>${escape_html(t("nav.dashboard"))} · dupesift</title>`);
 				});
 			});
-			$$renderer.push(`<section class="dash svelte-1tyszyy" data-testid="dashboard"><h1 class="page-title">${escape_html(t("nav.dashboard"))}</h1> `);
+			$$renderer.push(`<section class="dash svelte-1tyszyy" data-testid="dashboard"><h1 class="page-title svelte-1tyszyy">${escape_html(t("nav.dashboard"))}</h1> `);
 			$$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--> `);
 			if (missingHoldCount() > 0) $$renderer.push(`<!--[0--><button type="button" class="missing-hold-notice svelte-1tyszyy" data-testid="missing-hold-notice"><span>${escape_html(t("dashboard.missing_hold_banner", { count: missingHoldCount() }))}</span></button>`);
@@ -487,8 +543,10 @@ function _page($$renderer, $$props) {
 			if (view().runState === "running") $$renderer.push(`<!--[0--><button class="btn btn--outline" type="button"${attr("disabled", controlBusy(), true)}${attr("aria-busy", false)}>${escape_html(t("dashboard.btn_pause"))}</button>`);
 			else {
 				$$renderer.push("<!--[-1-->");
-				$$renderer.push(`<button class="btn btn--outline" type="button"${attr("disabled", snapshot() === null || engineBlocked() || controlBusy() || view().runState === "stopping" || false, true)}${attr("title", void 0)}${attr("aria-busy", false)}>${escape_html(view().runState === "paused" ? t("dashboard.btn_resume") : view().runState === "stopping" ? t("dashboard.btn_stopping") : t("dashboard.btn_start"))}</button> `);
-				$$renderer.push("<!--[-1-->");
+				const noFoldersToStart = scanFolderCount === 0 && view().total === 0 && view().runState === "idle";
+				$$renderer.push(`<button class="btn btn--outline" type="button"${attr("disabled", snapshot() === null || engineBlocked() || controlBusy() || view().runState === "stopping" || noFoldersToStart, true)}${attr("title", noFoldersToStart ? t("dashboard.start_no_folders_title") : void 0)}${attr("aria-busy", false)}>${escape_html(view().runState === "paused" ? t("dashboard.btn_resume") : view().runState === "stopping" ? t("dashboard.btn_stopping") : t("dashboard.btn_start"))}</button> `);
+				if (noFoldersToStart) $$renderer.push(`<!--[0--><span class="dash__caption dash__tools-note svelte-1tyszyy">${escape_html(t("dashboard.start_no_folders_title"))}</span>`);
+				else $$renderer.push("<!--[-1-->");
 				$$renderer.push(`<!--]-->`);
 			}
 			$$renderer.push(`<!--]--> <button class="btn btn--ghost dash__stop-btn svelte-1tyszyy" type="button"${attr("disabled", snapshot() === null || controlBusy() || view().runState === "idle" || view().runState === "stopping", true)}${attr("aria-busy", false)}>${escape_html(t("dashboard.btn_stop_all"))}</button></div></div></div></header> <section class="panel dash__queue svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.panel_queue"))}</h2> <div class="dash__tiles svelte-1tyszyy"><!--[-->`);
@@ -504,7 +562,10 @@ function _page($$renderer, $$props) {
 						name: tile.icon,
 						class: "tile__icon"
 					});
-					$$renderer.push(`<!----> <span class="tile__label svelte-1tyszyy">${escape_html(tile.label)}</span> <span class="tile__value svelte-1tyszyy">${escape_html(formatNumber(tile.value))}</span> <span class="tile__jump svelte-1tyszyy">${escape_html(t("dashboard.tile_failed_view_hint"))}</span></button>`);
+					$$renderer.push(`<!----> <span class="tile__label svelte-1tyszyy">${escape_html(tile.label)}</span> <span${attr_class("tile__value svelte-1tyszyy", void 0, {
+						"tile__value--compact": tile.value >= 1e5 && tile.value < 1e7,
+						"tile__value--dense": tile.value >= 1e7
+					})}${attr("title", formatNumber(tile.value))}>${escape_html(formatNumber(tile.value))}</span> <span class="tile__jump svelte-1tyszyy">${escape_html(t("dashboard.tile_failed_view_hint"))}</span></button>`);
 				} else {
 					$$renderer.push(`<!--[-1--><div${attr_class(`tile tile--${stringify(tile.key)}`, "svelte-1tyszyy", {
 						"tile--alert": tile.alert,
@@ -514,11 +575,14 @@ function _page($$renderer, $$props) {
 						name: tile.icon,
 						class: "tile__icon"
 					});
-					$$renderer.push(`<!----> <span class="tile__label svelte-1tyszyy">${escape_html(tile.label)}</span> <span class="tile__value svelte-1tyszyy">${escape_html(formatNumber(tile.value))}</span></div>`);
+					$$renderer.push(`<!----> <span class="tile__label svelte-1tyszyy">${escape_html(tile.label)}</span> <span${attr_class("tile__value svelte-1tyszyy", void 0, {
+						"tile__value--compact": tile.value >= 1e5 && tile.value < 1e7,
+						"tile__value--dense": tile.value >= 1e7
+					})}${attr("title", formatNumber(tile.value))}>${escape_html(formatNumber(tile.value))}</span></div>`);
 				}
 				$$renderer.push(`<!--]-->`);
 			}
-			$$renderer.push(`<!--]--></div> <div class="dash__queue-foot svelte-1tyszyy"><div class="dash__queue-reclaim svelte-1tyszyy"><span class="dash__queue-reclaim-label svelte-1tyszyy">${escape_html(t("dashboard.panel_reclaimable"))}</span> <strong class="dash__queue-reclaim-val num-unit svelte-1tyszyy" data-testid="dashboard-reclaimable">${escape_html(formatBytes(reclaimable))}</strong></div> <a class="panel__link svelte-1tyszyy" href="/">${escape_html(t("dashboard.goto_review"))}</a></div></section></div> <div id="dashboard-failures">`);
+			$$renderer.push(`<!--]--></div> <div class="dash__queue-foot svelte-1tyszyy"><div class="dash__queue-reclaim svelte-1tyszyy"><span class="dash__queue-reclaim-label svelte-1tyszyy">${escape_html(t("dashboard.panel_reclaimable"))}</span> <strong class="dash__queue-reclaim-val num-unit svelte-1tyszyy" data-testid="dashboard-reclaimable">${escape_html(formatBytes(reclaimable))}</strong></div> <a class="panel__link svelte-1tyszyy" href="/">${escape_html(t("dashboard.goto_review"))}</a></div></section></div> <div id="dashboard-failures" class="svelte-1tyszyy">`);
 			FailureAccordion($$renderer, {
 				tasks: failedTasks,
 				loading: failuresLoading,
@@ -537,18 +601,24 @@ function _page($$renderer, $$props) {
 			});
 			$$renderer.push(`<!----></div> `);
 			if (folders.length > 0) {
-				$$renderer.push(`<!--[0--><section class="panel folders svelte-1tyszyy" data-testid="dashboard-folders"><div class="folders__head svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.folders_title", { count: folders.length }))}</h2> <button class="chip-btn" type="button"${attr("disabled", addingFolder, true)}>${escape_html(t("dashboard.folders_add"))}</button></div> `);
-				$$renderer.push("<!--[-1-->");
+				$$renderer.push(`<!--[0--><section class="panel folders svelte-1tyszyy" data-testid="dashboard-folders"><div class="folders__head svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.folders_title", { count: folders.length }))}</h2> <button class="chip-btn" type="button"${attr("disabled", addingFolder, true)}${attr("aria-busy", addingFolder)}>${escape_html(t("dashboard.folders_add"))}</button></div> `);
+				if (folderActionMessage) $$renderer.push(`<!--[0--><p class="folders__empty svelte-1tyszyy" role="status">${escape_html(folderActionMessage)}</p>`);
+				else $$renderer.push("<!--[-1-->");
 				$$renderer.push(`<!--]--> <dl class="folders__rows svelte-1tyszyy"><!--[-->`);
 				const each_array_2 = ensure_array_like(folders);
 				for (let $$index_2 = 0, $$length = each_array_2.length; $$index_2 < $$length; $$index_2++) {
 					let folder = each_array_2[$$index_2];
-					$$renderer.push(`<div class="folders__row svelte-1tyszyy"><dt class="folders__path svelte-1tyszyy" translate="no"${attr("title", folder.rootPath)}>${escape_html(folder.rootPath)}</dt> <dd class="folders__files num-unit svelte-1tyszyy">${escape_html(t("dashboard.count_items", { count: formatNumber(folder.filesSeen) }))}</dd> <dd class="folders__bytes num-unit svelte-1tyszyy">${escape_html(formatBytes(folder.bytesSeen))}</dd> <dd class="folders__seen svelte-1tyszyy">${escape_html((folder.lastScanAt > 0 ? formatRelativeActivity(folder.lastScanAt * 1e3, nowMs) : null) ?? "—")}</dd> <dd class="folders__actions svelte-1tyszyy"><button class="chip-btn" type="button"${attr("disabled", false, true)}>${escape_html(rescanningFolder === folder.rootPath ? t("dashboard.folders_requesting") : t("dashboard.folders_rescan"))}</button></dd> `);
+					$$renderer.push(`<div class="folders__row svelte-1tyszyy"><dt class="folders__path svelte-1tyszyy" translate="no"${attr("title", folder.rootPath)}>${escape_html(folder.rootPath)}</dt> <dd class="folders__files num-unit svelte-1tyszyy">${escape_html(t("dashboard.count_items", { count: formatNumber(folder.filesSeen) }))}</dd> <dd class="folders__bytes num-unit svelte-1tyszyy">${escape_html(formatBytes(folder.bytesSeen))}</dd> <dd class="folders__seen svelte-1tyszyy">${escape_html((folder.lastScanAt > 0 ? formatRelativeActivity(folder.lastScanAt * 1e3, nowMs) : null) ?? "—")}</dd> <dd class="folders__actions svelte-1tyszyy"><button class="chip-btn" type="button"${attr("disabled", false, true)}${attr("aria-busy", rescanningFolder === folder.rootPath)}>${escape_html(t("dashboard.folders_rescan"))}</button></dd> `);
 					if (totalFolderBytes() > 0) $$renderer.push(`<!--[0--><dd class="folders__bar svelte-1tyszyy" aria-hidden="true"><span class="folders__bar-fill svelte-1tyszyy"${attr_style("", { width: `${Math.max(2, Math.round(folder.bytesSeen / totalFolderBytes() * 100))}%` })}></span></dd>`);
 					else $$renderer.push("<!--[-1-->");
 					$$renderer.push(`<!--]--></div>`);
 				}
 				$$renderer.push(`<!--]--></dl></section>`);
+			} else if (scanFolderCount === 0) {
+				$$renderer.push(`<!--[1--><section class="panel folders svelte-1tyszyy" data-testid="dashboard-folders-empty"><div class="folders__head svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.folders_title_empty"))}</h2> <button class="btn btn--emphasis" type="button"${attr("disabled", addingFolder, true)}${attr("aria-busy", addingFolder)}>${escape_html(t("dashboard.folders_add"))}</button></div> <p class="folders__empty svelte-1tyszyy">${escape_html(t("dashboard.folders_empty"))}</p> `);
+				if (folderActionMessage) $$renderer.push(`<!--[0--><p class="folders__empty svelte-1tyszyy" role="status">${escape_html(folderActionMessage)}</p>`);
+				else $$renderer.push("<!--[-1-->");
+				$$renderer.push(`<!--]--></section>`);
 			} else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--> <div class="dash__grid svelte-1tyszyy"><section class="panel svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.panel_throughput"))}</h2><p${attr_class("panel__value svelte-1tyszyy", void 0, { "panel__value--text": true })} data-testid="dashboard-speed">${escape_html(speedText())}</p>`);
 			ProgressSparkline($$renderer, {
@@ -557,11 +627,11 @@ function _page($$renderer, $$props) {
 				height: 72,
 				label: t("dashboard.sparkline_label")
 			});
-			$$renderer.push(`<!----></section> <section class="panel svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.panel_resources"))}</h2><dl class="panel__rows svelte-1tyszyy"><div class="svelte-1tyszyy"><dt class="svelte-1tyszyy">${escape_html(t("dashboard.cpu"))}</dt><dd${attr_class("svelte-1tyszyy", void 0, { "panel__idle": idle() && view().cpuPermille === 0 })}>${escape_html(formatNumber(view().cpuPermille / 10, {
+			$$renderer.push(`<!----></section> <section class="panel svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.panel_resources"))}</h2><dl class="panel__rows svelte-1tyszyy"><div class="svelte-1tyszyy"><dt class="svelte-1tyszyy">${escape_html(t("dashboard.cpu"))}</dt><dd${attr_class("panel__mono svelte-1tyszyy", void 0, { "panel__idle": idle() && view().cpuPermille === 0 })}>${escape_html(formatNumber(view().cpuPermille / 10, {
 				minimumFractionDigits: 1,
 				maximumFractionDigits: 1
-			}))}%</dd></div><div class="svelte-1tyszyy"><dt class="svelte-1tyszyy">${escape_html(t("dashboard.memory"))}</dt><dd class="num-unit svelte-1tyszyy">${escape_html(formatBytes(view().rssBytes))}</dd></div><div class="svelte-1tyszyy"><dt class="svelte-1tyszyy">${escape_html(t("dashboard.last_activity"))}</dt><dd class="svelte-1tyszyy">${escape_html(activityText())}</dd></div>`);
-			if (view().pendingBytes > 0) $$renderer.push(`<!--[0--><div class="svelte-1tyszyy"><dt class="svelte-1tyszyy">${escape_html(t("dashboard.pending_bytes"))}</dt><dd class="num-unit svelte-1tyszyy">${escape_html(formatBytes(view().pendingBytes))}</dd></div>`);
+			}))}%</dd></div><div class="svelte-1tyszyy"><dt class="svelte-1tyszyy">${escape_html(t("dashboard.memory"))}</dt><dd class="panel__mono num-unit svelte-1tyszyy">${escape_html(formatBytes(view().rssBytes))}</dd></div><div class="svelte-1tyszyy"><dt class="svelte-1tyszyy">${escape_html(t("dashboard.last_activity"))}</dt><dd class="svelte-1tyszyy">${escape_html(activityText())}</dd></div>`);
+			if (view().pendingBytes > 0) $$renderer.push(`<!--[0--><div class="svelte-1tyszyy"><dt class="svelte-1tyszyy">${escape_html(t("dashboard.pending_bytes"))}</dt><dd class="panel__mono num-unit svelte-1tyszyy">${escape_html(formatBytes(view().pendingBytes))}</dd></div>`);
 			else $$renderer.push("<!--[-1-->");
 			$$renderer.push(`<!--]--></dl></section> <section class="panel svelte-1tyszyy"><h2 class="panel__title svelte-1tyszyy">${escape_html(t("dashboard.panel_scan"))}</h2> <dl class="panel__rows svelte-1tyszyy"><div class="svelte-1tyszyy"><dt class="svelte-1tyszyy">${escape_html(t("dashboard.scan_discovered"))}</dt><dd class="svelte-1tyszyy">${escape_html(t("dashboard.count_items", { count: formatNumber(view().scanDiscovered) }))}</dd></div> `);
 			if (folders.length === 0) {
@@ -606,7 +676,36 @@ function _page($$renderer, $$props) {
 					$$renderer.push("<!--]-->");
 				}
 			} else $$renderer.push("<!--[-1-->");
-			$$renderer.push(`<!--]--></section>`);
+			$$renderer.push(`<!--]--> `);
+			RelocateSuggestionDialog($$renderer, {
+				oldPath: suggestOldPath,
+				newPath: suggestNewPath,
+				matched: suggestMatched,
+				sampled: suggestSampled,
+				onyes: handleDashboardSuggestionYes,
+				onno: () => void handleDashboardSuggestionNo(),
+				get open() {
+					return suggestOpen;
+				},
+				set open($$value) {
+					suggestOpen = $$value;
+					$$settled = false;
+				}
+			});
+			$$renderer.push(`<!----> `);
+			RelocateFolderDialog($$renderer, {
+				oldPath: relocateOldPath,
+				initialNewPath: relocateInitialNewPath,
+				onrelocated: (result) => void handleDashboardRelocated(result),
+				get open() {
+					return relocateOpen;
+				},
+				set open($$value) {
+					relocateOpen = $$value;
+					$$settled = false;
+				}
+			});
+			$$renderer.push(`<!----></section>`);
 		}
 		do {
 			$$settled = true;

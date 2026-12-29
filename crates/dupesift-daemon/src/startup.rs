@@ -1,6 +1,6 @@
 use crate::unix_now;
 use dupesift_core::Result;
-use dupesift_db::{Database, repo::FingerprintSignalsRepo};
+use dupesift_db::Database;
 use dupesift_ipc::DaemonSettings;
 
 pub fn prepare_database(db: &mut Database) -> Result<DaemonSettings> {
@@ -20,8 +20,9 @@ pub fn prepare_database(db: &mut Database) -> Result<DaemonSettings> {
         crate::path_profile::PROFILE_KEY,
         &crate::path_profile::FORMAT_VERSION.to_string(),
     )?;
-    if let Err(error) =
-        crate::backup::cleanup_incomplete_snapshots(&crate::backup::default_backup_dir())
+    if let Some(path) = db.path()
+        && let Err(error) =
+            crate::backup::cleanup_incomplete_snapshots(&crate::backup::dir_for(path))
     {
         tracing::warn!(%error, "failed to clean up incomplete backup");
     }
@@ -35,11 +36,6 @@ pub fn prepare_database(db: &mut Database) -> Result<DaemonSettings> {
     })?;
     if crate::settings::ensure_system_excludes(&mut settings.exclude_rules) {
         crate::settings::save(db, &settings)?;
-    }
-    if let Ok(cleared) = FingerprintSignalsRepo::new(db.conn()).clear_legacy_audio()
-        && cleared > 0
-    {
-        tracing::info!(cleared, "cleared legacy audio fingerprints at startup");
     }
     Ok(settings)
 }

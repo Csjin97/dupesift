@@ -76,10 +76,12 @@
 
   let wasDisconnected = false;
   let pingInFlight = false;
+  let lastPingAttemptedAt: number | null = null;
 
   onMount(() => {
     progressStore.start();
     pingInFlight = true;
+    lastPingAttemptedAt = progressStore.lastSuccessAt;
     void pingDaemon().then((r) => {
       pingInFlight = false;
       pingAttempted = true;
@@ -95,12 +97,15 @@
     if (isShuttingDown || shutdownDone) return;
     if (progressStore.consecutiveErrors > 0) {
       wasDisconnected = true;
+      lastPingAttemptedAt = null;
     } else if (
       (wasDisconnected || !daemonPing.ok) &&
       progressStore.lastSuccessAt !== null &&
+      progressStore.lastSuccessAt !== lastPingAttemptedAt &&
       !pingInFlight
     ) {
       wasDisconnected = false;
+      lastPingAttemptedAt = progressStore.lastSuccessAt;
       pingInFlight = true;
       void pingDaemon().then((r) => {
         pingInFlight = false;
@@ -463,7 +468,8 @@
 <style>  .shell {
     --sidebar-w: min(clamp(14rem, 17.5vw, 18rem), 28vw);
     display: grid;
-    grid-template-columns: calc(var(--sidebar-w) + env(safe-area-inset-left, 0px)) 1fr;
+    grid-template-columns: calc(var(--sidebar-w) + env(safe-area-inset-left, 0px)) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     height: 100dvh;
   }
   .sidebar {
@@ -745,6 +751,8 @@
     margin: 0;
   }
   .shutdown-done-card__guide {
+    max-width: 100%;
+    overflow-wrap: anywhere;
     padding: 12px 18px;
     background: var(--color-canvas);
     border: 1px solid var(--color-hairline);
@@ -835,7 +843,7 @@
   }
 
   .shell--nav-collapsed {
-    grid-template-columns: calc(68px + env(safe-area-inset-left, 0px)) 1fr;
+    grid-template-columns: calc(68px + env(safe-area-inset-left, 0px)) minmax(0, 1fr);
   }
   .shell--nav-collapsed .sidebar {
     padding-left: max(10px, env(safe-area-inset-left, 0px));

@@ -263,7 +263,7 @@ function server_data_serializer(event, state) {
 	let promise_id = 1;
 	let max_nodes = -1;
 	const iterator = create_async_iterator();
-	const global = "__sveltekit_1qxivxb";
+	const global = "__sveltekit_oun1x9";
 	/** @type {(js: JavaScriptTag, id: number) => any} */
 	const defer = is_devalue_5 ? (_, id) => `${global}.defer(${id})` : (js, id) => js`globalThis[${global}].defer(${id})`;
 	/** @param {number} index */
@@ -1547,7 +1547,7 @@ async function render_response({ branch, fetched, page_config, status, error = n
 			"crossorigin"
 		]);
 	}
-	const global = "__sveltekit_1qxivxb";
+	const global = "__sveltekit_oun1x9";
 	const { data, chunks } = data_serializer.get_data(csp);
 	if (page_config.ssr && page_config.csr) body += `\n\t\t\t${fetched.map((item) => serialize_data(item, resolve_opts.filterSerializedResponseHeaders, is_prerendering(state))).join("\n			")}`;
 	if (page_config.csr && client) {
@@ -1571,7 +1571,7 @@ async function render_response({ branch, fetched, page_config, status, error = n
 			}
 		}
 		const blocks = [];
-		const properties = [`base: ${base_expression}`, `version: ${s("1797928850783")}`];
+		const properties = [`base: ${base_expression}`, `version: ${s("1798542035695")}`];
 		if (assets) properties.push(`assets: ${s(assets)}`);
 		if (client.uses_env_dynamic_public) properties.push(`env: ${load_env_eagerly ? "null" : devalue.uneval(rendered_env)}`);
 		if (chunks) {

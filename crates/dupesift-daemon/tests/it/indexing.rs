@@ -1330,10 +1330,47 @@ fn capped_fallback_pass_queues_and_drains_a_densify_revisit() {
         "twin copy inherited the capped fingerprint verbatim"
     );
 
+    let audio_of = |path: &PathBuf| -> Option<Vec<u8>> {
+        let id = FilesRepo::new(verify.conn())
+            .find_by_path(&NormalizedPath::new(path))
+            .expect("find")
+            .expect("row")
+            .id;
+        dupesift_db::repo::FingerprintSignalsRepo::new(verify.conn())
+            .get(id)
+            .expect("signals")
+            .expect("signals row")
+            .audio_fingerprint
+    };
+    for (path, blob) in [(&clip, b"synthetic-audio-a"), (&copy, b"synthetic-audio-b")] {
+        let id = FilesRepo::new(verify.conn())
+            .find_by_path(&NormalizedPath::new(path))
+            .expect("find")
+            .expect("row")
+            .id;
+        verify
+            .conn()
+            .execute(
+                "UPDATE fingerprint_signals SET audio_fingerprint=?1 WHERE file_id=?2",
+                (blob.as_slice(), id.0),
+            )
+            .expect("seed audio");
+    }
+
     daemon
         .step(&worker_db, &mut handler, NOW)
         .expect("step densify")
         .expect("densify task processed");
+    assert_eq!(
+        audio_of(&clip).as_deref(),
+        Some(&b"synthetic-audio-a"[..]),
+        "densify kept the clip's audio"
+    );
+    assert_eq!(
+        audio_of(&copy).as_deref(),
+        Some(&b"synthetic-audio-b"[..]),
+        "densify kept the twin's audio"
+    );
     assert!(
         daemon
             .step(&worker_db, &mut handler, NOW)

@@ -403,6 +403,73 @@ fn staging_lifecycle_and_invalidation_on_set_and_clear() {
 }
 
 #[test]
+fn set_and_clear_touch_only_pairs_inside_the_set() {
+    let db = open_in_memory().expect("db");
+    let names = ["file_a", "file_b", "file_c", "file_d"];
+    let ids: Vec<FileId> = names.iter().map(|n| seed(&db, n)).collect();
+    let repo = ReviewDecisionsRepo::new(db.conn());
+    let staged = |a: &str, b: &str| dupesift_db::repo::StagingReviewDecision {
+        path_a: format!("/synthetic/{a}.mp4"),
+        path_b: format!("/synthetic/{b}.mp4"),
+        ..preserved_pair()
+    };
+
+    repo.insert_staging(&[
+        staged("file_a", "file_b"),
+        staged("file_c", "file_b"),
+        staged("file_a", "file_d"),
+        staged("file_c", "file_d"),
+    ])
+    .unwrap();
+    repo.set_for_files(&[ids[3], ids[0]], ReviewDecision::Hold, 1)
+        .unwrap();
+    assert_eq!(repo.list_pending_staging().unwrap().len(), 3);
+
+    assert_eq!(
+        repo.set_for_files(
+            &[ids[2], ids[0], ids[1], ids[0]],
+            ReviewDecision::KeepBoth,
+            2
+        )
+        .unwrap(),
+        3
+    );
+    let left: Vec<(String, String)> = repo
+        .list_pending_staging()
+        .unwrap()
+        .into_iter()
+        .map(|s| (s.path_a, s.path_b))
+        .collect();
+    let key = |n: &str| NormalizedPath::new(format!("/synthetic/{n}.mp4")).compare_key();
+    assert_eq!(left, vec![(key("file_c"), key("file_d"))]);
+
+    assert_eq!(repo.clear_for_files(&ids[..3]).unwrap(), 3);
+    assert_eq!(
+        repo.list_valid().unwrap(),
+        vec![ReviewPair {
+            a: ids[0],
+            b: ids[3],
+            decision: ReviewDecision::Hold
+        }]
+    );
+    assert_eq!(repo.clear_for_files(&[ids[0]]).unwrap(), 0);
+}
+
+#[test]
+fn the_largest_review_set_is_written_in_one_call() {
+    let db = open_in_memory().expect("db");
+    let ids: Vec<FileId> = (0..256).map(|i| seed(&db, &format!("f{i:03}"))).collect();
+    let repo = ReviewDecisionsRepo::new(db.conn());
+    assert_eq!(
+        repo.set_for_files(&ids, ReviewDecision::NotDuplicate, 1)
+            .unwrap(),
+        256 * 255 / 2
+    );
+    assert_eq!(repo.list_valid().unwrap().len(), 256 * 255 / 2);
+    assert_eq!(repo.clear_for_files(&ids).unwrap(), 256 * 255 / 2);
+}
+
+#[test]
 fn staging_promotion_to_live_decision() {
     use dupesift_db::repo::StagingReviewDecision;
 
@@ -439,4 +506,68 @@ fn staging_promotion_to_live_decision() {
     assert_eq!(valid[0].decision, ReviewDecision::Hold);
 
     assert_eq!(repo.list_pending_staging().unwrap().len(), 0);
+}
+
+fn store_tier1(db: &dupesift_db::Database, file: FileId, tier1: &[u8], format_version: u32) {
+    dupesift_db::repo::FingerprintsRepo::new(db.conn())
+        .upsert(&dupesift_db::repo::Fingerprint {
+            file_id: file,
+            tier1_global: tier1.to_vec(),
+            tier2_temporal: None,
+            format_version,
+            created_at: 1,
+        })
+        .unwrap();
+}
+
+#[test]
+fn changed_tier1_at_the_same_format_puts_the_decision_under_recheck() {
+    let db = open_in_memory().unwrap();
+    let a = seed(&db, "recheck_a");
+    let b = seed(&db, "recheck_b");
+    let fingerprints = dupesift_db::repo::FingerprintsRepo::new(db.conn());
+    let repo = ReviewDecisionsRepo::new(db.conn());
+    store_tier1(&db, a, b"tier1-a", 9);
+    store_tier1(&db, b, b"tier1-b", 9);
+    repo.set_for_files(&[a, b], ReviewDecision::NotDuplicate, 10)
+        .unwrap();
+    let in_force = || repo.get_valid_for_pair(a, b).unwrap().is_some();
+    let rows = || -> i64 {
+        db.conn()
+            .query_row("SELECT COUNT(*) FROM review_decisions", [], |r| r.get(0))
+            .unwrap()
+    };
+
+    fingerprints.delete(a).unwrap();
+    store_tier1(&db, a, b"tier1-a", 9);
+    assert!(in_force(), "identical bytes keep the decision");
+
+    fingerprints.delete(b).unwrap();
+    store_tier1(&db, b, b"tier1-b-v10", 10);
+    store_tier1(&db, b, b"tier1-b-v11", 11);
+    assert!(in_force(), "a format change keeps the decision");
+
+    fingerprints.delete(a).unwrap();
+    fingerprints.delete(a).unwrap();
+    store_tier1(&db, a, b"tier1-a-rewritten", 9);
+    assert!(
+        !in_force(),
+        "changed content takes the decision out of force"
+    );
+    assert!(repo.list_valid().unwrap().is_empty());
+    assert_eq!(rows(), 1, "the row stays for audit");
+
+    repo.set_for_files(&[a, b], ReviewDecision::KeepBoth, 20)
+        .unwrap();
+    assert_eq!(
+        repo.get_valid_for_pair(a, b).unwrap(),
+        Some(ReviewDecision::KeepBoth)
+    );
+
+    store_tier1(&db, b, b"tier1-b-rewritten", 11);
+    assert!(!in_force(), "an in-place change also takes it out of force");
+    assert!(
+        repo.list_valid_among(&[a, b]).unwrap().is_empty(),
+        "every validity reader agrees"
+    );
 }

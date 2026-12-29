@@ -144,7 +144,7 @@ describe("invokeSafe busy retry", () => {
   });
 
   it("never retries a write on busy", async () => {
-    const { outcome, calls } = await run("delete_files", [busy]);
+    const { outcome, calls } = await run("bulk_delete_files", [busy]);
     expect(outcome.ok).toBe(false);
     expect(calls).toHaveLength(1);
   });

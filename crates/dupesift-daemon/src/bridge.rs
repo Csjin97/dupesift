@@ -63,8 +63,10 @@ pub(crate) use delete::reconcile_pending_deletes;
 pub(crate) use delete::remove_deleted_from_groups;
 mod library_view;
 mod precise_counts;
+mod relocation;
 mod run_control;
 use library_view::{LibraryPublisher, LibrarySettings, LibraryViewSnapshot, PublishedView};
+pub use relocation::{RelocateRefusal, RelocateResult};
 
 pub struct ReadPool {
     conns: Vec<Mutex<Database>>,
@@ -163,6 +165,7 @@ pub struct DaemonRequestHandler {
     throttle_control: Arc<crate::throttle::ThrottleControl>,
     thumbnails: Option<Arc<ThumbnailProvider>>,
     backup_dir: Option<std::path::PathBuf>,
+    snapshots: Arc<delete::BackgroundSnapshot>,
     metrics: crate::metrics::MetricsCollector,
     throughput: crate::metrics::ThroughputTracker,
     autostart_command: Option<String>,
@@ -357,6 +360,7 @@ impl DaemonRequestHandler {
             throttle_control: Arc::new(crate::throttle::ThrottleControl::default()),
             thumbnails: None,
             backup_dir: None,
+            snapshots: Arc::default(),
             metrics: crate::metrics::MetricsCollector::new(),
             throughput: crate::metrics::ThroughputTracker::new(),
             autostart_command: None,
@@ -415,6 +419,12 @@ impl DaemonRequestHandler {
     #[must_use]
     pub fn with_backup_dir(mut self, dir: std::path::PathBuf) -> Self {
         self.backup_dir = Some(dir);
+        self
+    }
+
+    #[must_use]
+    pub fn with_snapshot_min_interval(mut self, interval: std::time::Duration) -> Self {
+        self.snapshots = Arc::new(delete::BackgroundSnapshot::with_min_interval(interval));
         self
     }
 
@@ -1157,19 +1167,34 @@ impl DaemonRequestHandler {
         right_file_id: i64,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Reply {
-        struct EvidenceInputs {
-            learned: Option<(FileId, dupesift_db::repo::PartialEdgeSpan)>,
-            left: FileRecord,
-            right: FileRecord,
+        struct RelationKinds {
             has_near: bool,
             has_whole: bool,
             has_partial: bool,
+        }
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum LearnedRelationState {
+            None,
+            Confirmed,
+            VetoHit,
+        }
+        struct EvidenceInputs {
+            learned: Option<(FileId, dupesift_db::repo::PartialEdgeSpan)>,
+            learned_state: LearnedRelationState,
+            left: FileRecord,
+            right: FileRecord,
+            relations: RelationKinds,
+            intro_outro: bool,
             left_tier1: Option<Vec<u8>>,
             right_tier1: Option<Vec<u8>>,
             left_tier2: Option<Vec<u8>>,
             right_tier2: Option<Vec<u8>>,
             left_partial: Option<Vec<u8>>,
             right_partial: Option<Vec<u8>>,
+            left_audio: Option<Vec<u8>>,
+            right_audio: Option<Vec<u8>>,
+            left_embedding: Option<dupesift_db::repo::LearnedEmbedding>,
+            right_embedding: Option<dupesift_db::repo::LearnedEmbedding>,
         }
 
         if left_file_id == right_file_id || cancel.load(std::sync::atomic::Ordering::Acquire) {
@@ -1180,6 +1205,7 @@ impl DaemonRequestHandler {
         };
         let left_id = FileId(left_file_id);
         let right_id = FileId(right_file_id);
+        let precise_model_id = self.throttle_control.precise_model_id();
 
         let loaded = self.with_read_db(|db| {
             let files = FilesRepo::new(db.conn());
@@ -1199,9 +1225,15 @@ impl DaemonRequestHandler {
             }
             let relations = SimilarityEdgesRepo::new(db.conn())
                 .list_direct_pair_relations(left_id, right_id)?;
+            let learned_repo = dupesift_db::repo::LearnedRelationsRepo::new(db.conn());
+            let learned_rel = learned_repo.get(left_id, right_id)?;
+            let learned_state = match learned_rel.as_ref() {
+                Some(r) if r.veto_hit => LearnedRelationState::VetoHit,
+                Some(r) if r.matched => LearnedRelationState::Confirmed,
+                _ => LearnedRelationState::None,
+            };
             let learned = if relations.is_empty() {
-                dupesift_db::repo::LearnedRelationsRepo::new(db.conn())
-                    .active_alignment(left_id, right_id)?
+                learned_repo.active_alignment(left_id, right_id)?
             } else {
                 None
             };
@@ -1212,6 +1244,7 @@ impl DaemonRequestHandler {
                 .iter()
                 .any(|r| r.trust_level == DbTrust::VeryLikely && r.non_transitive);
             let has_partial = relations.iter().any(|r| r.trust_level == DbTrust::Possible);
+            let intro_outro = relations.iter().any(|r| r.intro_outro);
             if learned.is_none() && !(has_near || has_whole || has_partial) {
                 return Ok(None);
             }
@@ -1252,19 +1285,53 @@ impl DaemonRequestHandler {
                 }
             }
 
+            let mut left_audio = None;
+            let mut right_audio = None;
+            for sig in
+                dupesift_db::repo::FingerprintSignalsRepo::new(db.conn()).get_by_ids(&pair_ids)?
+            {
+                if sig.file_id == left_id {
+                    left_audio = sig.audio_fingerprint;
+                } else if sig.file_id == right_id {
+                    right_audio = sig.audio_fingerprint;
+                }
+            }
+
+            let mut left_embedding = None;
+            let mut right_embedding = None;
+            if learned.is_some() {
+                for emb in dupesift_db::repo::LearnedEmbeddingsRepo::new(db.conn())
+                    .get_by_ids(&pair_ids, &precise_model_id)?
+                {
+                    if emb.file_id == left_id {
+                        left_embedding = Some(emb);
+                    } else if emb.file_id == right_id {
+                        right_embedding = Some(emb);
+                    }
+                }
+            }
+
             Ok(Some(EvidenceInputs {
                 learned,
+                learned_state,
                 left,
                 right,
-                has_near,
-                has_whole,
-                has_partial,
+                relations: RelationKinds {
+                    has_near,
+                    has_whole,
+                    has_partial,
+                },
+                intro_outro,
                 left_tier1,
                 right_tier1,
                 left_tier2,
                 right_tier2,
                 left_partial,
                 right_partial,
+                left_audio,
+                right_audio,
+                left_embedding,
+                right_embedding,
             }))
         });
 
@@ -1318,7 +1385,7 @@ impl DaemonRequestHandler {
                 return Ok(Some(start));
             }
             let mut candidates = Vec::new();
-            if inputs.has_near
+            if inputs.relations.has_near
                 && let (Some(lt1), Some(lt2), Some(rt1), Some(rt2)) = (
                     inputs.left_tier1.as_deref(),
                     inputs.left_tier2.as_deref(),
@@ -1338,7 +1405,7 @@ impl DaemonRequestHandler {
             {
                 candidates.push(pair);
             }
-            if inputs.has_whole
+            if inputs.relations.has_whole
                 && let (Some(lt2), Some(rt2)) =
                     (inputs.left_tier2.as_deref(), inputs.right_tier2.as_deref())
                 && let Some(pair) = dupesift_matcher::whole::matched_whole_scene_pair_cancellable(
@@ -1352,7 +1419,7 @@ impl DaemonRequestHandler {
             {
                 candidates.push(pair);
             }
-            if inputs.has_partial
+            if inputs.relations.has_partial
                 && let (Some(lp), Some(rp)) = (
                     inputs.left_partial.as_deref(),
                     inputs.right_partial.as_deref(),
@@ -1382,6 +1449,173 @@ impl DaemonRequestHandler {
             }
             Err(err) => return internal(&err),
         };
+        let left_duration_ms = inputs.left.duration.map_or(0, VideoDuration::as_millis);
+        let right_duration_ms = inputs.right.duration.map_or(0, VideoDuration::as_millis);
+        let left_audio = inputs
+            .left_audio
+            .as_deref()
+            .and_then(dupesift_matcher::audio::AudioFingerprint::decode);
+        let right_audio = inputs
+            .right_audio
+            .as_deref()
+            .and_then(dupesift_matcher::audio::AudioFingerprint::decode);
+        let veto_hit = inputs.learned_state == LearnedRelationState::VetoHit;
+
+        let visual = (|| -> Result<dupesift_matcher::evidence::PairVisualEvidence> {
+            if let Some((start, extent)) = alignment {
+                let stored_matched = u32::try_from(extent.matched_scenes).unwrap_or(u32::MAX);
+                let stored_clip = u32::try_from(extent.clip_scenes).unwrap_or(u32::MAX);
+                if let (Some(le), Some(re)) = (&inputs.left_embedding, &inputs.right_embedding) {
+                    let left_seq = dupesift_matcher::learned_verify::LearnedSequence::from_int8(
+                        &le.blob,
+                        usize::try_from(le.dims).unwrap_or(0),
+                        le.scale,
+                        le.phashes.clone(),
+                    );
+                    let right_seq = dupesift_matcher::learned_verify::LearnedSequence::from_int8(
+                        &re.blob,
+                        usize::try_from(re.dims).unwrap_or(0),
+                        re.scale,
+                        re.phashes.clone(),
+                    );
+                    return dupesift_matcher::evidence::collect_learned_visual_evidence(
+                        &dupesift_matcher::evidence::LearnedEvidenceRequest {
+                            left_seq: &left_seq,
+                            right_seq: &right_seq,
+                            left_duration_ms,
+                            right_duration_ms,
+                            left_start_ms: start.left_timestamp_ms,
+                            left_end_ms: extent.left_end_ms,
+                            right_start_ms: start.right_timestamp_ms,
+                            right_end_ms: extent.right_end_ms,
+                            stored_matched_scenes: stored_matched,
+                            stored_clip_scenes: stored_clip,
+                            veto_hit,
+                            left_audio: left_audio.as_ref(),
+                            right_audio: right_audio.as_ref(),
+                        },
+                        cancel,
+                    );
+                }
+                let offset = i64::try_from(start.right_timestamp_ms)
+                    .unwrap_or(i64::MAX)
+                    .saturating_sub(i64::try_from(start.left_timestamp_ms).unwrap_or(i64::MAX));
+                let (audio_verdict, audio_similarity_x1000) =
+                    dupesift_matcher::evidence::summarize_pair_audio_cancellable(
+                        left_audio.as_ref(),
+                        right_audio.as_ref(),
+                        Some(offset),
+                        cancel,
+                    )?;
+                return Ok(dupesift_matcher::evidence::PairVisualEvidence {
+                    segments: vec![dupesift_matcher::evidence::MatchedSegment {
+                        left_start_ms: start.left_timestamp_ms,
+                        left_end_ms: extent.left_end_ms.max(start.left_timestamp_ms),
+                        right_start_ms: start.right_timestamp_ms,
+                        right_end_ms: extent.right_end_ms.max(start.right_timestamp_ms),
+                        matched_scenes: stored_matched.max(1),
+                        total_scenes: stored_clip.max(stored_matched.max(1)),
+                        intro_outro: false,
+                    }],
+                    matched_scenes: stored_matched.max(1),
+                    total_scenes: stored_clip.max(stored_matched.max(1)),
+                    continuity: dupesift_matcher::evidence::ContinuityKind::Continuous,
+                    max_gap_ms: 0,
+                    static_background_caution: veto_hit
+                        && audio_verdict != dupesift_matcher::evidence::AudioVerdict::Confirmed,
+                    differing_scenes: Vec::new(),
+                    offset_ms: Some(offset),
+                    audio_verdict,
+                    audio_similarity_x1000,
+                });
+            }
+
+            let phash_pair = if inputs.relations.has_partial {
+                inputs
+                    .left_partial
+                    .as_deref()
+                    .zip(inputs.right_partial.as_deref())
+                    .or_else(|| {
+                        inputs
+                            .left_tier2
+                            .as_deref()
+                            .zip(inputs.right_tier2.as_deref())
+                    })
+            } else {
+                inputs
+                    .left_tier2
+                    .as_deref()
+                    .zip(inputs.right_tier2.as_deref())
+                    .or_else(|| {
+                        inputs
+                            .left_partial
+                            .as_deref()
+                            .zip(inputs.right_partial.as_deref())
+                    })
+            };
+
+            if let Some((lb, rb)) = phash_pair {
+                return dupesift_matcher::evidence::collect_phash_visual_evidence(
+                    &dupesift_matcher::evidence::PhashEvidenceRequest {
+                        left_blob: lb,
+                        right_blob: rb,
+                        left_duration_ms,
+                        right_duration_ms,
+                        anchor: matched,
+                        max_distance: dupesift_core::DEFAULT_PARTIAL_MAX_DISTANCE,
+                        intro_outro: inputs.intro_outro,
+                        veto_hit,
+                        left_audio: left_audio.as_ref(),
+                        right_audio: right_audio.as_ref(),
+                    },
+                    cancel,
+                );
+            }
+
+            let offset = i64::try_from(matched.right_timestamp_ms)
+                .unwrap_or(i64::MAX)
+                .saturating_sub(i64::try_from(matched.left_timestamp_ms).unwrap_or(i64::MAX));
+            let (audio_verdict, audio_similarity_x1000) =
+                dupesift_matcher::evidence::summarize_pair_audio_cancellable(
+                    left_audio.as_ref(),
+                    right_audio.as_ref(),
+                    Some(offset),
+                    cancel,
+                )?;
+            Ok(dupesift_matcher::evidence::PairVisualEvidence {
+                segments: vec![dupesift_matcher::evidence::MatchedSegment {
+                    left_start_ms: matched.left_timestamp_ms,
+                    left_end_ms: left_duration_ms.max(matched.left_timestamp_ms),
+                    right_start_ms: matched.right_timestamp_ms,
+                    right_end_ms: right_duration_ms.max(matched.right_timestamp_ms),
+                    matched_scenes: 1,
+                    total_scenes: 1,
+                    intro_outro: inputs.intro_outro,
+                }],
+                matched_scenes: 1,
+                total_scenes: 1,
+                continuity: dupesift_matcher::evidence::ContinuityKind::Continuous,
+                max_gap_ms: 0,
+                static_background_caution: veto_hit
+                    && audio_verdict != dupesift_matcher::evidence::AudioVerdict::Confirmed,
+                differing_scenes: Vec::new(),
+                offset_ms: Some(offset),
+                audio_verdict,
+                audio_similarity_x1000,
+            })
+        })();
+
+        let visual = match visual {
+            Ok(detail) => detail,
+            Err(dupesift_core::Error::Cancelled) => {
+                return Reply::single(Response::ComparisonEvidence(None));
+            }
+            Err(err) => return internal(&err),
+        };
+
+        let (audio_verdict, audio_similarity_x1000) =
+            (visual.audio_verdict, visual.audio_similarity_x1000);
+
         if !dupesift_ipc::is_valid_timestamp_ms(matched.left_timestamp_ms)
             || !dupesift_ipc::is_valid_timestamp_ms(matched.right_timestamp_ms)
             || !file_matches_on_disk_revision(&inputs.left)
@@ -1404,6 +1638,81 @@ impl DaemonRequestHandler {
             inputs.right.content_hash.as_ref(),
             inputs.right.quick_hash.as_ref(),
         );
+
+        let segments: Vec<dupesift_ipc::ComparisonSegment> = visual
+            .segments
+            .into_iter()
+            .filter(|s| {
+                dupesift_ipc::is_valid_timestamp_ms(s.left_start_ms)
+                    && dupesift_ipc::is_valid_timestamp_ms(s.left_end_ms)
+                    && dupesift_ipc::is_valid_timestamp_ms(s.right_start_ms)
+                    && dupesift_ipc::is_valid_timestamp_ms(s.right_end_ms)
+                    && s.left_start_ms <= s.left_end_ms
+                    && s.right_start_ms <= s.right_end_ms
+            })
+            .map(|s| dupesift_ipc::ComparisonSegment {
+                left_start_ms: s.left_start_ms,
+                left_end_ms: s.left_end_ms,
+                right_start_ms: s.right_start_ms,
+                right_end_ms: s.right_end_ms,
+                matched_scenes: s.matched_scenes,
+                total_scenes: s.total_scenes,
+                intro_outro: s.intro_outro,
+            })
+            .collect();
+
+        let differing_scenes: Vec<dupesift_ipc::ComparisonSceneSample> = visual
+            .differing_scenes
+            .into_iter()
+            .filter(|p| {
+                dupesift_ipc::is_valid_timestamp_ms(p.left_timestamp_ms)
+                    && dupesift_ipc::is_valid_timestamp_ms(p.right_timestamp_ms)
+            })
+            .take(dupesift_matcher::evidence::MAX_DIFFERING_SCENES)
+            .map(|p| dupesift_ipc::ComparisonSceneSample {
+                left_timestamp_ms: p.left_timestamp_ms,
+                right_timestamp_ms: p.right_timestamp_ms,
+                left_thumbnail_revision: crate::thumbnails::thumbnail_revision(
+                    &left_key,
+                    crate::thumbnails::ThumbnailFrame::for_request(Some(p.left_timestamp_ms), 0),
+                ),
+                right_thumbnail_revision: crate::thumbnails::thumbnail_revision(
+                    &right_key,
+                    crate::thumbnails::ThumbnailFrame::for_request(Some(p.right_timestamp_ms), 0),
+                ),
+            })
+            .collect();
+
+        let picture_source = if alignment.is_some() {
+            dupesift_ipc::PictureMatchSource::Learned
+        } else if inputs.learned_state == LearnedRelationState::Confirmed {
+            dupesift_ipc::PictureMatchSource::Both
+        } else {
+            dupesift_ipc::PictureMatchSource::Phash
+        };
+        let audio_status = match audio_verdict {
+            dupesift_matcher::evidence::AudioVerdict::Confirmed => {
+                dupesift_ipc::AudioMatchStatus::Confirmed
+            }
+            dupesift_matcher::evidence::AudioVerdict::Mismatch => {
+                dupesift_ipc::AudioMatchStatus::Mismatch
+            }
+            dupesift_matcher::evidence::AudioVerdict::Unavailable => {
+                dupesift_ipc::AudioMatchStatus::Unavailable
+            }
+        };
+        let continuity = match visual.continuity {
+            dupesift_matcher::evidence::ContinuityKind::Continuous => {
+                dupesift_ipc::AlignmentContinuity::Continuous
+            }
+            dupesift_matcher::evidence::ContinuityKind::Fragmented => {
+                dupesift_ipc::AlignmentContinuity::Fragmented
+            }
+            dupesift_matcher::evidence::ContinuityKind::None => {
+                dupesift_ipc::AlignmentContinuity::None
+            }
+        };
+
         Reply::single(Response::ComparisonEvidence(Some(
             dupesift_ipc::ComparisonFramePair {
                 left: dupesift_ipc::ComparisonFrameSide {
@@ -1434,6 +1743,18 @@ impl DaemonRequestHandler {
                     dupesift_ipc::ComparisonEvidenceKind::SceneMatch
                 },
                 alignment: alignment.map(|(_, extent)| extent),
+                segments,
+                summary: dupesift_ipc::ComparisonEvidenceSummary {
+                    picture_source,
+                    matched_scenes: visual.matched_scenes,
+                    total_scenes: visual.total_scenes,
+                    audio_status,
+                    audio_similarity_x1000,
+                    continuity,
+                    max_gap_ms: visual.max_gap_ms.min(dupesift_ipc::MAX_SAFE_TIMESTAMP_MS),
+                    static_background_caution: visual.static_background_caution,
+                },
+                differing_scenes,
             },
         )))
     }
@@ -1815,6 +2136,10 @@ impl DaemonRequestHandler {
             Action::RestoreReviewDecisions { groups, decisions } => {
                 self.restore_review_decisions(&groups, &decisions)
             }
+            Action::RelocateFolder { old, new, apply } => {
+                self.relocate_folder_reply(&old, &new, apply)
+            }
+            Action::SuggestRelocation { new } => self.suggest_relocation_reply(&new),
             Action::ClearLearnedEmbeddings => self.clear_learned_embeddings(),
             Action::SetPrecisePaused { paused } => self.set_precise_paused(paused),
         }
@@ -2318,12 +2643,37 @@ fn request_kind(request: &Request) -> &'static str {
         Request::CrossGroupConflicts { .. } => "cross_group_conflicts",
         Request::FolderStats => "folder_stats",
         Request::ListRedownloads => "list_redownloads",
+        Request::CountRedownloads => "count_redownloads",
+        Request::ClusterLocate { .. } => "cluster_locate",
         Request::ListHwaccelDevices => "list_hwaccel_devices",
         Request::ListMissingHolds => "list_missing_holds",
         Request::ComparisonEvidence { .. } => "comparison_evidence",
         Request::ReviewPairDecisions { .. } => "review_pair_decisions",
         Request::ClusterSearch { .. } => "cluster_search",
         Request::ClusterSearchStats { .. } => "cluster_search_stats",
+    }
+}
+
+impl DaemonRequestHandler {
+
+    pub fn handle_actions(&self, actions: Vec<Action>) -> Vec<Reply> {
+        let replies = actions
+            .into_iter()
+            .map(|action| {
+                let reply = self.action(action);
+                self.invalidate_progress_cache();
+                reply
+            })
+            .collect();
+        self.publish_after_action();
+        replies
+    }
+
+    pub fn undo_delete_batches(&self, batch_ids: &[i64]) -> Vec<Reply> {
+        let replies = self.undo_batches(batch_ids);
+        self.invalidate_progress_cache();
+        self.publish_after_action();
+        replies
     }
 }
 
@@ -2361,9 +2711,23 @@ impl RequestHandler for DaemonRequestHandler {
                 Ok(page) => Reply::single(Response::ClusterPage(page)),
                 Err(err) => internal(&err),
             },
-            Request::ClusterChanges { query, base_token } => {
-                match self.cluster_changes(&query, base_token) {
-                    Ok(changes) => Reply::single(Response::ClusterChanges(changes)),
+            Request::ClusterChanges {
+                query,
+                base_token,
+                limit,
+            } => match self.cluster_changes(&query, base_token, limit) {
+                Ok(changes) => Reply::single(Response::ClusterChanges(changes)),
+                Err(err) => internal(&err),
+            },
+            Request::ClusterLocate { group_id, reviews } => {
+                match self.cluster_locate(group_id, &reviews) {
+                    Ok(location) => Reply::single(Response::ClusterLocation(location)),
+                    Err(err) => internal(&err),
+                }
+            }
+            Request::CountRedownloads => {
+                match self.with_read_db(|db| FilesRepo::new(db.conn()).count_redownloads()) {
+                    Ok(count) => Reply::single(Response::RedownloadCount(count)),
                     Err(err) => internal(&err),
                 }
             }

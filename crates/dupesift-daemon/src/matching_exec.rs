@@ -14,6 +14,21 @@ const DB_LOCK_BACKOFF: std::time::Duration = std::time::Duration::from_millis(25
 
 const GAVE_UP_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
 
+const FAILED_PASS_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
+const MATCHING_PANICKED: &str = "matching worker panicked";
+
+fn is_fatal_matching_error(err: &Error) -> bool {
+    match err {
+        Error::ForeignDatabase => true,
+        Error::Database(message) => {
+            message.contains(MATCHING_PANICKED)
+                || message.contains("malformed")
+                || message.contains("not a database")
+        }
+        _ => false,
+    }
+}
+
 struct Job {
     processed: usize,
     foreground_drained: bool,
@@ -50,7 +65,9 @@ impl MatchingExecutor {
             .spawn(move || {
 
                 let mut pool: Option<(usize, rayon::ThreadPool)> = None;
-                while let Ok(mut job) = jobs.recv() {
+                let mut next = jobs.recv().ok();
+                let mut startup = true;
+                while let Some(mut job) = next {
                     refresh_matching_pool(&mut pool, job.settings.threads);
                     let result = run_matching_job(
                         &mut *handler,
@@ -60,10 +77,23 @@ impl MatchingExecutor {
                         &shutdown,
                     );
                     state.matching_active.store(false, Ordering::Release);
+                    let idle = startup && result.is_ok() && job.drained && job.processed == 0;
+                    startup = false;
                     if done.send((result, handler.matching_cadence())).is_err() {
                         break;
                     }
                     state.coordinator_wake.notify();
+                    next = if idle {
+                        wait_with_preload(
+                            &jobs,
+                            &mut *handler,
+                            pool.as_ref().map(|(_, p)| p),
+                            &state,
+                            &shutdown,
+                        )
+                    } else {
+                        jobs.recv().ok()
+                    };
                 }
             })
             .map_err(Error::Io)?;
@@ -206,6 +236,15 @@ impl MatchingExecutor {
                     self.retry_at = Some(std::time::Instant::now() + GAVE_UP_RETRY_DELAY);
                     return Ok(());
                 }
+
+                if let Err(ref err) = result
+                    && !is_fatal_matching_error(err)
+                {
+                    tracing::warn!(error = %err, "matching pass failed; retrying later");
+                    self.retry_at = Some(std::time::Instant::now() + FAILED_PASS_RETRY_DELAY);
+                    self.control.matching_active.store(false, Ordering::Release);
+                    return Ok(());
+                }
                 if let Err(ref err) = result {
                     self.state = ExecutorState::Failed;
                     self.last_error = Some(err.to_string());
@@ -234,6 +273,52 @@ impl MatchingExecutor {
     }
 }
 
+fn wait_with_preload(
+    jobs: &mpsc::Receiver<Job>,
+    handler: &mut (dyn TaskHandler + Send),
+    pool: Option<&rayon::ThreadPool>,
+    control: &ThrottleControl,
+    shutdown: &ShutdownToken,
+) -> Option<Job> {
+    match jobs.recv_timeout(std::time::Duration::from_millis(750)) {
+        Ok(job) => return Some(job),
+        Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+        Err(mpsc::RecvTimeoutError::Timeout) => {}
+    }
+    let start = std::time::Instant::now();
+    let mut pages = 0;
+
+    while !shutdown.is_triggered() {
+        match jobs.try_recv() {
+            Ok(job) => return Some(job),
+            Err(mpsc::TryRecvError::Disconnected) => return None,
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        let Some(_lease) = control.work_barrier.enter() else {
+            break;
+        };
+        let Some(pool) = pool else {
+            break;
+        };
+        match pool.install(|| handler.preload_partial_page()) {
+            Ok(true) => pages += 1,
+            Ok(false) => break,
+            Err(error) => {
+                tracing::warn!(%error, "partial preload stopped");
+                break;
+            }
+        }
+    }
+    if pages > 0 {
+        tracing::info!(
+            pages,
+            elapsed_ms = start.elapsed().as_millis(),
+            "partial preload finished"
+        );
+    }
+    jobs.recv().ok()
+}
+
 fn run_matching_job(
     handler: &mut (dyn TaskHandler + Send),
     pool: Option<&rayon::ThreadPool>,
@@ -260,7 +345,7 @@ fn run_matching_job(
                 None => run(),
             }
         }))
-        .unwrap_or_else(|_| Err(Error::Database("matching worker panicked".into())));
+        .unwrap_or_else(|_| Err(Error::Database(MATCHING_PANICKED.into())));
         if let Err(Error::Busy(reason)) = &result {
             generation_conflicts += u32::from(matches!(reason, BusyKind::MatchingSnapshotChanged));
             if shutdown.is_triggered() {
@@ -363,6 +448,48 @@ impl Drop for MatchingExecutor {
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn preload_yields_to_submitted_change_and_shutdown_between_pages() {
+        struct Probe(mpsc::Sender<()>, mpsc::Receiver<()>);
+        impl TaskHandler for Probe {
+            fn handle(&mut self, _: &dupesift_db::repo::Task) -> Result<()> {
+                Ok(())
+            }
+            fn preload_partial_page(&mut self) -> Result<bool> {
+                self.0.send(()).unwrap();
+                self.1.recv_timeout(Duration::from_secs(5)).unwrap();
+                Ok(true)
+            }
+        }
+        for cancel in [false, true] {
+            let (tx, started) = mpsc::channel();
+            let (resume, rx) = mpsc::channel();
+            let control = Arc::new(ThrottleControl::default());
+            control.set_indexing_enabled(false);
+            let stop = ShutdownToken::new();
+            let mut executor =
+                MatchingExecutor::spawn(Box::new(Probe(tx, rx)), control.clone(), stop.clone())
+                    .unwrap();
+            executor
+                .submit(0, true, control.matching_settings())
+                .unwrap();
+            run_until_idle(&mut executor, Duration::from_secs(5));
+            started.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(!control.is_matching_active());
+            if cancel {
+                stop.trigger();
+            } else {
+                executor
+                    .submit(1, true, control.matching_settings())
+                    .unwrap();
+            }
+            resume.send(()).unwrap();
+            run_until_idle(&mut executor, Duration::from_secs(5));
+            drop(executor);
+            assert!(started.try_recv().is_err());
+        }
+    }
+
     #[test]
     fn matching_completion_wakes_the_coordinator() {
         let control = Arc::new(ThrottleControl::default());
@@ -565,6 +692,78 @@ mod tests {
         matcher.retry_at = Some(std::time::Instant::now());
         assert!(matcher.take_due_retry(), "때가 되면 한 번 재시도한다");
         assert!(!matcher.take_due_retry(), "재시도 표시는 한 번만 쓴다");
+    }
+
+    struct FailFirstPassMatcher {
+        error: std::sync::Mutex<Option<Error>>,
+        attempts: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl TaskHandler for FailFirstPassMatcher {
+        fn handle(&mut self, _: &dupesift_db::repo::Task) -> Result<()> {
+            unreachable!()
+        }
+        fn after_burst_chunk(&mut self, _: usize, _: bool) -> Result<()> {
+            self.attempts.fetch_add(1, Ordering::SeqCst);
+            self.error.lock().unwrap().take().map_or(Ok(()), Err)
+        }
+    }
+
+    fn spawn_failing_first(
+        error: Error,
+    ) -> (MatchingExecutor, Arc<std::sync::atomic::AtomicUsize>) {
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let matcher = MatchingExecutor::spawn(
+            Box::new(FailFirstPassMatcher {
+                error: std::sync::Mutex::new(Some(error)),
+                attempts: Arc::clone(&attempts),
+            }),
+            Arc::new(ThrottleControl::default()),
+            ShutdownToken::new(),
+        )
+        .unwrap();
+        (matcher, attempts)
+    }
+
+    #[test]
+    fn a_failed_pass_is_retried_instead_of_failing_the_executor() {
+        let (mut matcher, attempts) =
+            spawn_failing_first(Error::Database("database or disk is full".into()));
+        let settings = crate::ThrottleControl::default().matching_settings();
+        matcher.submit(1, false, settings).unwrap();
+        run_until_idle(&mut matcher, Duration::from_secs(10));
+        assert!(!matcher.status().is_failed());
+        assert!(
+            matcher.retry_at.is_some(),
+            "the failed pass is retried later"
+        );
+
+        matcher.retry_at = Some(std::time::Instant::now());
+        assert!(matcher.take_due_retry());
+        matcher.submit(1, false, settings).unwrap();
+        run_until_idle(&mut matcher, Duration::from_secs(10));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert!(!matcher.status().is_failed());
+        assert!(matcher.retry_at.is_none());
+    }
+
+    #[test]
+    fn a_corrupt_database_still_fails_the_executor() {
+        let (mut matcher, _) =
+            spawn_failing_first(Error::Database("database disk image is malformed".into()));
+        matcher
+            .submit(
+                1,
+                false,
+                crate::ThrottleControl::default().matching_settings(),
+            )
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while matcher.is_busy() {
+            let _ = matcher.collect();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matcher.status().is_failed());
     }
 
     #[test]

@@ -55,6 +55,7 @@ impl<'a> WholeIndexRepo<'a> {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn difference_from_active_tier2(&self) -> Result<Vec<FileId>> {
         let mut stmt = self
             .conn

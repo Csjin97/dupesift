@@ -1,0 +1,1 @@
+import{E as e,ct as t,lt as n,n as r}from"../chunks/caUPveUp.js";import"../chunks/BZMEhGGV.js";import{n as i}from"../chunks/Co7CuRgm.js";function a(a,o){n(o,!1),e(()=>{i(`/options#licenses`,{replace:!0})}),r(),t()}export{a as component};

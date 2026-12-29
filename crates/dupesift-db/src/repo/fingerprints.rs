@@ -216,6 +216,7 @@ impl<'a> FingerprintsRepo<'a> {
         Ok(rows)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn list_active_partial_or_skipped(&self) -> Result<Vec<FileId>> {
         let mut stmt = self
             .conn
@@ -235,6 +236,7 @@ impl<'a> FingerprintsRepo<'a> {
         Ok(rows)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn list_active_partial_or_skipped_excluding_reasons(
         &self,
         exclude_skip_reasons: &[&str],
@@ -384,6 +386,7 @@ impl<'a> FingerprintsRepo<'a> {
             .map_err(map_err)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn clear_partial_skip(&self, file_id: FileId) -> Result<usize> {
         self.conn
             .prepare_cached(

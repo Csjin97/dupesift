@@ -1260,6 +1260,29 @@ fn roots_to_unwatch(
         .collect()
 }
 
+fn register_dynamic_roots(
+    folders: impl IntoIterator<Item = PathBuf>,
+    active_watched: &mut std::collections::HashSet<PathBuf>,
+    watch_gap: &mut std::collections::HashSet<PathBuf>,
+    mut watch: impl FnMut(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let mut rewatched = Vec::new();
+    for path in folders {
+        if active_watched.contains(&path) {
+            continue;
+        }
+        if watch(&path) {
+            if watch_gap.remove(&path) {
+                rewatched.push(path.clone());
+            }
+            active_watched.insert(path);
+        } else {
+            watch_gap.insert(path);
+        }
+    }
+    rewatched
+}
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub fn run_event_loop<M, W>(
     rx: &Receiver<notify::Result<Event>>,
@@ -1280,6 +1303,12 @@ where
     let mut debouncer = Debouncer::new(config.quiet_period);
     let mut stats = WatchStats::default();
 
+    if let Some(sink) = &config.recovery_sink {
+        shutdown.inner.watch_wake.register(sink);
+        if let Some(control) = &config.throttle_control {
+            control.watch_wake.register(sink);
+        }
+    }
     let mut last_settings_check = monotonic_ns();
     let settings_generation = || {
         config
@@ -1294,6 +1323,19 @@ where
         initial_roots.iter().cloned().collect();
 
     let explicit_roots = explicit_roots(initial_roots, &current_settings.scan_folders);
+
+    let mut watch_gap: std::collections::HashSet<PathBuf> = if watcher.is_some() {
+        current_settings
+            .scan_folders
+            .iter()
+            .filter(|_| current_settings.auto_index)
+            .map(|folder| crate::scan_root_path(folder))
+            .filter(|path| !active_watched.contains(path))
+            .collect()
+    } else {
+        std::collections::HashSet::new()
+    };
+    let mut rewatched: Vec<PathBuf> = Vec::new();
     let mut last_reconcile: Option<i64> = None;
     let mut reconcile_cache = ReconcileCache::default();
     let mut recovery = crate::watch_recovery::WatchRecovery::default();
@@ -1338,21 +1380,25 @@ where
             current_options = current_options.with_excludes(&new_settings.exclude_rules);
 
             if let Some(ref mut w) = watcher {
-                for folder in new_settings
+                let folders = new_settings
                     .scan_folders
                     .iter()
                     .filter(|_| new_settings.auto_index)
-                {
-                    let path = crate::scan_root_path(folder);
-                    if !active_watched.contains(&path) {
-                        if w.watch(&path, RecursiveMode::Recursive).is_err() {
-                            tracing::warn!(path = %crate::redact::redact_fs_path(&path), "could not dynamically watch path");
+                    .map(|folder| crate::scan_root_path(folder));
+                rewatched.extend(register_dynamic_roots(
+                    folders,
+                    &mut active_watched,
+                    &mut watch_gap,
+                    |path| {
+                        if w.watch(path, RecursiveMode::Recursive).is_err() {
+                            tracing::warn!(path = %crate::redact::redact_fs_path(path), "could not dynamically watch path");
+                            false
                         } else {
-                            tracing::info!(path = %crate::redact::redact_fs_path(&path), "dynamically watching for changes");
-                            active_watched.insert(path);
+                            tracing::info!(path = %crate::redact::redact_fs_path(path), "dynamically watching for changes");
+                            true
                         }
-                    }
-                }
+                    },
+                ));
 
                 for path in roots_to_unwatch(&active_watched, &new_settings, &explicit_roots) {
                     if w.unwatch(&path).is_err() {
@@ -1375,7 +1421,13 @@ where
                 recovery.lost(&paths);
                 stats.dirty_signals += 1;
             }
+
+            if !rewatched.is_empty() {
+                recovery.lost(&rewatched);
+                stats.dirty_signals += 1;
+            }
         }
+        rewatched.clear();
 
         let busy = debouncer.pending_len() > 0 || !recovery.is_clean();
         let wait = if busy {
@@ -1384,6 +1436,7 @@ where
             WATCH_QUIESCENT_WAIT.max(config.poll_interval)
         };
         match rx.recv_timeout(wait) {
+            Ok(Ok(event)) if event.info() == Some(crate::watch_inbox::WAKE_INFO) => continue,
             Ok(first) => {
                 let now = monotonic_ns();
                 let auto_index = current_settings.auto_index;
@@ -1635,6 +1688,7 @@ fn record_event(
     options: &ScanOptions,
 ) {
     match item {
+        Ok(event) if event.info() == Some(crate::watch_inbox::WAKE_INFO) => {}
         Ok(event) => {
             stats.events_seen += 1;
             if auto_index {
@@ -1825,6 +1879,50 @@ impl FileWatcher {
     }
 }
 
+#[test]
+fn quiescent_watcher_wakes_for_settings_and_shutdown() {
+    let control = std::sync::Arc::new(crate::ThrottleControl::default());
+    let shutdown = ShutdownToken::new();
+    let token = shutdown.clone();
+    let (sink, rx) = crate::EventSink::channel(4);
+    let config = WatchConfig {
+        recovery_sink: Some(std::sync::Arc::new(sink)),
+        throttle_control: Some(control.clone()),
+        ..WatchConfig::default()
+    };
+    let (tx, ticks) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let mut db = dupesift_db::open_in_memory().unwrap();
+        run_event_loop(
+            &rx,
+            &config,
+            &mut db,
+            &token,
+            None,
+            &[],
+            || {
+                tx.send(()).unwrap();
+                0
+            },
+            crate::unix_now,
+        )
+        .unwrap()
+    });
+
+    ticks.recv().unwrap();
+    ticks.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    let start = Instant::now();
+    control.queue_settings(dupesift_ipc::DaemonSettings::default());
+    ticks.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(start.elapsed() < Duration::from_secs(1), "settings wake");
+    std::thread::sleep(Duration::from_millis(20));
+    let start = Instant::now();
+    shutdown.trigger();
+    assert_eq!(worker.join().unwrap().events_seen, 0);
+    assert!(start.elapsed() < Duration::from_secs(1), "shutdown wake");
+}
+
 fn notify_err(err: &notify::Error) -> Error {
 
     let message = match &err.kind {
@@ -1839,6 +1937,42 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use dupesift_db::repo::{TaskQueueRepo, TaskState};
+
+    #[test]
+    fn a_root_that_attaches_after_a_failed_watch_is_reported_once() {
+        use std::collections::HashSet;
+        use std::path::PathBuf;
+
+        let fresh = PathBuf::from("/synthetic/fresh");
+        let flaky = PathBuf::from("/synthetic/flaky");
+        let mut watched = HashSet::new();
+        let mut gap = HashSet::from([PathBuf::from("/synthetic/startup-miss")]);
+        let roots = || {
+            vec![
+                fresh.clone(),
+                flaky.clone(),
+                PathBuf::from("/synthetic/startup-miss"),
+            ]
+        };
+
+        let up = super::register_dynamic_roots(roots(), &mut watched, &mut gap, |p| p == fresh);
+        assert!(
+            up.is_empty(),
+            "fresh attached at once: initial scan covers it"
+        );
+        assert_eq!(gap.len(), 2, "flaky and the startup miss wait: {gap:?}");
+
+        let up = super::register_dynamic_roots(roots(), &mut watched, &mut gap, |_| true);
+        let up: HashSet<_> = up.into_iter().collect();
+        assert_eq!(
+            up,
+            HashSet::from([flaky.clone(), PathBuf::from("/synthetic/startup-miss")])
+        );
+        assert!(gap.is_empty());
+
+        let up = super::register_dynamic_roots(roots(), &mut watched, &mut gap, |_| true);
+        assert!(up.is_empty(), "reported once");
+    }
 
     fn indexed_pending_files(db: &mut dupesift_db::Database, count: i64) {
         db.transaction(|conn| {

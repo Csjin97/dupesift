@@ -316,6 +316,15 @@ impl BootstrapState {
     async fn snapshot(&self) -> BootstrapInner {
         self.inner.read().await.clone()
     }
+
+    pub(crate) async fn current_db_path(&self) -> Option<PathBuf> {
+        let gate = self.inner.read().await.db_path.clone();
+        gate.or_else(|| self.db_location.as_ref().map(|(path, _)| path.clone()))
+    }
+
+    pub(crate) async fn phase(&self) -> BootstrapPhase {
+        self.inner.read().await.phase
+    }
 }
 
 pub fn create_bootstrap_routes(state: BootstrapState) -> Router {
@@ -333,6 +342,19 @@ pub fn create_bootstrap_routes(state: BootstrapState) -> Router {
         .route(
             "/api/bootstrap/db-location/select",
             post(handle_db_location_select),
+        )
+        .route("/api/bootstrap/backups", get(crate::backups::handle_list))
+        .route(
+            "/api/bootstrap/backups/preview",
+            post(crate::backups::handle_preview),
+        )
+        .route(
+            "/api/bootstrap/backups/restore",
+            post(crate::backups::handle_restore),
+        )
+        .route(
+            "/api/bootstrap/backups/cancel",
+            post(crate::backups::handle_cancel),
         )
         .route("/api/login", post(crate::auth::handle_login))
         .route("/api/logout", post(crate::auth::handle_logout))

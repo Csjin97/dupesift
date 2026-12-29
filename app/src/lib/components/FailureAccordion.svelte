@@ -113,9 +113,9 @@
 
     {#if open}
       {#if error}
-        <p role="alert">{error}</p>
+        <p class="failures__notice failures__notice--error" role="alert">{error}</p>
       {/if}
-      {#if message}<p role="status">{message}</p>{/if}
+      {#if message}<p class="failures__notice" role="status">{message}</p>{/if}
       <div class="failures__controls">
         {#if onreload}<button class="chip-btn" type="button" disabled={loading || retrying} onclick={onreload}>{t("failure_accordion.reload_list")}</button>{/if}
         {#if onretry}
@@ -208,7 +208,18 @@
   </section>
 {/if}
 
-<style>  .failures__controls {
+<style>  .failures__notice {
+    margin: 0;
+    padding: var(--space-xxs) var(--space-sm) 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--type-body-sm-size);
+    color: var(--color-body);
+  }
+  .failures__notice--error {
+    color: var(--color-warning-text);
+  }
+  .failures__controls {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -262,6 +273,8 @@
     color: var(--color-warning-text);
   }
   .failures__title {
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-weight: var(--font-weight-strong);
     font-variant-numeric: tabular-nums;
     color: var(--color-body-strong);
@@ -270,6 +283,8 @@
     color: var(--color-warning-text);
   }
   .failures__hint {
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--color-muted);
     font-size: var(--type-body-sm-size);
   }
@@ -293,6 +308,7 @@
   .failures__summary {
     display: flex;
     flex-wrap: wrap;
+    min-width: 0;
     gap: var(--space-xs);
     align-items: baseline;
     width: 100%;
@@ -325,6 +341,7 @@
   }
   .failures__detail {
     margin-top: var(--space-xs);
+    min-width: 0;
     padding: var(--space-xs);
     background: var(--color-canvas-soft);
     border-radius: var(--radius-md);

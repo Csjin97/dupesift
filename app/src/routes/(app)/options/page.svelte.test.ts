@@ -4,7 +4,12 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/sv
 import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultSettings, type Settings } from "#lib/data/settings.ts";
-import type { OperationArtifact, ProgressSnapshot } from "#lib/model/types.ts";
+import type {
+  BackupListState,
+  OperationArtifact,
+  ProgressSnapshot,
+  RelocationSuggestion,
+} from "#lib/model/types.ts";
 import { t } from "#lib/i18n/index.ts";
 
 const mocks = vi.hoisted(() => ({
@@ -18,6 +23,18 @@ const mocks = vi.hoisted(() => ({
   cleanupOperationArtifacts: vi.fn(),
   progress: vi.fn(async (): Promise<ProgressSnapshot> => ({ pending: 0, running: 0, done: 0, failed: 0, runState: "idle" })),
   engineStatus: vi.fn(async () => null),
+  relocateFolder: vi.fn(),
+  suggestRelocation: vi.fn(async (..._args: unknown[]): Promise<RelocationSuggestion> => ({
+    suggested: false,
+  })),
+  listBackups: vi.fn(async (..._args: unknown[]): Promise<BackupListState> => ({
+    backups: [],
+    pendingRestore: null,
+    lastRestore: null,
+  })),
+  previewRestore: vi.fn(),
+  requestRestore: vi.fn(),
+  cancelRestore: vi.fn(),
 }));
 
 vi.mock("#lib/ipc/rpc.ts", async () => {
@@ -46,12 +63,19 @@ vi.mock("#lib/app-data.ts", () => ({
     cleanupOperationArtifacts: (...args: unknown[]) => mocks.cleanupOperationArtifacts(...args),
     progress: () => mocks.progress(),
     engineStatus: () => mocks.engineStatus(),
+    relocateFolder: (...args: unknown[]) => mocks.relocateFolder(...args),
+    suggestRelocation: (...args: unknown[]) => mocks.suggestRelocation(...args),
+    listBackups: (...args: unknown[]) => mocks.listBackups(...args),
+    previewRestore: (...args: unknown[]) => mocks.previewRestore(...args),
+    requestRestore: (...args: unknown[]) => mocks.requestRestore(...args),
+    cancelRestore: (...args: unknown[]) => mocks.cancelRestore(...args),
   },
 }));
 
 import Page from "./+page.svelte";
 import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
 import { progressStore } from "#lib/stores/progressStore.svelte.ts";
+import { REVIEW_BANNER_STORAGE_KEY, reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
 
 interface MockWireSettings {
   scan_folders: string[];
@@ -124,6 +148,7 @@ describe("Options page log level persistence & filter status", () => {
     vi.clearAllMocks();
     settingsStore.reset();
     progressStore.clearSnapshot();
+    reviewBannerStore.reset();
     sessionStorage.clear();
     if (window.location.hash) window.location.hash = "";
     (window as unknown as Record<string, unknown>).__DUPESIFT_WEB__ = true;
@@ -1088,5 +1113,247 @@ describe("Options page log level persistence & filter status", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("AG-9: resets reviewBannerStore after library reset succeeds", async () => {
+    reviewBannerStore.save({
+      detail: "deleted 2 files",
+      visible: true,
+      ok: true,
+      deleteBatchIds: [42],
+      reviewUndo: null,
+    });
+    const wire = makeWireSettings();
+    mocks.invokeSafe.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_settings") return wire;
+      return [];
+    });
+
+    render(Page);
+    await fireEvent.click(await screen.findByRole("button", { name: t("options.reset_library") }));
+    const dialog = await screen.findByRole("dialog");
+    const ack = dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    await fireEvent.click(ack);
+    const confirmBtn = Array.from(dialog.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === t("options.reset_library"),
+    )!;
+    await fireEvent.click(confirmBtn);
+
+    await waitFor(() => expect(mocks.runCommand).toHaveBeenCalledWith("reset"));
+    await waitFor(() => expect(reviewBannerStore.get().visible).toBe(false));
+    expect(reviewBannerStore.get().deleteBatchIds).toEqual([]);
+    expect(window.sessionStorage.getItem(REVIEW_BANNER_STORAGE_KEY)).toBeNull();
+  });
+
+  it("relocates a registered folder via preview and apply, then refreshes the folder list", async () => {
+    let folders = ["/synthetic/offline-drive/videos", "/synthetic/keep/videos"];
+    mocks.invokeSafe.mockImplementation(async (cmd: string) => {
+      if (cmd === "get_settings") return makeWireSettings({ scan_folders: folders });
+      return [];
+    });
+    mocks.relocateFolder
+      .mockResolvedValueOnce({ accepted: true, applied: false, files: 15, staging: 0 })
+      .mockImplementationOnce(async (_old: string, next: string) => {
+        folders = [next, "/synthetic/keep/videos"];
+        return { accepted: true, applied: true, files: 15, staging: 0 };
+      });
+
+    render(Page);
+    const relocateBtns = await screen.findAllByTestId("relocate-folder-btn");
+    expect(relocateBtns).toHaveLength(2);
+
+    await fireEvent.click(relocateBtns[0]);
+    expect(await screen.findByTestId("relocate-old-path")).toHaveTextContent(
+      "/synthetic/offline-drive/videos",
+    );
+
+    await fireEvent.input(screen.getByTestId("relocate-new-path-input"), {
+      target: { value: "/synthetic/new-drive/videos" },
+    });
+    await fireEvent.click(screen.getByTestId("relocate-check-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("relocate-preview")).toHaveTextContent(
+        "파일 15개의 판단·그룹을 새 위치로 옮깁니다",
+      );
+    });
+
+    await fireEvent.click(screen.getByTestId("relocate-apply-btn"));
+
+    await waitFor(() => {
+      expect(screen.getByText("/synthetic/new-drive/videos")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("/synthetic/offline-drive/videos")).toBeNull();
+    expect(screen.getByTestId("save-status")).toHaveTextContent(
+      t("options.relocate_saved_pill", { count: "15" }),
+    );
+  });
+
+  it("checks suggestRelocation before adding a folder: yes opens prefilled RelocateFolderDialog, no/error/no-suggestion runs plain add", async () => {
+    let folders = ["/synthetic/offline/videos"];
+    const writes: unknown[] = [];
+    mocks.invokeSafe.mockImplementation(async (cmd: string, args?: { settings?: { add_folders?: string[] } }) => {
+      if (cmd === "get_settings") return makeWireSettings({ scan_folders: folders });
+      if (cmd === "set_settings") {
+        writes.push(args);
+        const added = args?.settings?.add_folders ?? [];
+        folders = [...folders, ...added];
+        return makeWireSettings({ scan_folders: folders });
+      }
+      return [];
+    });
+
+    render(Page);
+    const input = await screen.findByPlaceholderText(t("options.folder_placeholder"));
+    const addBtn = screen.getAllByRole("button", { name: t("options.add_btn") })[0];
+
+    mocks.suggestRelocation.mockResolvedValueOnce({
+      suggested: true,
+      oldPath: "/synthetic/offline/videos",
+      matched: 8,
+      sampled: 10,
+    });
+    await fireEvent.input(input, { target: { value: "/synthetic/moved/videos" } });
+    await fireEvent.click(addBtn);
+
+    const suggestDialog = await screen.findByTestId("relocate-suggestion-dialog");
+    expect(suggestDialog).toHaveTextContent("/synthetic/offline/videos");
+    expect(suggestDialog).toHaveTextContent("/synthetic/moved/videos");
+    expect(writes).toHaveLength(0);
+
+    await fireEvent.click(screen.getByTestId("relocate-suggest-yes"));
+    expect(await screen.findByTestId("relocate-old-path")).toHaveTextContent(
+      "/synthetic/offline/videos",
+    );
+    expect(screen.getByTestId("relocate-new-path-input")).toHaveValue("/synthetic/moved/videos");
+    expect(writes).toHaveLength(0);
+
+    const relocateCancelBtn = Array.from(
+      screen.getByTestId("relocate-folder-dialog").querySelectorAll("button"),
+    ).find((b) => b.textContent?.trim() === t("common.cancel"))!;
+    await fireEvent.click(relocateCancelBtn);
+    const reopenedSuggest = await screen.findByTestId("relocate-suggestion-dialog");
+    expect(reopenedSuggest).toHaveAttribute("open");
+    expect(reopenedSuggest).toHaveTextContent("/synthetic/offline/videos");
+    expect(reopenedSuggest).toHaveTextContent("/synthetic/moved/videos");
+    expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("8");
+    expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("10");
+
+    const suggestCancelBtn = Array.from(reopenedSuggest.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === t("common.cancel"),
+    )!;
+    await fireEvent.click(suggestCancelBtn);
+    await waitFor(() => expect(reopenedSuggest).not.toHaveAttribute("open"));
+    expect(writes).toHaveLength(0);
+
+    mocks.suggestRelocation.mockResolvedValueOnce({
+      suggested: true,
+      oldPath: "/synthetic/offline/videos",
+      matched: 8,
+      sampled: 10,
+    });
+    await fireEvent.input(input, { target: { value: "/synthetic/copy/videos" } });
+    await fireEvent.click(addBtn);
+    await screen.findByTestId("relocate-suggestion-dialog");
+    await fireEvent.click(screen.getByTestId("relocate-suggest-no"));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe(""));
+    expect(screen.getByText("/synthetic/copy/videos")).toBeInTheDocument();
+
+    mocks.suggestRelocation.mockRejectedValueOnce(new Error("rpc offline"));
+    await fireEvent.input(input, { target: { value: "/synthetic/plain/videos" } });
+    await fireEvent.click(addBtn);
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(await screen.findByText("/synthetic/plain/videos")).toBeInTheDocument();
+    await waitFor(() => expect((input as HTMLInputElement).value).toBe(""));
+
+    mocks.suggestRelocation.mockResolvedValueOnce({ suggested: false });
+    await fireEvent.input(input, { target: { value: "/synthetic/no-suggest/videos" } });
+    await fireEvent.click(addBtn);
+    await waitFor(() => expect(writes).toHaveLength(3));
+    expect(await screen.findByText("/synthetic/no-suggest/videos")).toBeInTheDocument();
+  });
+
+  it("reopens RelocateSuggestionDialog when RelocateFolderDialog closes without applying, allows plain add, and does not reopen after apply or direct relocate", async () => {
+    let folders = ["/synthetic/offline/videos"];
+    const writes: unknown[] = [];
+    mocks.invokeSafe.mockImplementation(async (cmd: string, args?: { settings?: { add_folders?: string[] } }) => {
+      if (cmd === "get_settings") return makeWireSettings({ scan_folders: folders });
+      if (cmd === "set_settings") {
+        writes.push(args);
+        const added = args?.settings?.add_folders ?? [];
+        folders = [...folders, ...added];
+        return makeWireSettings({ scan_folders: folders });
+      }
+      return [];
+    });
+    mocks.suggestRelocation.mockResolvedValueOnce({
+      suggested: true,
+      oldPath: "/synthetic/offline/videos",
+      matched: 7,
+      sampled: 9,
+    });
+
+    render(Page);
+    const input = (await screen.findByPlaceholderText(t("options.folder_placeholder"))) as HTMLInputElement;
+    const addBtn = screen.getAllByRole("button", { name: t("options.add_btn") })[0];
+
+    await fireEvent.input(input, { target: { value: "/synthetic/moved/videos" } });
+    await fireEvent.click(addBtn);
+    await screen.findByTestId("relocate-suggestion-dialog");
+    await fireEvent.click(screen.getByTestId("relocate-suggest-yes"));
+
+    const relocateDialog = (await screen.findByTestId("relocate-folder-dialog")) as HTMLDialogElement;
+    expect(relocateDialog).toHaveAttribute("open");
+
+    relocateDialog.close();
+    await waitFor(() => {
+      expect(screen.getByTestId("relocate-suggestion-dialog")).toHaveAttribute("open");
+    });
+    expect(screen.getByTestId("relocate-suggest-question")).toHaveTextContent("/synthetic/offline/videos");
+    expect(screen.getByTestId("relocate-suggest-question")).toHaveTextContent("/synthetic/moved/videos");
+    expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("7");
+    expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("9");
+
+    await fireEvent.click(screen.getByTestId("relocate-suggest-no"));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await waitFor(() => expect(input.value).toBe(""));
+    expect(await screen.findByText("/synthetic/moved/videos")).toBeInTheDocument();
+
+    const relocateBtns = await screen.findAllByTestId("relocate-folder-btn");
+    await fireEvent.click(relocateBtns[0]);
+    const directDialog = (await screen.findByTestId("relocate-folder-dialog")) as HTMLDialogElement;
+    expect(directDialog).toHaveAttribute("open");
+    directDialog.close();
+    await waitFor(() => expect(directDialog).not.toHaveAttribute("open"));
+    expect(screen.getByTestId("relocate-suggestion-dialog")).not.toHaveAttribute("open");
+
+    mocks.suggestRelocation.mockResolvedValueOnce({
+      suggested: true,
+      oldPath: "/synthetic/offline/videos",
+      matched: 6,
+      sampled: 8,
+    });
+    mocks.relocateFolder
+      .mockResolvedValueOnce({ accepted: true, applied: false, files: 12, staging: 0 })
+      .mockImplementationOnce(async (_old: string, next: string) => {
+        folders = folders.map((f) => (f === "/synthetic/offline/videos" ? next : f));
+        return { accepted: true, applied: true, files: 12, staging: 0 };
+      });
+    await fireEvent.input(input, { target: { value: "/synthetic/relocated/videos" } });
+    await fireEvent.click(addBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId("relocate-suggestion-dialog")).toHaveAttribute("open");
+    });
+    await fireEvent.click(screen.getByTestId("relocate-suggest-yes"));
+    await waitFor(() => {
+      expect(screen.getByTestId("relocate-folder-dialog")).toHaveAttribute("open");
+    });
+    await fireEvent.click(screen.getByTestId("relocate-check-btn"));
+    await screen.findByTestId("relocate-preview");
+    await fireEvent.click(screen.getByTestId("relocate-apply-btn"));
+
+    await waitFor(() => expect(screen.getByText("/synthetic/relocated/videos")).toBeInTheDocument());
+    expect(screen.getByTestId("relocate-folder-dialog")).not.toHaveAttribute("open");
+    expect(screen.getByTestId("relocate-suggestion-dialog")).not.toHaveAttribute("open");
   });
 });

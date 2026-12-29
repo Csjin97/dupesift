@@ -58,7 +58,7 @@ describe("gateCommand — the protocol-version hard gate", () => {
 
   it("stays open for a compatible daemon", () => {
     expect(gateCommand("list_clusters", compatible)).toBeNull();
-    expect(gateCommand("delete_files", compatible)).toBeNull();
+    expect(gateCommand("bulk_delete_files", compatible)).toBeNull();
   });
 
   it("stays open while the daemon is offline or not yet pinged", () => {
@@ -72,7 +72,7 @@ describe("gateCommand — the protocol-version hard gate", () => {
       "cluster_stats",
       "partial_overlaps",
       "daemon_progress",
-      "delete_files",
+      "bulk_delete_files",
       "get_settings",
       "set_settings",
       "rescan_directory",
@@ -93,29 +93,29 @@ describe("gateCommand — the protocol-version hard gate", () => {
 });
 
 describe("EXPECTED_PROTOCOL_VERSION stays in sync with the Rust daemon (§M3)", () => {
-  it("equals dupesift_ipc::PROTOCOL_VERSION (v73) and rejects v72 on the gate", () => {
+  it("equals dupesift_ipc::PROTOCOL_VERSION (v75) and rejects v74 on the gate", () => {
     const protocolRs = resolve(process.cwd(), "../crates/dupesift-ipc/src/protocol.rs");
     const source = readFileSync(protocolRs, "utf8");
     const match = source.match(/PROTOCOL_VERSION\s*:\s*u32\s*=\s*(\d+)/);
     expect(match, "PROTOCOL_VERSION constant found in protocol.rs").not.toBeNull();
     const rustVersion = Number(match![1]);
-    expect(EXPECTED_PROTOCOL_VERSION).toBe(73);
+    expect(EXPECTED_PROTOCOL_VERSION).toBe(76);
     expect(EXPECTED_PROTOCOL_VERSION).toBe(rustVersion);
     const product = source.match(/PRODUCT_ID\s*:\s*&str\s*=\s*"([^"]+)"/);
     expect(product?.[1]).toBe(PRODUCT_ID);
 
-    const oldDaemon = interpretPong(72);
-    expect(oldDaemon).toEqual({ ok: true, protocolVersion: 72, compatible: false });
+    const oldDaemon = interpretPong(75);
+    expect(oldDaemon).toEqual({ ok: true, protocolVersion: 75, compatible: false });
     expect(statusClass(oldDaemon)).toBe("status--bad");
     const blockedMsg = gateCommand("cluster_changes", oldDaemon);
     expect(blockedMsg).not.toBeNull();
-    expect(blockedMsg).toContain("v72");
-    expect(blockedMsg).toContain("v73");
+    expect(blockedMsg).toContain("v75");
+    expect(blockedMsg).toContain("v76");
 
-    expect(interpretPong(73, null)).toEqual({ ok: true, protocolVersion: 73, compatible: false });
+    expect(interpretPong(76, null)).toEqual({ ok: true, protocolVersion: 76, compatible: false });
 
-    const currentDaemon = interpretPong(73);
-    expect(currentDaemon).toEqual({ ok: true, protocolVersion: 73, compatible: true });
+    const currentDaemon = interpretPong(76);
+    expect(currentDaemon).toEqual({ ok: true, protocolVersion: 76, compatible: true });
     expect(gateCommand("cluster_tab_counts", currentDaemon)).toBeNull();
   });
 

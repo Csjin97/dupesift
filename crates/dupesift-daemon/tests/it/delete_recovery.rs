@@ -58,7 +58,7 @@ fn redownload_recovery_cleans_existing_groups_and_marks_regroup() {
     let before = dupesift_db::repo::SystemMetadataRepo::new(db.conn())
         .groups_revision()
         .unwrap();
-    fs::remove_file(path).unwrap();
+    dispose(&db, removed, &path);
     assert_eq!(reconcile_pending_deletes(&mut db, NOW + 1).unwrap(), 1);
     let groups = DuplicateGroupsRepo::new(db.conn());
     assert!(!groups.list_members(group_id).unwrap().contains(&removed));
@@ -96,9 +96,123 @@ fn redownload_recovery_of_an_ungrouped_file_bumps_groups_revision() {
             .unwrap()
     };
     let before = revision(&db);
-    fs::remove_file(&path).unwrap();
+    dispose(&db, lone, &path);
     assert_eq!(reconcile_pending_deletes(&mut db, NOW + 1).unwrap(), 1);
     assert!(revision(&db) > before);
+}
+
+#[test]
+fn pooled_disk_drop_keeps_an_undisposed_delete_pending_until_the_disk_returns() {
+    let (dir, mut db, f1, original, gid) = setup();
+    let batch_id = DeleteJournalRepo::new(db.conn())
+        .list_pending()
+        .unwrap()
+        .remove(0)
+        .id;
+    let staged = prepare_delete_stage(Path::new(&original), batch_id).unwrap();
+    fs::rename(&original, &staged).unwrap();
+
+    let offline = dir.path().join("offline-disk.bin");
+    fs::rename(&staged, &offline).unwrap();
+
+    let error = reconcile_pending_deletes(&mut db, NOW + 1).unwrap_err();
+    assert!(error.to_string().contains("recorded disposal"));
+    assert_eq!(
+        DeleteJournalRepo::new(db.conn())
+            .list_pending()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        FilesRepo::new(db.conn())
+            .get(f1)
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_none()
+    );
+
+    fs::rename(&offline, &staged).unwrap();
+    assert_eq!(reconcile_pending_deletes(&mut db, NOW + 2).unwrap(), 0);
+    assert!(Path::new(&original).exists());
+    assert!(
+        DuplicateGroupsRepo::new(db.conn())
+            .list_members(gid)
+            .unwrap()
+            .contains(&f1)
+    );
+    assert!(
+        DeleteJournalRepo::new(db.conn())
+            .list_pending()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn disposed_files_commit_while_an_undisposed_file_stays_pending() {
+    let (dir, mut db, f1, p1, gid) = setup();
+    let journal = DeleteJournalRepo::new(db.conn());
+    for batch in journal.list_pending().unwrap() {
+        journal.remove(batch.id).unwrap();
+    }
+    let members = DuplicateGroupsRepo::new(db.conn())
+        .list_members(gid)
+        .unwrap();
+    let f3 = members[2];
+    let p3 = dir
+        .path()
+        .join("f3.mp4")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let pending = journal
+        .record_pending(
+            gid,
+            TrustLevel::Exact,
+            false,
+            Some(members[1]),
+            DeleteBatchMode::Trash,
+            &[(f1, p1.clone()), (f3, p3.clone())],
+            NOW,
+        )
+        .unwrap();
+    dispose(&db, f1, &p1);
+    fs::remove_file(&p3).unwrap();
+
+    assert_eq!(reconcile_pending_deletes(&mut db, NOW + 1).unwrap(), 1);
+    let journal = DeleteJournalRepo::new(db.conn());
+    let still = journal.list_pending().unwrap();
+    assert_eq!(still.len(), 1);
+    assert_eq!(
+        still[0].id, pending,
+        "the unsettled file keeps its batch id"
+    );
+    let kept: Vec<FileId> = still[0].files.iter().map(|file| file.file_id).collect();
+    assert_eq!(kept, vec![f3]);
+    let committed = journal.last().unwrap().expect("disposed file committed");
+    assert_ne!(committed.id, pending);
+    assert!(
+        committed
+            .files
+            .iter()
+            .any(|file| file.file_id == f1 && file.role == BatchFileRole::Deleted)
+    );
+    let files = FilesRepo::new(db.conn());
+    assert!(files.get(f1).unwrap().unwrap().deleted_at.is_some());
+    assert!(files.get(f3).unwrap().unwrap().deleted_at.is_none());
+}
+
+fn dispose(db: &Database, id: FileId, path: impl AsRef<Path>) {
+    let journal = DeleteJournalRepo::new(db.conn());
+    let batch = journal
+        .list_pending()
+        .unwrap()
+        .into_iter()
+        .find(|batch| batch.files.iter().any(|file| file.file_id == id))
+        .expect("file is in a pending batch");
+    journal.mark_disposed(batch.id, id, NOW).unwrap();
+    fs::remove_file(path).unwrap();
 }
 
 fn make_file(db: &Database, dir: &Path, name: &str) -> (FileId, String) {
@@ -146,7 +260,7 @@ fn setup() -> (TempDir, Database, FileId, String, i64) {
 #[test]
 fn finalizes_a_pending_batch_whose_file_left_disk() {
     let (_dir, mut db, f1, p1, gid) = setup();
-    fs::remove_file(&p1).unwrap();
+    dispose(&db, f1, &p1);
 
     let finalized = reconcile_pending_deletes(&mut db, NOW + 1).unwrap();
     assert_eq!(finalized, 1);
@@ -205,8 +319,8 @@ fn rolls_back_a_pending_batch_whose_file_is_still_present() {
 
 #[test]
 fn reconcile_is_idempotent_on_a_second_run() {
-    let (_dir, mut db, _f1, p1, _gid) = setup();
-    fs::remove_file(&p1).unwrap();
+    let (_dir, mut db, f1, p1, _gid) = setup();
+    dispose(&db, f1, &p1);
 
     assert_eq!(reconcile_pending_deletes(&mut db, NOW + 1).unwrap(), 1);
     assert_eq!(reconcile_pending_deletes(&mut db, NOW + 2).unwrap(), 0);
@@ -265,6 +379,120 @@ fn staged_pending_delete_preserves_journal_when_destination_is_replaced() {
             .len(),
         1
     );
+}
+
+#[test]
+fn an_unsettled_batch_does_not_block_later_batches_or_best_reassignment() {
+    let (dir, mut db, _f1, original, gid) = setup();
+    let first = DeleteJournalRepo::new(db.conn())
+        .list_pending()
+        .unwrap()
+        .remove(0)
+        .id;
+    let staged = prepare_delete_stage(Path::new(&original), first).unwrap();
+    fs::rename(&original, &staged).unwrap();
+    fs::write(&original, b"external replacement").unwrap();
+
+    let members = DuplicateGroupsRepo::new(db.conn())
+        .list_members(gid)
+        .unwrap();
+    let (f2, f3) = (members[1], members[2]);
+    let p3 = dir
+        .path()
+        .join("f3.mp4")
+        .to_string_lossy()
+        .replace('\\', "/");
+    DuplicateGroupsRepo::new(db.conn())
+        .set_best(gid, Some(f3), NOW)
+        .unwrap();
+    DeleteJournalRepo::new(db.conn())
+        .record_pending(
+            gid,
+            TrustLevel::Exact,
+            false,
+            Some(f2),
+            DeleteBatchMode::Trash,
+            &[(f3, p3.clone())],
+            NOW,
+        )
+        .unwrap();
+    dispose(&db, f3, &p3);
+
+    assert!(reconcile_pending_deletes(&mut db, NOW + 1).is_err());
+    let pending = DeleteJournalRepo::new(db.conn()).list_pending().unwrap();
+    assert_eq!(pending.len(), 1, "only the unsettled batch stays pending");
+    assert_eq!(pending[0].id, first);
+    assert!(staged.exists(), "staged original remains recoverable");
+    assert!(
+        FilesRepo::new(db.conn())
+            .get(f3)
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some(),
+        "the later batch is finalized"
+    );
+    let best = DuplicateGroupsRepo::new(db.conn())
+        .get(gid)
+        .unwrap()
+        .expect("group keeps two members")
+        .best_file_id;
+    assert!(
+        best.is_some() && best != Some(f3),
+        "best copy moves off the deleted file"
+    );
+}
+
+#[test]
+fn a_failed_link_check_preserves_the_pending_journal() {
+    let (_dir, mut db, f1, _p1, _gid) = setup();
+    let journal = DeleteJournalRepo::new(db.conn());
+    let batch = journal.list_pending().unwrap().remove(0);
+    journal
+        .set_link_kind(batch.id, dupesift_db::repo::DeleteBatchLinkKind::Hard)
+        .unwrap();
+    let keeper = FilesRepo::new(db.conn())
+        .get(batch.best_file_id.unwrap())
+        .unwrap()
+        .unwrap()
+        .path
+        .to_native_path();
+
+    fs::remove_file(keeper).unwrap();
+
+    assert!(reconcile_pending_deletes(&mut db, NOW + 1).is_err());
+    assert_eq!(
+        DeleteJournalRepo::new(db.conn())
+            .list_pending()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        FilesRepo::new(db.conn())
+            .get(f1)
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_none()
+    );
+}
+
+#[test]
+fn a_finalized_batch_removes_its_empty_staging_directory() {
+    let (_dir, mut db, f1, original, _gid) = setup();
+    let batch_id = DeleteJournalRepo::new(db.conn())
+        .list_pending()
+        .unwrap()
+        .remove(0)
+        .id;
+    let staged = prepare_delete_stage(Path::new(&original), batch_id).unwrap();
+    let stage_dir = staged.parent().unwrap().to_path_buf();
+    assert!(stage_dir.is_dir());
+    dispose(&db, f1, &original);
+
+    assert_eq!(reconcile_pending_deletes(&mut db, NOW + 1).unwrap(), 1);
+    assert!(!stage_dir.exists(), "empty staging directory is cleaned up");
 }
 
 #[test]
@@ -327,7 +555,7 @@ fn reconcile_cleans_all_groups_bumps_revision_and_reassigns_best() {
         .groups_revision()
         .unwrap();
 
-    fs::remove_file(&p1).unwrap();
+    dispose(&db, f1, &p1);
     assert_eq!(reconcile_pending_deletes(&mut db, NOW + 1).unwrap(), 1);
 
     let groups = DuplicateGroupsRepo::new(db.conn());

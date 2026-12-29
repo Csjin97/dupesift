@@ -21,7 +21,7 @@ describe("server-i18n validation", () => {
       code: "DELETE_SUCCESS",
       params: { count: "10" },
     };
-    const validated = validateDeleteResult("delete_files", raw);
+    const validated = validateDeleteResult("delete_redownloaded", raw);
     expect(validated.code).toBe("DELETE_SUCCESS");
     expect(validated.params).toEqual({ count: "10" });
   });
@@ -33,7 +33,7 @@ describe("server-i18n validation", () => {
       reclaimed_bytes: 0,
       detail: "fallback error",
     };
-    const validated = validateDeleteResult("delete_files", raw);
+    const validated = validateDeleteResult("delete_redownloaded", raw);
     expect(validated.code).toBeNull();
     expect(validated.params).toEqual({});
     expect(validated.detail).toBe("fallback error");

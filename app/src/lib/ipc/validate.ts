@@ -623,6 +623,264 @@ export function validateDbLocationResult(cmd: string, raw: unknown): WireDbLocat
   };
 }
 
+export const WIRE_BACKUP_KINDS = [
+  "after_delete",
+  "before_update",
+  "before_rebuild",
+  "before_restore",
+] as const;
+export type WireBackupKind = (typeof WIRE_BACKUP_KINDS)[number];
+
+export const WIRE_RESTORE_REFUSAL_CODES = [
+  "restore.backup_not_found",
+  "restore.backup_unreadable",
+  "restore.backup_changed",
+  "restore.pending_deletes",
+  "restore.undoable_deletes",
+  "restore.update_running",
+] as const;
+export type WireRestoreRefusalCode = (typeof WIRE_RESTORE_REFUSAL_CODES)[number];
+
+export const WIRE_RESTORE_OUTCOME_CODES = [
+  ...WIRE_RESTORE_REFUSAL_CODES,
+  "restore.failed",
+] as const;
+export type WireRestoreOutcomeCode = (typeof WIRE_RESTORE_OUTCOME_CODES)[number];
+
+export interface WireBackupEntry {
+  name: string;
+  kind: WireBackupKind;
+  created_at: number;
+  size_bytes: number;
+  schema_version: number | null;
+  restorable: boolean;
+}
+
+export interface WirePendingRestore {
+  name: string;
+  requested_at: number;
+}
+
+export interface WireRestoreOutcome {
+  name: string;
+  ok: boolean;
+  code: WireRestoreOutcomeCode | null;
+  reason: string | null;
+  finished_at: number;
+  before_restore: string | null;
+}
+
+export interface WireBackupList {
+  backups: WireBackupEntry[];
+  pending_restore: WirePendingRestore | null;
+  last_restore: WireRestoreOutcome | null;
+}
+
+export interface WireLibrarySummary {
+  schema_version: number;
+  files: number;
+  decisions: number;
+  folders: string[];
+}
+
+export interface WireRestoreRefusal {
+  code: WireRestoreRefusalCode;
+  params: Record<string, string>;
+}
+
+export interface WireRestorePreview {
+  name: string;
+  backup: WireLibrarySummary;
+  current: WireLibrarySummary | null;
+  folders_added: string[];
+  folders_removed: string[];
+  needs_update: boolean;
+  undoable_deletes: number;
+  refusal: WireRestoreRefusal | null;
+}
+
+export interface WireRestoreRequestResult extends WireRestorePreview {
+  restart_required: true;
+}
+
+export interface WireCancelRestoreResult {
+  cancelled: boolean;
+}
+
+export type WireRelocationSuggestion =
+  | {
+      code: "RELOCATE_SUGGESTED";
+      old: string;
+      matched: number;
+      sampled: number;
+    }
+  | {
+      code: "RELOCATE_NO_SUGGESTION";
+    };
+
+function validateLibrarySummary(
+  cmd: string,
+  field: string,
+  raw: unknown,
+): WireLibrarySummary {
+  const o = expectObject(cmd, field, raw);
+  return {
+    schema_version: expectNonNegativeSafeInt(cmd, `${field}.schema_version`, o.schema_version),
+    files: expectNonNegativeSafeInt(cmd, `${field}.files`, o.files),
+    decisions: expectNonNegativeSafeInt(cmd, `${field}.decisions`, o.decisions),
+    folders: expectStringArray(cmd, `${field}.folders`, o.folders),
+  };
+}
+
+export function validateBackupList(cmd: string, raw: unknown): WireBackupList {
+  const o = expectObject(cmd, "(root)", raw);
+  const backups = expectArray(cmd, "backups", o.backups).map((item, i) => {
+    const e = expectObject(cmd, `backups[${i}]`, item);
+    const name = expectString(cmd, `backups[${i}].name`, e.name);
+    if (name.length === 0) throw new IpcValidationError(cmd, `backups[${i}].name`, e.name);
+    return {
+      name,
+      kind: expectOneOf(cmd, `backups[${i}].kind`, e.kind, WIRE_BACKUP_KINDS),
+      created_at: expectNonNegativeSafeInt(cmd, `backups[${i}].created_at`, e.created_at),
+      size_bytes: expectNonNegativeSafeInt(cmd, `backups[${i}].size_bytes`, e.size_bytes),
+      schema_version:
+        e.schema_version === null
+          ? null
+          : expectNonNegativeSafeInt(cmd, `backups[${i}].schema_version`, e.schema_version),
+      restorable: expectBoolean(cmd, `backups[${i}].restorable`, e.restorable),
+    };
+  });
+
+  let pending_restore: WirePendingRestore | null;
+  if (o.pending_restore === null) {
+    pending_restore = null;
+  } else {
+    const p = expectObject(cmd, "pending_restore", o.pending_restore);
+    const name = expectString(cmd, "pending_restore.name", p.name);
+    if (name.length === 0) throw new IpcValidationError(cmd, "pending_restore.name", p.name);
+    pending_restore = {
+      name,
+      requested_at: expectNonNegativeSafeInt(cmd, "pending_restore.requested_at", p.requested_at),
+    };
+  }
+
+  let last_restore: WireRestoreOutcome | null;
+  if (o.last_restore === null) {
+    last_restore = null;
+  } else {
+    const l = expectObject(cmd, "last_restore", o.last_restore);
+    const code =
+      l.code === undefined || l.code === null
+        ? null
+        : expectOneOf(cmd, "last_restore.code", l.code, WIRE_RESTORE_OUTCOME_CODES);
+    const reason =
+      l.reason === undefined ? null : expectStringOrNull(cmd, "last_restore.reason", l.reason);
+    const before_restore =
+      l.before_restore === undefined
+        ? null
+        : expectStringOrNull(cmd, "last_restore.before_restore", l.before_restore);
+    last_restore = {
+      name: expectString(cmd, "last_restore.name", l.name),
+      ok: expectBoolean(cmd, "last_restore.ok", l.ok),
+      code,
+      reason,
+      finished_at: expectNonNegativeSafeInt(cmd, "last_restore.finished_at", l.finished_at),
+      before_restore,
+    };
+  }
+
+  return { backups, pending_restore, last_restore };
+}
+
+export function validateRestorePreview(cmd: string, raw: unknown): WireRestorePreview {
+  const o = expectObject(cmd, "(root)", raw);
+  const name = expectString(cmd, "name", o.name);
+  if (name.length === 0) throw new IpcValidationError(cmd, "name", o.name);
+  let refusal: WireRestoreRefusal | null;
+  if (o.refusal === null) {
+    refusal = null;
+  } else {
+    const r = expectObject(cmd, "refusal", o.refusal);
+    refusal = {
+      code: expectOneOf(cmd, "refusal.code", r.code, WIRE_RESTORE_REFUSAL_CODES),
+      params: parseParamMap(cmd, "refusal.params", r.params),
+    };
+  }
+  return {
+    name,
+    backup: validateLibrarySummary(cmd, "backup", o.backup),
+    current: o.current === null ? null : validateLibrarySummary(cmd, "current", o.current),
+    folders_added: expectStringArray(cmd, "folders_added", o.folders_added),
+    folders_removed: expectStringArray(cmd, "folders_removed", o.folders_removed),
+    needs_update: expectBoolean(cmd, "needs_update", o.needs_update),
+    undoable_deletes: expectNonNegativeSafeInt(cmd, "undoable_deletes", o.undoable_deletes),
+    refusal,
+  };
+}
+
+export function validateRestoreRequestResult(
+  cmd: string,
+  raw: unknown,
+): WireRestoreRequestResult {
+  const o = expectObject(cmd, "(root)", raw);
+  const preview = validateRestorePreview(cmd, raw);
+  if (o.restart_required !== true) {
+    throw new IpcValidationError(cmd, "restart_required", o.restart_required);
+  }
+  return { ...preview, restart_required: true };
+}
+
+export function validateCancelRestoreResult(
+  cmd: string,
+  raw: unknown,
+): WireCancelRestoreResult {
+  const o = expectObject(cmd, "(root)", raw);
+  return {
+    cancelled: expectBoolean(cmd, "cancelled", o.cancelled),
+  };
+}
+
+function parseNonNegativeDecimalParam(
+  cmd: string,
+  field: string,
+  raw: string | undefined,
+): number {
+  if (typeof raw !== "string" || !/^\d+$/.test(raw)) {
+    throw new IpcValidationError(cmd, field, raw);
+  }
+  const n = Number(raw);
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new IpcValidationError(cmd, field, raw);
+  }
+  return n;
+}
+
+export function validateRelocationSuggestion(
+  cmd: string,
+  raw: unknown,
+): WireRelocationSuggestion {
+  const wire = validateActionResult(cmd, raw);
+  if (!wire.accepted) {
+    throw new IpcValidationError(cmd, "accepted", wire.accepted);
+  }
+  if (wire.code === "RELOCATE_NO_SUGGESTION") {
+    return { code: "RELOCATE_NO_SUGGESTION" };
+  }
+  if (wire.code === "RELOCATE_SUGGESTED") {
+    const old = expectString(cmd, "params.old", wire.params.old);
+    if (old.trim().length === 0) {
+      throw new IpcValidationError(cmd, "params.old", wire.params.old);
+    }
+    const matched = parseNonNegativeDecimalParam(cmd, "params.matched", wire.params.matched);
+    const sampled = parseNonNegativeDecimalParam(cmd, "params.sampled", wire.params.sampled);
+    if (sampled < 1 || matched > sampled) {
+      throw new IpcValidationError(cmd, "params.sampled", wire.params.sampled);
+    }
+    return { code: "RELOCATE_SUGGESTED", old, matched, sampled };
+  }
+  throw new IpcValidationError(cmd, "code", wire.code);
+}
+
 export function validateBootstrapState(cmd: string, raw: unknown): WireBootstrapState {
   const o = expectObject(cmd, "(root)", raw);
   const choices = expectArray(cmd, "allowed_choices", o.allowed_choices).map((choice, i) =>
@@ -824,6 +1082,39 @@ export function validateClusterPage(raw: unknown) {
   };
 }
 
+export type WireLowerReviewStatus = "unreviewed" | "hold" | "done";
+
+const WIRE_LOWER_REVIEW_STATUSES: readonly WireLowerReviewStatus[] = [
+  "unreviewed",
+  "hold",
+  "done",
+];
+
+export interface WireClusterLocation {
+  review: WireLowerReviewStatus;
+  index: number;
+  total: number;
+  token: string;
+  revision: number;
+}
+
+export function validateClusterLocation(raw: unknown): WireClusterLocation | null {
+  if (raw === null) return null;
+  const cmd = "cluster_locate";
+  const o = expectObject(cmd, "(root)", raw);
+  const review = expectOneOf(cmd, "review", o.review, WIRE_LOWER_REVIEW_STATUSES);
+  const index = clusterInteger(cmd, "index", o.index);
+  const total = clusterInteger(cmd, "total", o.total);
+  if (index >= total) throw new IpcValidationError(cmd, "index", index);
+  return {
+    review,
+    index,
+    total,
+    token: viewToken(cmd, "view_token", o.view_token),
+    revision: clusterInteger(cmd, "revision", o.revision),
+  };
+}
+
 export function validateClusterChanges(raw: unknown) {
   const cmd = "cluster_changes";
   const o = expectObject(cmd, "(root)", raw);
@@ -965,6 +1256,10 @@ export interface WireRedownload {
   size_bytes: number;
   deleted_at: number;
   deleted_path: string;
+}
+
+export function validateRedownloadCount(cmd: string, raw: unknown): number {
+  return clusterInteger(cmd, "(root)", raw);
 }
 
 export function validateRedownloads(cmd: string, raw: unknown): WireRedownload[] {
@@ -1124,6 +1419,44 @@ export function validateUndoResult(cmd: string, raw: unknown): WireUndoResult {
     params: parseParamMap(cmd, "params", o.params),
     detail: expectString(cmd, "detail", o.detail),
   };
+}
+
+export function validateUndoResultArray(
+  cmd: string,
+  raw: unknown,
+): WireUndoResult[] {
+  return expectArray(cmd, "(root)", raw).map((item, i) =>
+    validateUndoResult(`${cmd}[${i}]`, item),
+  );
+}
+
+export interface WireActionResult {
+  accepted: boolean;
+  detail: string;
+  code: string | null;
+  params: Record<string, string>;
+}
+
+export function validateActionResult(cmd: string, raw: unknown): WireActionResult {
+  const o = expectObject(cmd, "(root)", raw);
+  return {
+    accepted: expectBoolean(cmd, "accepted", o.accepted),
+    detail: expectString(cmd, "detail", o.detail),
+    code:
+      o.code === undefined
+        ? null
+        : expectStringOrNull(cmd, "code", o.code),
+    params: parseParamMap(cmd, "params", o.params),
+  };
+}
+
+export function validateActionResultArray(
+  cmd: string,
+  raw: unknown,
+): WireActionResult[] {
+  return expectArray(cmd, "(root)", raw).map((item, i) =>
+    validateActionResult(`${cmd}[${i}]`, item),
+  );
 }
 
 export interface WireClipOverlap {
@@ -1394,6 +1727,46 @@ function validateLogFilterStatus(
 const COMPARISON_EVIDENCE_KINDS = ["scene_match", "learned_alignment"] as const;
 export type WireComparisonEvidenceKind = (typeof COMPARISON_EVIDENCE_KINDS)[number];
 
+const PICTURE_MATCH_SOURCES = ["phash", "learned", "both"] as const;
+export type WirePictureMatchSource = (typeof PICTURE_MATCH_SOURCES)[number];
+
+const AUDIO_MATCH_STATUSES = ["confirmed", "mismatch", "unavailable"] as const;
+export type WireAudioMatchStatus = (typeof AUDIO_MATCH_STATUSES)[number];
+
+const ALIGNMENT_CONTINUITIES = ["continuous", "fragmented", "none"] as const;
+export type WireAlignmentContinuity = (typeof ALIGNMENT_CONTINUITIES)[number];
+
+const MAX_COMPARISON_SEGMENTS = 200;
+const MAX_DIFFERING_SCENES = 3;
+
+export interface WireComparisonSegment {
+  left_start_ms: number;
+  left_end_ms: number;
+  right_start_ms: number;
+  right_end_ms: number;
+  matched_scenes: number;
+  total_scenes: number;
+  intro_outro: boolean;
+}
+
+export interface WireComparisonEvidenceSummary {
+  picture_source: WirePictureMatchSource;
+  matched_scenes: number;
+  total_scenes: number;
+  audio_status: WireAudioMatchStatus;
+  audio_similarity_x1000?: number | null;
+  continuity: WireAlignmentContinuity;
+  max_gap_ms: number;
+  static_background_caution: boolean;
+}
+
+export interface WireComparisonSceneSample {
+  left_timestamp_ms: number;
+  right_timestamp_ms: number;
+  left_thumbnail_revision: string;
+  right_thumbnail_revision: string;
+}
+
 export interface WireComparisonFrameSide {
   file_id: number;
   timestamp_ms: number;
@@ -1405,6 +1778,104 @@ export interface WireComparisonFramePair {
   right: WireComparisonFrameSide;
   kind: WireComparisonEvidenceKind;
   alignment?: WireComparisonAlignment;
+  segments: WireComparisonSegment[];
+  summary: WireComparisonEvidenceSummary;
+  differing_scenes: WireComparisonSceneSample[];
+}
+
+function expectNonNegativeSafeInt(cmd: string, field: string, v: unknown): number {
+  const n = expectNumber(cmd, field, v);
+  if (!Number.isSafeInteger(n) || n < 0) {
+    throw new IpcValidationError(cmd, field, v);
+  }
+  return n;
+}
+
+function validateComparisonSegment(
+  cmd: string,
+  field: string,
+  raw: unknown,
+): WireComparisonSegment {
+  const o = expectObject(cmd, field, raw);
+  const left_start_ms = expectTimestampMs(cmd, `${field}.left_start_ms`, o.left_start_ms);
+  const left_end_ms = expectTimestampMs(cmd, `${field}.left_end_ms`, o.left_end_ms);
+  const right_start_ms = expectTimestampMs(cmd, `${field}.right_start_ms`, o.right_start_ms);
+  const right_end_ms = expectTimestampMs(cmd, `${field}.right_end_ms`, o.right_end_ms);
+  const matched_scenes = expectNonNegativeSafeInt(cmd, `${field}.matched_scenes`, o.matched_scenes);
+  const total_scenes = expectNonNegativeSafeInt(cmd, `${field}.total_scenes`, o.total_scenes);
+  const intro_outro =
+    o.intro_outro === undefined ? false : expectBoolean(cmd, `${field}.intro_outro`, o.intro_outro);
+  if (
+    left_end_ms < left_start_ms ||
+    right_end_ms < right_start_ms ||
+    total_scenes < matched_scenes
+  ) {
+    throw new IpcValidationError(cmd, field, o);
+  }
+  return {
+    left_start_ms,
+    left_end_ms,
+    right_start_ms,
+    right_end_ms,
+    matched_scenes,
+    total_scenes,
+    intro_outro,
+  };
+}
+
+function validateComparisonSummary(
+  cmd: string,
+  raw: unknown,
+): WireComparisonEvidenceSummary {
+  const o = expectObject(cmd, "summary", raw);
+  const picture_source = expectOneOf(cmd, "summary.picture_source", o.picture_source, PICTURE_MATCH_SOURCES);
+  const matched_scenes = expectNonNegativeSafeInt(cmd, "summary.matched_scenes", o.matched_scenes);
+  const total_scenes = expectNonNegativeSafeInt(cmd, "summary.total_scenes", o.total_scenes);
+  if (total_scenes < matched_scenes) {
+    throw new IpcValidationError(cmd, "summary.total_scenes", total_scenes);
+  }
+  const audio_status = expectOneOf(cmd, "summary.audio_status", o.audio_status, AUDIO_MATCH_STATUSES);
+  let audio_similarity_x1000: number | null | undefined;
+  if (o.audio_similarity_x1000 !== undefined && o.audio_similarity_x1000 !== null) {
+    const sim = expectNonNegativeSafeInt(cmd, "summary.audio_similarity_x1000", o.audio_similarity_x1000);
+    if (sim > 1000) {
+      throw new IpcValidationError(cmd, "summary.audio_similarity_x1000", sim);
+    }
+    audio_similarity_x1000 = sim;
+  } else if (o.audio_similarity_x1000 === null) {
+    audio_similarity_x1000 = null;
+  }
+  const continuity = expectOneOf(cmd, "summary.continuity", o.continuity, ALIGNMENT_CONTINUITIES);
+  const max_gap_ms = expectTimestampMs(cmd, "summary.max_gap_ms", o.max_gap_ms);
+  const static_background_caution = expectBoolean(
+    cmd,
+    "summary.static_background_caution",
+    o.static_background_caution,
+  );
+  return {
+    picture_source,
+    matched_scenes,
+    total_scenes,
+    audio_status,
+    ...(audio_similarity_x1000 !== undefined ? { audio_similarity_x1000 } : {}),
+    continuity,
+    max_gap_ms,
+    static_background_caution,
+  };
+}
+
+function validateComparisonSceneSample(
+  cmd: string,
+  field: string,
+  raw: unknown,
+): WireComparisonSceneSample {
+  const o = expectObject(cmd, field, raw);
+  return {
+    left_timestamp_ms: expectTimestampMs(cmd, `${field}.left_timestamp_ms`, o.left_timestamp_ms),
+    right_timestamp_ms: expectTimestampMs(cmd, `${field}.right_timestamp_ms`, o.right_timestamp_ms),
+    left_thumbnail_revision: expectString(cmd, `${field}.left_thumbnail_revision`, o.left_thumbnail_revision),
+    right_thumbnail_revision: expectString(cmd, `${field}.right_thumbnail_revision`, o.right_thumbnail_revision),
+  };
 }
 
 function validateComparisonFrameSide(
@@ -1439,6 +1910,22 @@ export function validateComparisonEvidence(
     throw new IpcValidationError(cmd, "pair", [left.file_id, right.file_id]);
   }
   const kind = expectOneOf(cmd, "kind", o.kind, COMPARISON_EVIDENCE_KINDS);
+  const rawSegments = expectArray(cmd, "segments", o.segments);
+  if (rawSegments.length > MAX_COMPARISON_SEGMENTS) {
+    throw new IpcValidationError(cmd, "segments", rawSegments.length);
+  }
+  const segments = rawSegments.map((seg, i) =>
+    validateComparisonSegment(cmd, `segments[${i}]`, seg),
+  );
+  const summary = validateComparisonSummary(cmd, o.summary);
+  const rawDiffering = expectArray(cmd, "differing_scenes", o.differing_scenes);
+  if (rawDiffering.length > MAX_DIFFERING_SCENES) {
+    throw new IpcValidationError(cmd, "differing_scenes", rawDiffering.length);
+  }
+  const differing_scenes = rawDiffering.map((sample, i) =>
+    validateComparisonSceneSample(cmd, `differing_scenes[${i}]`, sample),
+  );
+
   if (kind === "learned_alignment") {
     const extent = expectObject(cmd, "alignment", o.alignment);
     const left_end_ms = expectTimestampMs(cmd, "left_end_ms", extent.left_end_ms);
@@ -1450,13 +1937,24 @@ export function validateComparisonEvidence(
         matched_scenes <= 0 || clip_scenes < matched_scenes) {
       throw new IpcValidationError(cmd, "alignment", extent);
     }
-    return { left, right, kind, alignment: { left_end_ms, right_end_ms, matched_scenes, clip_scenes } };
+    return {
+      left,
+      right,
+      kind,
+      alignment: { left_end_ms, right_end_ms, matched_scenes, clip_scenes },
+      segments,
+      summary,
+      differing_scenes,
+    };
   }
   if (o.alignment != null) throw new IpcValidationError(cmd, "alignment", o.alignment);
   return {
     left,
     right,
     kind,
+    segments,
+    summary,
+    differing_scenes,
   };
 }
 

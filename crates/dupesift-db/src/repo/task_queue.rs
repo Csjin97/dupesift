@@ -623,6 +623,7 @@ impl<'a> TaskQueueRepo<'a> {
         Ok(u64::try_from(count).unwrap_or(0))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn count_pending_min_priority(&self, min_priority: i32) -> Result<u64> {
         let count: i64 = self
             .conn
@@ -701,6 +702,7 @@ impl<'a> TaskQueueRepo<'a> {
             .map_err(map_err)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn sum_outstanding_size_bytes(&self) -> Result<u64> {
         let total: i64 = self
             .conn
@@ -752,6 +754,7 @@ impl<'a> TaskQueueRepo<'a> {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn list_by_priority_state(&self, priority: i32, state: TaskState) -> Result<Vec<Task>> {
         let mut stmt = self
             .conn

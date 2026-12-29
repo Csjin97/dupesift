@@ -15,10 +15,30 @@
   }
 
   const hasToasts = $derived(errorStore.errors.length > 0 || errorStore.notices.length > 0);
+  const latestArrivalSig = $derived.by(() => {
+    let maxErrId = 0;
+    let totalErrCount = 0;
+    for (const e of errorStore.errors) {
+      if (e.id > maxErrId) maxErrId = e.id;
+      totalErrCount += e.count;
+    }
+    let maxNoticeId = 0;
+    for (const n of errorStore.notices) {
+      if (n.id > maxNoticeId) maxNoticeId = n.id;
+    }
+    return { maxErrId, totalErrCount, maxNoticeId };
+  });
+  let lastSeenErrId = 0;
+  let lastSeenErrCount = 0;
+  let lastSeenNoticeId = 0;
 
   $effect(() => {
+    const sig = latestArrivalSig;
     if (!stackEl) return;
     if (lockStore.isLocked || !hasToasts) {
+      lastSeenErrId = sig.maxErrId;
+      lastSeenErrCount = sig.totalErrCount;
+      lastSeenNoticeId = sig.maxNoticeId;
       if (typeof stackEl.hidePopover === "function") {
         try {
           if (stackEl.matches(":popover-open")) {
@@ -30,9 +50,21 @@
       }
       return;
     }
+    const hasNewArrival =
+      sig.maxErrId > lastSeenErrId ||
+      sig.totalErrCount > lastSeenErrCount ||
+      sig.maxNoticeId > lastSeenNoticeId;
+    lastSeenErrId = sig.maxErrId;
+    lastSeenErrCount = sig.totalErrCount;
+    lastSeenNoticeId = sig.maxNoticeId;
     if (typeof stackEl.showPopover === "function") {
       try {
-        if (!stackEl.matches(":popover-open")) {
+        const isOpen = stackEl.matches(":popover-open");
+        if (isOpen && hasNewArrival && typeof stackEl.hidePopover === "function") {
+
+          stackEl.hidePopover();
+          stackEl.showPopover();
+        } else if (!isOpen) {
           stackEl.showPopover();
         }
       } catch {
@@ -155,7 +187,10 @@
   .toast {
     display: flex;
     flex-wrap: wrap;
+    flex-shrink: 0;
     align-items: flex-start;
+    min-width: 0;
+    max-width: 100%;
     gap: var(--space-xxs) var(--space-xs);
     padding: var(--space-xs) clamp(var(--space-xs), 3vw, var(--space-sm));
     background: var(--color-canvas-elevated);

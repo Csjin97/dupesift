@@ -128,23 +128,29 @@ fn resolve_overlapping_near_candidates(
 ) {
 
     let mut unit_reps: BTreeSet<FileId> = BTreeSet::new();
-    for cand in candidates.iter() {
+
+    let mut holders: HashMap<FileId, Vec<usize>> = HashMap::new();
+    for (ci, cand) in candidates.iter().enumerate() {
         for &id in &cand.members {
             let rep = exact_twins
                 .get(&id)
                 .map_or(id, |&idx| exact_clusters[idx].members[0].file_id);
             unit_reps.insert(rep);
+            holders.entry(id).or_default().push(ci);
         }
     }
 
     for rep in unit_reps {
         let unit = unit_members_for(rep, exact_clusters, exact_twins);
         let unit_set: BTreeSet<FileId> = unit.iter().copied().collect();
-        let competing: Vec<usize> = candidates
-            .iter()
-            .enumerate()
-            .filter_map(|(ci, cand)| {
-                (cand.members.len() >= 2 && cand.members.contains(&rep)).then_some(ci)
+        let competing: Vec<usize> = holders
+            .get(&rep)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&ci| {
+                let cand = &candidates[ci];
+                cand.members.len() >= 2 && cand.members.contains(&rep)
             })
             .collect();
         if competing.len() < 2 {
@@ -330,7 +336,12 @@ pub fn cluster_components(groups: &[GroupMembership]) -> Vec<Cluster> {
             .first()
             .map_or(FileId(i64::MAX), |m| m.file_id)
             .cmp(&b.members.first().map_or(FileId(i64::MAX), |m| m.file_id))
-            .then_with(|| a.member_ids().cmp(&b.member_ids()))
+            .then_with(|| {
+                a.members
+                    .iter()
+                    .map(|m| m.file_id)
+                    .cmp(b.members.iter().map(|m| m.file_id))
+            })
             .then_with(|| a.group_ids.cmp(&b.group_ids))
     });
     clusters

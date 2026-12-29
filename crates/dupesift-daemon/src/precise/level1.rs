@@ -11,19 +11,21 @@ use dupesift_db::repo::{
     PartialEdgeSpan, ReconcileOutcome, SystemMetadataRepo,
 };
 use dupesift_matcher::audio::{
-    AudioEvidence, AudioFingerprint, PROFILE as AUDIO_PROFILE, route_candidates,
+    AudioEvidence, AudioFingerprint, AudioSidecar, PROFILE as AUDIO_PROFILE, route_candidates,
     route_candidates_touching, strong_alignment,
 };
 use dupesift_matcher::audio_gate::{EditAudio, edit_audio};
 use dupesift_matcher::candidate::{Candidate, CandidateSet, CandidateUnion, Route, RouteCaps};
-use dupesift_matcher::learned::{Windows, index_version, window_vectors};
+use dupesift_matcher::learned::{index_version, short_windows, window_vectors};
 use dupesift_matcher::learned_index::{Backend, Projection, WindowSearch, new_index};
 use dupesift_matcher::learned_opening::{
     OPENING_LAYOUT, OpeningAnchor, is_shared_opening_at, opening_anchor,
 };
 use dupesift_matcher::learned_verify::{
-    DIFF_THRESHOLD, LearnedSequence, VERIFY_LAYOUT, decide_pair, decide_pair_with_thresholds,
+    AUDIO_BOOST_SAMPLE_THRESHOLD, DIFF_THRESHOLD, LearnedSequence, SAMPLE_THRESHOLD, VERIFY_LAYOUT,
+    decide_pair_with_thresholds_cancellable,
 };
+use dupesift_matcher::recurrence;
 use rayon::prelude::*;
 
 use super::eval::EvalOverrides;
@@ -42,7 +44,7 @@ const OPENING_CHUNK: usize = VERIFY_CHUNK;
 pub fn relation_version(model_id: &str, projection: &Projection, threshold: f32) -> String {
     let audio_gate_version = dupesift_matcher::audio_gate::VERSION;
     format!(
-        "{}/l1t{threshold:.3}/{VERIFY_LAYOUT}/{OPENING_LAYOUT}/audio={AUDIO_PROFILE}/ag={audio_gate_version}/pip1/excerpt1/panels2",
+        "{}/l1t{threshold:.3}/{VERIFY_LAYOUT}/{OPENING_LAYOUT}/audio={AUDIO_PROFILE}/ag={audio_gate_version}/pip1/excerpt1/panels2/leader4/changes2",
         index_version(model_id, projection.id())
     )
 }
@@ -176,9 +178,21 @@ fn load_sequences(
     Ok(out)
 }
 
+#[derive(Default)]
+struct VerifyAudio {
+    tracks: HashMap<FileId, AudioFingerprint>,
+    silent: HashSet<FileId>,
+}
+
+impl VerifyAudio {
+    fn both_silent(&self, a: FileId, b: FileId) -> bool {
+        self.silent.contains(&a) && self.silent.contains(&b)
+    }
+}
+
 type VerifyChunkData = (
     HashMap<FileId, LearnedSequence>,
-    HashMap<FileId, AudioFingerprint>,
+    VerifyAudio,
     HashMap<FileId, f64>,
 );
 
@@ -204,16 +218,28 @@ fn load_verify_chunk(
             )
         })
         .collect();
-    let audio = signal_rows
+    let decoded = signal_rows
         .into_par_iter()
         .filter_map(|signal| {
             let fingerprint = signal
                 .audio_fingerprint
                 .as_deref()
-                .and_then(AudioFingerprint::decode)?;
+                .and_then(AudioSidecar::decode)?;
             Some((signal.file_id, fingerprint))
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let mut audio = VerifyAudio::default();
+    for (id, sidecar) in decoded {
+        match sidecar {
+            AudioSidecar::Unavailable => {}
+            AudioSidecar::Silent => {
+                audio.silent.insert(id);
+            }
+            AudioSidecar::Analyzed(track) => {
+                audio.tracks.insert(id, track);
+            }
+        }
+    }
     let ratios = preview_rows
         .into_iter()
         .filter_map(|f| {
@@ -255,19 +281,48 @@ fn nanos_to_ms(nanos: u64) -> u64 {
 
 fn verify_pair_preloaded(
     sequences: &HashMap<FileId, LearnedSequence>,
-    audio: &HashMap<FileId, AudioFingerprint>,
+    audio: &VerifyAudio,
     ratios: &HashMap<FileId, f64>,
     version: &str,
     (a, b): (FileId, FileId),
     hint: Option<i64>,
-    alignment_nanos: &AtomicU64,
+    cancelled: &dyn Fn() -> bool,
 ) -> Option<LearnedRelation> {
-    let (Some(sa), Some(sb)) = (sequences.get(&a), sequences.get(&b)) else {
-        return None;
-    };
-    let alignment_started = Instant::now();
+    let (sa, sb) = (sequences.get(&a)?, sequences.get(&b)?);
+    let mut decision = verify_edit_audio((a, sa), (b, sb), &audio.tracks, ratios, hint, cancelled)?;
+    refine_alignment((a, sa), (b, sb), audio, hint, &mut decision);
+    Some(learned_relation(a, b, version, &decision))
+}
+
+fn verify_edit_audio(
+    (a, sa): (FileId, &LearnedSequence),
+    (b, sb): (FileId, &LearnedSequence),
+    audio: &HashMap<FileId, AudioFingerprint>,
+    ratios: &HashMap<FileId, f64>,
+    hint: Option<i64>,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<dupesift_matcher::learned_verify::LearnedDecision> {
     let audio_ev = audio_evidence_from_map(audio, a, b, hint);
-    let mut decision = decide_pair(a, sa, b, sb, hint, false, audio_ev.as_ref());
+    let verify = |audio, sample, boost| {
+        decide_pair_with_thresholds_cancellable(
+            a,
+            sa,
+            b,
+            sb,
+            hint,
+            false,
+            audio,
+            sample,
+            boost,
+            DIFF_THRESHOLD,
+            cancelled,
+        )
+    };
+    let mut decision = verify(
+        audio_ev.as_ref(),
+        SAMPLE_THRESHOLD,
+        AUDIO_BOOST_SAMPLE_THRESHOLD,
+    )?;
 
     if !decision.vetoed {
         match edit_audio(audio.get(&a), audio.get(&b)) {
@@ -296,22 +351,22 @@ fn verify_pair_preloaded(
                         .zip(ratios.get(&b))
                         .is_some_and(|(&x, &y)| x.max(y) >= 1.10 * x.min(y)) =>
             {
-                decision = decide_pair_with_thresholds(
-                    a,
-                    sa,
-                    b,
-                    sb,
-                    hint,
-                    false,
-                    None,
-                    0.55,
-                    0.55,
-                    DIFF_THRESHOLD,
-                );
+                decision = verify(None, 0.55, 0.55)?;
             }
             _ => {}
         }
     }
+    Some(decision)
+}
+
+fn refine_alignment(
+    (a, sa): (FileId, &LearnedSequence),
+    (b, sb): (FileId, &LearnedSequence),
+    inputs: &VerifyAudio,
+    hint: Option<i64>,
+    decision: &mut dupesift_matcher::learned_verify::LearnedDecision,
+) {
+    let audio = &inputs.tracks;
     if !decision.vetoed
         && let Some(m) = decision.matched.as_ref()
     {
@@ -326,6 +381,7 @@ fn verify_pair_preloaded(
             &m.alignment,
             audio_clip,
             audio_source,
+            inputs.both_silent(a, b),
         ) {
             decision.vetoed = true;
         }
@@ -340,12 +396,16 @@ fn verify_pair_preloaded(
         decision.vetoed = false;
     }
     if !decision.accepted()
-        && let Some(hit) = dupesift_matcher::recurrence::speed((a, sa), (b, sb)).or_else(|| {
-            dupesift_matcher::recurrence::layout((a, sa), (b, sb), audio.get(&a)?, audio.get(&b)?)
-        })
+        && let Some(hit) = recurrence::speed((a, sa), (b, sb))
+            .or_else(|| recurrence::layout((a, sa), (b, sb), audio.get(&a)?, audio.get(&b)?))
     {
         decision.matched = Some(hit);
         decision.vetoed = false;
+    }
+    recurrence::refine_leader((a, sa), (b, sb), decision);
+    if decision.matched.is_none() && !decision.vetoed {
+        decision.matched = recurrence::changes::verify((a, sa), (b, sb), hint)
+            .or_else(|| recurrence::short_insert((a, sa), (b, sb), audio.get(&a)?, audio.get(&b)?));
     }
     if decision.accepted()
         && let Some(hit) = &decision.matched
@@ -359,9 +419,6 @@ fn verify_pair_preloaded(
     {
         decision.vetoed = true;
     }
-    let relation = learned_relation(a, b, version, &decision);
-    add_elapsed_nanos(alignment_nanos, alignment_started);
-    Some(relation)
 }
 
 fn recover_inset(
@@ -464,17 +521,25 @@ fn elapsed_nanos(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
+struct PassIndexes {
+    primary: Box<dyn WindowSearch>,
+    short: Box<dyn WindowSearch>,
+}
+
 fn build_index(
     db: &Arc<Mutex<Database>>,
     cfg: &PassConfig<'_>,
     files: &[(FileId, i64)],
     cancelled: &(dyn Fn() -> bool + Sync),
     timing: &mut IndexBuildTiming,
-) -> Result<Box<dyn WindowSearch>> {
+    tracks: &mut Vec<(FileId, Vec<f32>)>,
+) -> Result<PassIndexes> {
     let dims = cfg.projection.out_dims(cfg.embedding_dims);
 
     let windows = LearnedEmbeddingsRepo::new(lock(db).conn()).window_count(cfg.model_id)?;
     let mut index = new_index(cfg.overrides.backend(windows), dims);
+
+    let mut short = new_index(cfg.overrides.backend(windows.saturating_mul(8)), dims);
 
     for chunk in files.chunks(250) {
         if cancelled() {
@@ -489,7 +554,7 @@ fn build_index(
         timing.read += elapsed_nanos(read_started);
 
         let project_started = Instant::now();
-        let projected: Vec<(FileId, Windows)> = rows
+        let projected: Vec<_> = rows
             .par_iter()
             .filter_map(|row| {
                 if row.dims as usize != cfg.embedding_dims {
@@ -504,17 +569,26 @@ fn build_index(
                 Some((
                     row.file_id,
                     window_vectors(&row.blob, cfg.embedding_dims, row.scale, cfg.projection),
+                    short_windows(&row.blob, cfg.embedding_dims, row.scale, cfg.projection),
+                    recurrence::changes::energy(&row.blob, cfg.embedding_dims, row.scale),
                 ))
             })
             .collect();
         timing.project += elapsed_nanos(project_started);
         let insert_started = Instant::now();
-        for (file, windows) in &projected {
-            index.insert(*file, windows);
+        for (file, windows, brief, energy) in projected {
+            index.insert(file, &windows);
+            if !brief.is_empty() {
+                short.insert(file, &brief);
+            }
+            tracks.push((file, energy));
         }
         timing.insert += elapsed_nanos(insert_started);
     }
-    Ok(index)
+    Ok(PassIndexes {
+        primary: index,
+        short,
+    })
 }
 
 fn dominant_suffix(span: &PartialEdgeSpan, source_samples: usize) -> bool {
@@ -545,13 +619,17 @@ fn judge_opening_chunk(
 ) -> Result<Vec<(FileId, FileId)>> {
     let clips: Vec<FileId> = chunk.iter().map(|(clip, _)| *clip).collect();
     let memo = Mutex::new(load_sequences(db, cfg.model_id, &clips)?);
+    let read_error = std::sync::OnceLock::new();
 
     let load = |f: FileId| -> Option<Arc<LearnedSequence>> {
         if let Some(seq) = memo.lock().unwrap_or_else(PoisonError::into_inner).get(&f) {
             return seq.clone();
         }
-
-        let seq = load_sequence(db, cfg.model_id, f).ok()?;
+        let seq = load_sequence(db, cfg.model_id, f)
+            .map_err(|err| {
+                let _ = read_error.set(err);
+            })
+            .ok()?;
         memo.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(f, seq.clone());
@@ -607,6 +685,9 @@ fn judge_opening_chunk(
         })
         .map(|(r, _)| (r.file_a, r.file_b))
         .collect();
+    if let Some(err) = read_error.into_inner() {
+        return Err(err);
+    }
     openings.sort_unstable();
     Ok(openings)
 }
@@ -757,14 +838,10 @@ fn shared_openings(
     Ok(openings)
 }
 
-fn cancel_after_upserts(
-    db: &Arc<Mutex<Database>>,
-    cfg: &PassConfig<'_>,
-    upserted_any: bool,
-) -> Error {
+fn cancel_after_upserts(db: &Arc<Mutex<Database>>, upserted_any: bool) -> Error {
     if upserted_any {
         let guard = lock(db);
-        if let Err(error) = LearnedRelationsRepo::new(guard.conn()).reconcile((cfg.now)()) {
+        if let Err(error) = LearnedRelationsRepo::new(guard.conn()).reconcile_evidence() {
             tracing::warn!(%error, "precise scan reconcile after a cancelled pass failed");
         }
     }
@@ -794,8 +871,15 @@ pub fn run_pass(
         .map(|(outcome, _bumps)| outcome)
 }
 
-#[allow(clippy::too_many_lines)]
+const ROUTING_HISTORY: &str = "learned_routing_history";
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct RoutingHistory {
+    files: usize,
+    hot: std::collections::BTreeSet<(u16, u16)>,
+}
+
+#[allow(clippy::too_many_lines)]
 pub(super) fn run_pass_with_revision_bumps(
     db: &Arc<Mutex<Database>>,
     cfg: &PassConfig<'_>,
@@ -805,24 +889,26 @@ pub(super) fn run_pass_with_revision_bumps(
     let mut self_bumps = 0u64;
     let threshold = cfg.overrides.level1_params(0).threshold;
     let version = relation_version(cfg.model_id, cfg.projection, threshold);
-    let (markers, dirty, cold, removed) = {
+    let (markers, dirty, cold, removed, mut history) = {
         let guard = lock(db);
         let repo = LearnedRelationsRepo::new(guard.conn());
         let removed = repo.delete_other_versions(&version)?;
         let dirty = repo.dirty_files(cfg.model_id, &version)?;
-
-        let markers: Vec<(FileId, i64)> = if dirty.is_empty() {
-            Vec::new()
-        } else {
-            LearnedEmbeddingsRepo::new(guard.conn())
-                .done_markers(cfg.model_id)?
-                .into_iter()
-                .map(|m| (m.file_id, m.created_at))
-                .collect()
-        };
+        let markers: Vec<(FileId, i64)> = LearnedEmbeddingsRepo::new(guard.conn())
+            .done_markers(cfg.model_id)?
+            .into_iter()
+            .map(|m| (m.file_id, m.created_at))
+            .collect();
         let cold = !repo.any_verified(&version)?;
-        (markers, dirty, cold, removed)
+        let history: RoutingHistory = SystemMetadataRepo::new(guard.conn())
+            .get(ROUTING_HISTORY)?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        (markers, dirty, cold, removed, history)
     };
+
+    let lost_witness = markers.len().saturating_sub(dirty.len()) < history.files;
+    let rebuild_index = !dirty.is_empty() || lost_witness;
     if removed > 0 {
         tracing::info!(removed, %version, "precise scan relation version changed; re-verifying");
     }
@@ -832,7 +918,7 @@ pub(super) fn run_pass_with_revision_bumps(
             .phash_pairs_without_result(cfg.model_id, 1)?
             .len()
     };
-    if dirty.is_empty() && pending_phash == 0 && removed == 0 {
+    if !rebuild_index && pending_phash == 0 && removed == 0 {
         if reconcile_anyway {
             let guard = lock(db);
             reconcile_counting_bump(guard.conn(), (cfg.now)(), &mut self_bumps)?;
@@ -850,10 +936,14 @@ pub(super) fn run_pass_with_revision_bumps(
 
     let mut pass_index: Option<Box<dyn WindowSearch>> = None;
     let pass_started = Instant::now();
-    if !dirty.is_empty() {
+    if rebuild_index {
         let index_started = Instant::now();
         let mut timing = IndexBuildTiming::default();
-        let index = build_index(db, cfg, &markers, cancelled, &mut timing)?;
+        let mut tracks = Vec::new();
+        let PassIndexes {
+            primary: index,
+            short,
+        } = build_index(db, cfg, &markers, cancelled, &mut timing, &mut tracks)?;
         outcome.index_build_ms =
             u64::try_from(index_started.elapsed().as_millis()).unwrap_or(u64::MAX);
         outcome.index_read_ms = nanos_to_ms(timing.read);
@@ -863,20 +953,30 @@ pub(super) fn run_pass_with_revision_bumps(
         outcome.backend = Some(index.backend());
         outcome.indexed_files = index.file_count();
         let candidate_started = Instant::now();
-        let learned: Vec<Candidate> = if cold {
-            index.all_candidates(&params, cancelled)
-        } else {
-            dirty
-                .par_iter()
-                .flat_map_iter(|&f| {
-                    if cancelled() {
-                        Vec::new()
-                    } else {
-                        index.candidates_for(f, &params)
-                    }
-                })
-                .collect()
+        let search = |index: &dyn WindowSearch| -> Vec<Candidate> {
+            if cold {
+                index.all_candidates(&params, cancelled)
+            } else {
+                dirty
+                    .par_iter()
+                    .flat_map_iter(|&f| {
+                        if cancelled() {
+                            Vec::new()
+                        } else {
+                            index.candidates_for(f, &params)
+                        }
+                    })
+                    .collect()
+            }
         };
+        let mut learned = search(index.as_ref());
+
+        learned.extend(search(short.as_ref()).into_iter().map(|mut hit| {
+            hit.offset_hint_ms = None;
+            hit.score = None;
+            hit
+        }));
+        drop(short);
         if cancelled() {
             return Err(Error::Cancelled);
         }
@@ -900,6 +1000,14 @@ pub(super) fn run_pass_with_revision_bumps(
             .iter()
             .copied()
             .collect::<std::collections::BTreeSet<_>>();
+        let (changes, hot) =
+            recurrence::changes::candidates_with_history(&tracks, &dirty_set, &history.hot);
+        learned.extend(changes);
+        history = RoutingHistory {
+            files: markers.len(),
+            hot,
+        };
+        drop(tracks);
 
         let audio = if cold {
             route_candidates(&audio_files)
@@ -942,50 +1050,59 @@ pub(super) fn run_pass_with_revision_bumps(
     for pair in phash_pairs {
         work.entry(pair).or_insert(None);
     }
+    if lost_witness && !cold {
+        for pair in LearnedRelationsRepo::new(lock(db).conn()).vetoed_matches(&version)? {
+            work.entry(pair).or_insert(None);
+        }
+    }
     let work: Vec<((FileId, FileId), Option<i64>)> = work.into_iter().collect();
     let mut upserted_any = false;
     let verify_db_read_nanos = AtomicU64::new(0);
     let verify_alignment_nanos = AtomicU64::new(0);
     for chunk in work.chunks(VERIFY_CHUNK) {
         if cancelled() {
-            return Err(cancel_after_upserts(db, cfg, upserted_any));
+            return Err(cancel_after_upserts(db, upserted_any));
         }
         let files: Vec<FileId> = chunk.iter().flat_map(|&((a, b), _)| [a, b]).collect();
         let read_started = Instant::now();
         let (sequences, audio, ratios) = load_verify_chunk(db, cfg.model_id, &files)?;
         add_elapsed_nanos(&verify_db_read_nanos, read_started);
+
+        let interrupted = std::sync::atomic::AtomicBool::new(false);
+        let stop = || {
+            if interrupted.load(Ordering::Relaxed) || cancelled() {
+                interrupted.store(true, Ordering::Relaxed);
+                return true;
+            }
+            false
+        };
         let mut rows: Vec<LearnedRelation> = chunk
             .par_iter()
             .map(|&(pair, hint)| {
-                verify_pair_preloaded(
-                    &sequences,
-                    &audio,
-                    &ratios,
-                    &version,
-                    pair,
-                    hint,
-                    &verify_alignment_nanos,
-                )
+                let started = Instant::now();
+                let row = verify_pair_preloaded(
+                    &sequences, &audio, &ratios, &version, pair, hint, &stop,
+                )?;
+                add_elapsed_nanos(&verify_alignment_nanos, started);
+                Some(row)
             })
             .flatten()
             .collect();
+        if interrupted.load(Ordering::Relaxed) {
+            return Err(cancel_after_upserts(db, upserted_any));
+        }
         for row in &mut rows {
             if cancelled() {
-                return Err(cancel_after_upserts(db, cfg, upserted_any));
+                return Err(cancel_after_upserts(db, upserted_any));
             }
-            recover_inset(db, &sequences, &audio, row)?;
+            recover_inset(db, &sequences, &audio.tracks, row)?;
         }
 
         let mut silent = Vec::new();
         let mut short = Vec::new();
         for row in &rows {
             let pair = [row.file_a, row.file_b];
-            if row.matched
-                && !row.veto_hit
-                && pair
-                    .iter()
-                    .all(|id| audio.get(id).is_some_and(|fp| fp.words.is_empty()))
-            {
+            if row.matched && !row.veto_hit && audio.both_silent(row.file_a, row.file_b) {
                 if pair
                     .iter()
                     .all(|id| (21..=60).contains(&sequences[id].len()))
@@ -1025,14 +1142,21 @@ pub(super) fn run_pass_with_revision_bumps(
         outcome.veto_hits += rows.iter().filter(|r| r.veto_hit).count();
     }
     if cancelled() {
-        return Err(cancel_after_upserts(db, cfg, upserted_any));
+        return Err(cancel_after_upserts(db, upserted_any));
     }
 
     let created: BTreeMap<FileId, i64> = markers.into_iter().collect();
     let now = (cfg.now)();
     let reconcile_started = Instant::now();
-    outcome.reconcile =
-        lock(db).transaction(|conn| reconcile_counting_bump(conn, now, &mut self_bumps))?;
+    if pass_index.is_some() {
+        lock(db).transaction(|conn| {
+            let meta = SystemMetadataRepo::new(conn);
+            let before = meta.groups_revision()?;
+            LearnedRelationsRepo::new(conn).reconcile_evidence()?;
+            self_bumps += meta.groups_revision()?.saturating_sub(before);
+            Ok(())
+        })?;
+    }
     outcome.reconcile_ms =
         u64::try_from(reconcile_started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let mut recovered = Vec::new();
@@ -1067,7 +1191,7 @@ pub(super) fn run_pass_with_revision_bumps(
     }
     let mut guard = lock(db);
     let reconcile_started = Instant::now();
-    let after = guard.transaction(|conn| {
+    outcome.reconcile = guard.transaction(|conn| {
         let repo = LearnedRelationsRepo::new(conn);
         for row in &recovered {
             repo.upsert(row, now)?;
@@ -1075,22 +1199,20 @@ pub(super) fn run_pass_with_revision_bumps(
         for &(a, b) in &openings {
             repo.reject(a, b)?;
         }
+        if rebuild_index {
+            let encoded =
+                serde_json::to_string(&history).map_err(|e| Error::Serialization(e.to_string()))?;
+            SystemMetadataRepo::new(conn).set(ROUTING_HISTORY, &encoded)?;
+        }
         for f in &dirty {
             if let Some(&at) = created.get(f) {
                 repo.mark_verified(*f, &version, at)?;
             }
         }
-        if !openings.is_empty() || !recovered.is_empty() {
-            reconcile_counting_bump(conn, now, &mut self_bumps).map(Some)
-        } else {
-            Ok(None)
-        }
+        reconcile_counting_bump(conn, now, &mut self_bumps)
     })?;
-    if let Some(reconcile) = after {
-        outcome.reconcile = reconcile;
-        outcome.reconcile_ms +=
-            u64::try_from(reconcile_started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    }
+    outcome.reconcile_ms +=
+        u64::try_from(reconcile_started.elapsed().as_millis()).unwrap_or(u64::MAX);
     outcome.verify_db_read_ms = nanos_to_ms(verify_db_read_nanos.load(Ordering::Relaxed));
     outcome.verify_alignment_ms = nanos_to_ms(verify_alignment_nanos.load(Ordering::Relaxed));
     tracing::debug!(
@@ -1132,6 +1254,64 @@ mod tests {
     const D: usize = EMBEDDING_DIMS;
 
     #[test]
+    fn short_internal_copy_requires_local_audio_and_motion() {
+        let (a, b) = (FileId(1), FileId(2));
+        let mut left = rows(101, 12);
+        let mut right = rows(102, 12);
+        right[2..6].clone_from_slice(&left[3..7]);
+        let mut x = AudioFingerprint {
+            duration_ms: 12000,
+            words: (0u32..76).map(|i| i.wrapping_mul(0x9E37_79B9)).collect(),
+            valid: vec![true; 76],
+        };
+        let mut y = x.clone();
+        y.words.iter_mut().for_each(|w| *w = !*w);
+        let check = |l: &[Vec<f32>], r: &[Vec<f32>], u: &AudioFingerprint, v: &AudioFingerprint| {
+            let sequences = HashMap::from([
+                (a, LearnedSequence::from_f32_rows(l, D)),
+                (b, LearnedSequence::from_f32_rows(r, D)),
+            ]);
+            let audio = VerifyAudio {
+                tracks: HashMap::from([(a, u.clone()), (b, v.clone())]),
+                ..VerifyAudio::default()
+            };
+            verify_pair_preloaded(
+                &sequences,
+                &audio,
+                &HashMap::new(),
+                "test",
+                (a, b),
+                None,
+                &|| false,
+            )
+            .unwrap()
+        };
+        assert!(!check(&left, &right, &x, &y).matched);
+        y.words[16..28].copy_from_slice(&x.words[24..36]);
+        let found = check(&left, &right, &x, &y);
+        assert!(found.matched && !found.veto_hit);
+        let span = found.span.unwrap();
+        assert_eq!(
+            (
+                span.clip_start_ms.min(span.source_start_ms),
+                span.clip_start_ms.max(span.source_start_ms)
+            ),
+            (2000, 3000)
+        );
+        assert!(check(&right, &left, &y, &x).matched);
+        let mut truncated = y.clone();
+        truncated.words.truncate(20);
+        assert!(!check(&left, &right, &x, &truncated).matched);
+        x.valid.fill(false);
+        assert!(!check(&left, &right, &x, &y).matched);
+        x.valid.fill(true);
+        let still = left[3].clone();
+        left[3..7].fill(still.clone());
+        right[2..6].fill(still);
+        assert!(!check(&left, &right, &x, &y).matched);
+    }
+
+    #[test]
     fn widespread_audio_rescues_weak_visual_copies_but_not_audio_alone() {
         let a = FileId(1);
         let b = FileId(2);
@@ -1141,41 +1321,28 @@ mod tests {
             valid: vec![true; words.len()],
             words,
         };
-        let audio = HashMap::from([(a, track.clone()), (b, track)]);
+        let audio = VerifyAudio {
+            tracks: HashMap::from([(a, track.clone()), (b, track)]),
+            ..VerifyAudio::default()
+        };
         let samples = |cosine: f32| {
             let rows = vec![vec![cosine, (1.0 - cosine * cosine).sqrt()]; 60];
             LearnedSequence::from_f32_rows(&rows, 2)
         };
-        let check = |similarity, tracks: &HashMap<FileId, AudioFingerprint>| {
+        let check = |similarity, tracks: &VerifyAudio| {
             let sequences = HashMap::from([(a, samples(1.0)), (b, samples(similarity))]);
             let ratios = HashMap::from([(a, 16.0 / 9.0), (b, 352.0 / 250.0)]);
             let same = HashMap::from([(a, 16.0 / 9.0), (b, 16.0 / 9.0)]);
             assert!(
-                !verify_pair_preloaded(
-                    &sequences,
-                    tracks,
-                    &same,
-                    "test",
-                    (a, b),
-                    None,
-                    &AtomicU64::new(0)
-                )
+                !verify_pair_preloaded(&sequences, tracks, &same, "test", (a, b), None, &|| false,)
+                    .unwrap()
+                    .matched
+            );
+            verify_pair_preloaded(&sequences, tracks, &ratios, "test", (a, b), None, &|| false)
                 .unwrap()
                 .matched
-            );
-            verify_pair_preloaded(
-                &sequences,
-                tracks,
-                &ratios,
-                "test",
-                (a, b),
-                None,
-                &AtomicU64::new(0),
-            )
-            .unwrap()
-            .matched
         };
-        assert!(!check(0.59, &HashMap::new()));
+        assert!(!check(0.59, &VerifyAudio::default()));
         assert!(check(0.59, &audio));
         assert!(!check(0.1, &audio));
     }
@@ -1352,6 +1519,28 @@ mod tests {
         let mut samples = rows(50, 16);
         samples.extend(rows(60 + n, 14));
         add_file(conn, &format!("/s/ep{n}.mp4"), &samples, 10)
+    }
+
+    #[test]
+    fn interior_four_second_copy_reaches_verification_cold_and_incremental() {
+        let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
+        let config = cfg(&Projection::Identity, EvalOverrides::default());
+        let a = rows(71, 12);
+        let mut b = rows(72, 12);
+        b[2..6].clone_from_slice(&a[3..7]);
+        let first = add_file(lock(&db).conn(), "/short/source.mp4", &a, 10);
+        let second = add_file(lock(&db).conn(), "/short/edit.mp4", &b, 10);
+        run_pass(&db, &config, false, &|| false).unwrap().unwrap();
+        let checked = |id| {
+            LearnedRelationsRepo::new(lock(&db).conn())
+                .get(first, id)
+                .unwrap()
+                .is_some()
+        };
+        assert!(checked(second));
+        let third = add_file(lock(&db).conn(), "/short/later.mp4", &b, 20);
+        run_pass(&db, &config, false, &|| false).unwrap().unwrap();
+        assert!(checked(third));
     }
 
     #[test]
@@ -1622,6 +1811,86 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_opening_pass_never_publishes_unjudged_groups() {
+        let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
+        let cfg = cfg(&Projection::Identity, EvalOverrides::default());
+        for n in 1..=3 {
+            opening_episode(lock(&db).conn(), n);
+        }
+        let cancel = || {
+            lock(&db)
+                .conn()
+                .query_row("SELECT EXISTS(SELECT 1 FROM learned_relations)", [], |r| {
+                    r.get::<_, bool>(0)
+                })
+                .unwrap()
+        };
+        assert!(matches!(
+            run_pass(&db, &cfg, false, &cancel),
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(learned_groups(lock(&db).conn()), 0);
+        assert_eq!(
+            run_pass(&db, &cfg, false, &|| false)
+                .unwrap()
+                .unwrap()
+                .shared_openings,
+            3
+        );
+    }
+
+    #[test]
+    fn opening_hit_read_error_aborts_judgement() {
+        let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
+        let cfg = cfg(&Projection::Identity, EvalOverrides::default());
+        let [a, b, c] = [1, 2, 3].map(|n| opening_episode(lock(&db).conn(), n));
+        let PassIndexes { primary: index, .. } = build_index(
+            &db,
+            &cfg,
+            &[(a, 10), (b, 10), (c, 10)],
+            &|| false,
+            &mut IndexBuildTiming::default(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        let cancel = || {
+            lock(&db)
+                .conn()
+                .query_row("SELECT EXISTS(SELECT 1 FROM learned_relations)", [], |r| {
+                    r.get::<_, bool>(0)
+                })
+                .unwrap()
+        };
+        assert!(matches!(
+            run_pass(&db, &cfg, false, &cancel),
+            Err(Error::Cancelled)
+        ));
+        let row = LearnedRelationsRepo::new(lock(&db).conn())
+            .get(a, b)
+            .unwrap()
+            .unwrap();
+
+        let guard = lock(&db);
+        guard
+            .conn()
+            .pragma_update(None, "ignore_check_constraints", true)
+            .unwrap();
+        guard
+            .conn()
+            .execute(
+                "UPDATE learned_embeddings SET sample_count=4294967296 WHERE file_id=?1",
+                [c.0],
+            )
+            .unwrap();
+        guard
+            .conn()
+            .pragma_update(None, "ignore_check_constraints", false)
+            .unwrap();
+        drop(guard);
+        assert!(shared_openings(&db, &cfg, &[row], index.as_ref()).is_err());
+    }
+
+    #[test]
     fn shared_opening_is_rejected_once_a_third_episode_shows_it() {
         let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
         let projection = Projection::Identity;
@@ -1640,6 +1909,91 @@ mod tests {
         assert_eq!(out.shared_openings, 3, "{out:?}");
         assert_eq!(learned_groups(lock(&db).conn()), 0);
         assert_eq!(out.reconcile.learned_groups, 0);
+    }
+
+    #[test]
+    fn opening_veto_expires_when_third_episode_leaves() {
+        let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
+        let cfg = cfg(&Projection::Identity, EvalOverrides::default());
+        let pass = || {
+            run_pass(&db, &cfg, true, &|| false).unwrap();
+        };
+        let pairs = || {
+            let guard = lock(&db);
+            let mut stmt = guard
+                .conn()
+                .prepare("SELECT file_a,file_b FROM similarity_edges ORDER BY file_a,file_b")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        for n in 1..=2 {
+            opening_episode(lock(&db).conn(), n);
+        }
+        pass();
+        let fresh = pairs();
+        assert_eq!(fresh.len(), 1);
+        let third = opening_episode(lock(&db).conn(), 3);
+        pass();
+        assert!(pairs().is_empty());
+        lock(&db)
+            .conn()
+            .execute("DELETE FROM learned_embeddings WHERE file_id=?1", [third.0])
+            .unwrap();
+        pass();
+        assert_eq!(pairs(), fresh);
+    }
+
+    #[test]
+    fn replacing_last_hot_window_recovers_clean_pair() {
+        let db = Arc::new(Mutex::new(dupesift_db::open_in_memory().unwrap()));
+        let cfg = cfg(&Projection::Identity, EvalOverrides::default());
+        let samples = |axis: usize| {
+            let mut angle = 0_f32;
+            [
+                0_f32, 0.1, 0.7, 0.2, 0.3, 0.9, 0.4, 0.8, 0.2, 0.1, 0.5, 0.6, 0.1, 0.2, 0.4, 0.1,
+                0.5,
+            ]
+            .into_iter()
+            .map(|energy| {
+                angle += (1. - energy / 2.).acos();
+                let mut row = vec![0.; D];
+                row[axis] = angle.cos();
+                row[axis + 1] = angle.sin();
+                row
+            })
+            .collect::<Vec<_>>()
+        };
+        let ids: Vec<_> = (0..17)
+            .map(|n| {
+                add_file(
+                    lock(&db).conn(),
+                    &format!("/s/{n}.mp4"),
+                    &samples(if n == 1 { 2 } else { 0 }),
+                    10,
+                )
+            })
+            .collect();
+        let found = || {
+            LearnedRelationsRepo::new(lock(&db).conn())
+                .get(ids[0], ids[1])
+                .unwrap()
+                .is_some()
+        };
+        run_pass(&db, &cfg, false, &|| false).unwrap();
+        assert!(!found());
+        store(lock(&db).conn(), ids[16], &rows(73, 17), 20);
+        run_pass(&db, &cfg, false, &|| false).unwrap();
+        let incremental = found();
+        lock(&db)
+            .conn()
+            .execute("DELETE FROM learned_verified", [])
+            .unwrap();
+        run_pass(&db, &cfg, false, &|| false).unwrap();
+        assert!(found());
+        assert_eq!(incremental, found());
     }
 
     #[test]
@@ -1933,7 +2287,7 @@ mod tests {
                     .num_threads(threads)
                     .build()
                     .unwrap();
-                let index = pool
+                let PassIndexes { primary: index, .. } = pool
                     .install(|| {
                         build_index(
                             &db,
@@ -1941,6 +2295,7 @@ mod tests {
                             &markers,
                             &|| false,
                             &mut IndexBuildTiming::default(),
+                            &mut Vec::new(),
                         )
                     })
                     .unwrap();
@@ -1985,6 +2340,64 @@ mod tests {
             capped.pairs().iter().copied().collect::<Vec<_>>(),
             vec![(FileId(3), FileId(4))]
         );
+    }
+
+    #[test]
+    fn same_pair_distinguishes_unavailable_silent_and_measured_audio() {
+        let db = Mutex::new(dupesift_db::open_in_memory().unwrap());
+        let (a, b) = add_audio_boost_pair(lock(&db).conn(), None);
+        let visual = LearnedSequence::from_int8(&[1; 120], 1, 1., Some(vec![1; 120]));
+        let hit = dupesift_matcher::partial::ClipAlignment {
+            source: b,
+            source_offset: 0,
+            matched_scenes: 12,
+            clip_scenes: 120,
+            coverage_x1000: 100,
+            start_ms: 0,
+            end_ms: 60_000,
+            clip_start_ms: 0,
+            clip_end_ms: 60_000,
+            clip_max_gap_ms: 10_000,
+            clip_dense_ms: 60_000,
+        };
+        let check = |left: Option<Vec<u8>>, right: Option<Vec<u8>>| {
+            for (id, blob) in [(a, left), (b, right)] {
+                lock(&db)
+                    .conn()
+                    .execute(
+                        "UPDATE fingerprint_signals SET audio_fingerprint=?1 WHERE file_id=?2",
+                        params![blob, id.0],
+                    )
+                    .unwrap();
+            }
+            let (_, inputs, _) = load_verify_chunk(&db, MODEL_ID, &[a, b]).unwrap();
+            let veto = dupesift_matcher::audio_gate::rejects_learned_alignment(
+                &visual,
+                &visual,
+                &hit,
+                inputs.tracks.get(&a),
+                inputs.tracks.get(&b),
+                inputs.both_silent(a, b),
+            );
+            let evidence = audio_evidence_from_map(&inputs.tracks, a, b, Some(0));
+            (veto, evidence.is_some())
+        };
+        let missing = Some(AudioSidecar::Unavailable.encode());
+        let silent = Some(AudioSidecar::Silent.encode());
+        let normal = Some(
+            AudioFingerprint {
+                duration_ms: dupesift_matcher::audio::word_ms(95) + 124,
+                valid: vec![true; 96],
+                words: (0_u32..96).map(|i| i.wrapping_mul(0x9E37_79B9)).collect(),
+            }
+            .encode(),
+        );
+        assert_eq!(check(None, None), (false, false));
+        assert_eq!(check(missing.clone(), missing.clone()), (false, false));
+        assert_eq!(check(silent.clone(), missing.clone()), (false, false));
+        assert_eq!(check(missing, normal.clone()), (false, false));
+        assert_eq!(check(silent.clone(), silent), (true, false));
+        assert_eq!(check(normal.clone(), normal), (false, true));
     }
 
     #[test]
@@ -2064,6 +2477,8 @@ mod tests {
                 );
             }
         }
+        assert!(audio.silent.is_empty());
+        let audio = audio.tracks;
         assert_eq!(audio.len(), 1);
         assert_eq!(
             audio[&f1].words,

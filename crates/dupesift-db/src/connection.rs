@@ -131,7 +131,7 @@ pub fn open_runtime(path: &Path, role: ConnectionRole) -> Result<Database> {
     })
 }
 
-fn matching_revision(conn: &Connection) -> Result<i64> {
+pub(crate) fn matching_revision(conn: &Connection) -> Result<i64> {
     conn.query_row(
         "SELECT revision FROM matching_revision WHERE id=1",
         [],
@@ -275,6 +275,24 @@ impl Database {
         } else if elapsed >= std::time::Duration::from_millis(SLOW_TX_MS) {
             tracing::debug!(elapsed_ms = %elapsed.as_millis(), caller = %caller, "slow database transaction");
         }
+        Ok(outcome)
+    }
+
+    #[track_caller]
+    pub fn durable_transaction<T, F>(&mut self, f: F) -> Result<T>
+    where
+        F: FnOnce(&Connection) -> Result<T>,
+    {
+        self.conn
+            .pragma_update(None, "synchronous", "FULL")
+            .map_err(map_err)?;
+        let outcome = self.transaction(f);
+        let restored = self
+            .conn
+            .pragma_update(None, "synchronous", "NORMAL")
+            .map_err(map_err);
+        let outcome = outcome?;
+        restored?;
         Ok(outcome)
     }
 
@@ -489,6 +507,45 @@ impl std::ops::Deref for ReadonlyConnection {
     fn deref(&self) -> &Self::Target {
         &self.conn
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExitCheckpoint {
+    pub busy: bool,
+    pub wal_frames: i64,
+    pub checkpointed: i64,
+    pub wal_removed: bool,
+}
+
+pub fn checkpoint_on_exit(path: &Path) -> Result<Option<ExitCheckpoint>> {
+    let wal = companion(path, "-wal");
+    if !wal.try_exists()? {
+        return Ok(None);
+    }
+    if !header_has_identity(path)? {
+        return Err(Error::ForeignDatabase);
+    }
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(map_err)?;
+    let _ = conn.busy_timeout(std::time::Duration::from_millis(
+        BUSY_TIMEOUT_MS.unsigned_abs(),
+    ));
+    validate_identity(&conn)?;
+    let (busy, wal_frames, checkpointed): (i64, i64, i64) = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .map_err(map_err)?;
+    drop(conn);
+    Ok(Some(ExitCheckpoint {
+        busy: busy != 0,
+        wal_frames,
+        checkpointed,
+        wal_removed: !wal.try_exists()?,
+    }))
 }
 
 pub fn open_raw_readonly(path: &Path) -> Result<ReadonlyConnection> {
@@ -712,6 +769,65 @@ pub fn map_err(err: rusqlite::Error) -> Error {
 mod tests {
     use super::*;
     use crate::open_file;
+
+    #[test]
+    fn exit_checkpoint_writes_the_wal_back_and_removes_it_when_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("exit.db");
+        let db = prepare_file(&path).unwrap();
+        crate::repo::SystemMetadataRepo::new(db.conn())
+            .set("exit", "1")
+            .unwrap();
+
+        let done = checkpoint_on_exit(&path).unwrap().unwrap();
+        assert!(!done.busy && !done.wal_removed);
+        assert_eq!(done.checkpointed, done.wal_frames);
+        assert_eq!(
+            std::fs::metadata(companion(&path, "-wal")).unwrap().len(),
+            0
+        );
+        drop(db);
+        assert_eq!(
+            checkpoint_on_exit(&path).unwrap(),
+            None,
+            "closing the last connection removed it"
+        );
+        let reopened = open_raw_readonly(&path).unwrap();
+        assert_eq!(
+            crate::repo::SystemMetadataRepo::new(&reopened)
+                .get("exit")
+                .unwrap()
+                .as_deref(),
+            Some("1")
+        );
+    }
+
+    #[test]
+    fn durable_transaction_commits_with_full_sync_and_restores_normal() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = open_file(&dir.path().join("durable.db")).unwrap();
+        let sync = |conn: &Connection| -> i64 {
+            conn.pragma_query_value(None, "synchronous", |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(sync(db.conn()), 1, "connections default to NORMAL");
+        db.durable_transaction(|conn| {
+            crate::repo::SystemMetadataRepo::new(conn).set("durable", "1")
+        })
+        .unwrap();
+        assert_eq!(sync(db.conn()), 1, "NORMAL is restored after the commit");
+        let failed =
+            db.durable_transaction(|_| Err::<(), _>(Error::Database("synthetic failure".into())));
+        assert!(failed.is_err());
+        assert_eq!(sync(db.conn()), 1, "NORMAL is restored after a failure");
+        assert_eq!(
+            crate::repo::SystemMetadataRepo::new(db.conn())
+                .get("durable")
+                .unwrap()
+                .as_deref(),
+            Some("1")
+        );
+    }
 
     #[test]
     fn savepoint_rolls_back_only_the_failed_step() {

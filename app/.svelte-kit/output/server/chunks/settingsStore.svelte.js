@@ -1,6 +1,6 @@
 import "./server2.js";
-import { k as invokeSafe } from "./progress.js";
-import { G as validateHwaccelDevices, d as safeStorageSet, it as validateWireSettings, l as safeStorageGet } from "./i18n.js";
+import { N as invokeSafe } from "./progress.js";
+import { $ as validateHwaccelDevices, _t as validateWireSettings, f as safeStorageGet, m as safeStorageSet } from "./i18n.js";
 // src/lib/data/settings.ts
 var CPU_THROTTLE_OPTIONS = [
 	{
@@ -225,6 +225,16 @@ function updateSettings(update) {
 		return next === current ? current : writeSettings(current, next);
 	});
 }
+async function addScanFolder(path) {
+	const normalized = /^[A-Za-z]:[\\/]/.test(path) || path.startsWith("\\\\") ? path.replace(/\\/g, "/") : path;
+	return updateSettings((fresh) => {
+		if (!normalized.trim() || fresh.scanFolders.includes(normalized)) return fresh;
+		return {
+			...fresh,
+			scanFolders: [...fresh.scanFolders, normalized]
+		};
+	});
+}
 async function removeScanFolder(path) {
 	return updateSettings((fresh) => ({
 		...fresh,
@@ -289,6 +299,6 @@ var settingsStore = {
 	update,
 	reset
 };
-export { listHwaccelDevices as a, updateSettings as c, defaultLogFilterStatus as i, BEST_COPY_MODE_OPTIONS as n, loadSettings as o, CPU_THROTTLE_OPTIONS as r, removeScanFolder as s, settingsStore as t };
+export { defaultLogFilterStatus as a, removeScanFolder as c, addScanFolder as i, updateSettings as l, BEST_COPY_MODE_OPTIONS as n, listHwaccelDevices as o, CPU_THROTTLE_OPTIONS as r, loadSettings as s, settingsStore as t };
 
 //# sourceMappingURL=settingsStore.svelte.js.map

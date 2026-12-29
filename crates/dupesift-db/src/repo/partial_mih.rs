@@ -14,6 +14,9 @@ pub const PARTIAL_COLD_CHECKPOINT_KEY: &str = "partial_cold_checkpoint";
 
 pub const PARTIAL_INDEX_PARAMS_FP_KEY: &str = "partial_index_params_fp";
 const SHARED_CREDITS: &str = "partial_shared_credits_v1";
+const RESULTS_REVISION: &str = "partial_results_revision_v1";
+
+const JUDGE_VERSION: u32 = 1;
 
 pub struct PartialMihRepo<'a> {
     conn: &'a Connection,
@@ -23,6 +26,26 @@ impl<'a> PartialMihRepo<'a> {
     #[must_use]
     pub fn new(conn: &'a Connection) -> Self {
         Self { conn }
+    }
+
+    fn results_revision(&self) -> Result<String> {
+        let operation = SystemMetadataRepo::new(self.conn)
+            .get("operation_id")?
+            .unwrap_or_default();
+        let revision = crate::connection::matching_revision(self.conn)?;
+        Ok(format!("{JUDGE_VERSION}:{revision}:{operation}"))
+    }
+
+    pub fn results_current(&self) -> Result<bool> {
+        let meta = SystemMetadataRepo::new(self.conn);
+        Ok(
+            meta.get(RESULTS_REVISION)? == Some(self.results_revision()?)
+                && !meta.contains(PARTIAL_COLD_CHECKPOINT_KEY)?,
+        )
+    }
+
+    pub fn mark_results_current(&self) -> Result<()> {
+        SystemMetadataRepo::new(self.conn).set(RESULTS_REVISION, &self.results_revision()?)
     }
 
     pub fn shared_credits(&self) -> Result<BTreeSet<(FileId, FileId)>> {
@@ -102,6 +125,7 @@ impl<'a> PartialMihRepo<'a> {
     }
 
     pub fn clear_scene_counts(&self) -> Result<()> {
+        SystemMetadataRepo::new(self.conn).delete(RESULTS_REVISION)?;
         self.conn
             .prepare_cached("DELETE FROM partial_index_files")
             .map_err(map_err)?
@@ -138,6 +162,57 @@ fn to_i64_usize(v: usize) -> i64 {
 mod tests {
     use super::*;
     use crate::repo::{FilesRepo, NewFile};
+
+    #[test]
+    fn partial_reuse_rejects_old_judging_incomplete_build_and_audio_only_change() {
+        let db = crate::open_in_memory().unwrap();
+        let conn = db.conn();
+        let repo = PartialMihRepo::new(conn);
+        let meta = SystemMetadataRepo::new(conn);
+        let file_id = FilesRepo::new(conn)
+            .insert(&NewFile {
+                path: dupesift_core::NormalizedPath::new("/synthetic/audio.mp4"),
+                ..NewFile::default()
+            })
+            .unwrap();
+        let signals = crate::repo::FingerprintSignalsRepo::new(conn);
+        let mut row = crate::repo::FingerprintSignals {
+            file_id,
+            edge_hash: 0,
+            center_crop_phash: 0,
+            audio_fingerprint: None,
+        };
+        signals.upsert(&row).unwrap();
+        let revision = crate::connection::matching_revision(conn).unwrap();
+        meta.set(RESULTS_REVISION, &format!("0:{revision}:"))
+            .unwrap();
+        assert!(!repo.results_current().unwrap());
+        repo.mark_results_current().unwrap();
+        meta.set(PARTIAL_COLD_CHECKPOINT_KEY, "unfinished").unwrap();
+        assert!(!repo.results_current().unwrap());
+        meta.delete(PARTIAL_COLD_CHECKPOINT_KEY).unwrap();
+        assert!(repo.results_current().unwrap());
+        row.audio_fingerprint = Some(vec![1, 2, 3]);
+        signals.upsert(&row).unwrap();
+        assert!(crate::repo::RegroupQueueRepo::new(conn).is_empty().unwrap());
+        assert!(!repo.results_current().unwrap());
+    }
+
+    #[test]
+    fn partial_results_follow_update_and_cleanup_but_not_pass_counter() {
+        let db = crate::open_in_memory().unwrap();
+        let repo = PartialMihRepo::new(db.conn());
+        let meta = SystemMetadataRepo::new(db.conn());
+        assert!(!repo.results_current().unwrap());
+        repo.mark_results_current().unwrap();
+        meta.bump_groups_revision().unwrap();
+        assert!(repo.results_current().unwrap());
+        meta.set("operation_id", "next-update").unwrap();
+        assert!(!repo.results_current().unwrap());
+        repo.mark_results_current().unwrap();
+        repo.clear_persisted_state().unwrap();
+        assert!(!repo.results_current().unwrap());
+    }
 
     #[test]
     fn clear_persisted_state_drops_counts_and_resume_metadata() {

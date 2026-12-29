@@ -81,6 +81,27 @@ pub async fn run_startup_gate(
 > {
     bootstrap_state.set_db_path(db_path.to_path_buf()).await;
 
+    if dupesift_daemon::restore::has_request(db_path) {
+        ensure_update_lock(&bootstrap_state.update_lock, db_path)?;
+        let p = db_path.to_path_buf();
+        let applied = tokio::task::spawn_blocking(move || {
+            dupesift_daemon::restore::apply_pending(&p, &dupesift_daemon::backup::dir_for(&p))
+        })
+        .await
+        .map_err(join_error("Restore"))?;
+        if let Err(err) = applied {
+            tracing::error!(error = %err, "restore stopped half way");
+            bootstrap_state
+                .set_recovery_required_with_code(
+                    format!("Restore from backup stopped half way: {err}"),
+                    Some("restore.interrupted".to_owned()),
+                    std::collections::BTreeMap::new(),
+                )
+                .await;
+            return Ok(None);
+        }
+    }
+
     let inspect_res = {
         let p = db_path.to_path_buf();
         tokio::task::spawn_blocking(move || dupesift_db::inspect_compatibility(&p))
@@ -134,6 +155,31 @@ pub async fn run_startup_gate(
                 .await;
             return Ok(None);
         }
+    };
+
+    let existing_sidecar = match existing_sidecar {
+        Some(sidecar) if dupesift_daemon::update_executor::interrupted_apply(&sidecar) => {
+            let p = db_path.to_path_buf();
+            let rewound = tokio::task::spawn_blocking(move || {
+                dupesift_daemon::update_executor::rewind_interrupted_apply(&p)
+            })
+            .await
+            .map_err(join_error("Interrupted update rewind"))?;
+            match rewound {
+                Ok(rewound) => {
+                    tracing::warn!(
+                        apply_step = ?sidecar.apply_step,
+                        "interrupted update returned the database to its pre-update state"
+                    );
+                    Some(rewound)
+                }
+                Err(err) => {
+                    tracing::error!(error = %err, "interrupted update could not be rewound");
+                    Some(sidecar)
+                }
+            }
+        }
+        other => other,
     };
 
     let mut previous_failure = None;

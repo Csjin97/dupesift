@@ -141,6 +141,18 @@ impl<'a> FilesRepo<'a> {
         self.redownloads(None)
     }
 
+    pub fn count_redownloads(&self) -> Result<u64> {
+        let count: i64 = self
+            .conn
+            .query_row(
+                &format!("SELECT COUNT(*) FROM ({})", redownloads_sql("")),
+                [],
+                |row| row.get(0),
+            )
+            .map_err(map_err)?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
     pub fn list_redownloads_for_ids(&self, ids: &[FileId]) -> Result<Vec<RedownloadRecord>> {
         let mut records = Vec::new();
         for chunk in ids.chunks(250) {
@@ -522,6 +534,7 @@ impl<'a> FilesRepo<'a> {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn count_active(&self) -> Result<usize> {
         let count: i64 = self
             .conn
@@ -536,6 +549,7 @@ impl<'a> FilesRepo<'a> {
         })
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn list_hashed_active(&self) -> Result<Vec<(FileId, Blake3Hash)>> {
         let mut stmt = self
             .conn
@@ -720,6 +734,7 @@ impl<'a> FilesRepo<'a> {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_content_hash(&self, id: FileId, hash: Blake3Hash) -> Result<()> {
         let blob: &[u8] = hash.as_bytes();
         self.conn

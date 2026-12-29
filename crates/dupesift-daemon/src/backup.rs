@@ -9,8 +9,11 @@ use rusqlite::OptionalExtension;
 pub const KEEP_SNAPSHOTS: usize = 3;
 
 #[must_use]
-pub fn default_backup_dir() -> PathBuf {
-    crate::settings::data_dir().join("backups")
+pub fn dir_for(db_path: &Path) -> PathBuf {
+    db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("backups")
 }
 
 pub(crate) fn snapshot_raw_readonly(
@@ -105,18 +108,30 @@ pub(crate) fn extract_review_decisions_strict(
         return Ok(Vec::new());
     }
 
+    let has_recheck: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('review_decisions') WHERE name = 'recheck_since')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(map_err)?;
+    let recheck = if has_recheck {
+        "r.recheck_since"
+    } else {
+        "NULL"
+    };
     let mut stmt = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT fa.path, fb.path, r.decision, \
                     r.a_size_bytes, r.a_mtime_ns, r.b_size_bytes, r.b_mtime_ns, \
                     fa.content_hash, fb.content_hash, r.decided_at, \
                     fa.size_bytes, fa.mtime_ns, fb.size_bytes, fb.mtime_ns, \
-                    fa.deleted_at, fb.deleted_at \
+                    fa.deleted_at, fb.deleted_at, {recheck} \
              FROM review_decisions r \
              JOIN files fa ON fa.id = r.file_a \
              JOIN files fb ON fb.id = r.file_b \
-             ORDER BY r.file_a, r.file_b",
-        )
+             ORDER BY r.file_a, r.file_b"
+        ))
         .map_err(map_err)?;
 
     let mut rows = stmt
@@ -136,8 +151,10 @@ pub(crate) fn extract_review_decisions_strict(
             let (target_b_size, target_b_mtime): (i64, i64) = (row.get(12)?, row.get(13)?);
             let a_deleted: Option<i64> = row.get(14)?;
             let b_deleted: Option<i64> = row.get(15)?;
+            let recheck_since: Option<i64> = row.get(16)?;
 
-            let is_valid = a_deleted.is_none()
+            let is_valid = recheck_since.is_none()
+                && a_deleted.is_none()
                 && b_deleted.is_none()
                 && live_a_size == a_size_bytes
                 && live_a_mtime == a_mtime_ns
@@ -257,11 +274,25 @@ pub(crate) fn snapshot_and_preserve(
 }
 
 pub fn snapshot_into(db: &dupesift_db::Database, dir: &Path, now: i64) -> Result<PathBuf> {
-    snapshot_into_with(db, dir, now, |path| db.vacuum_into(path))
+    snapshot_into_with(db.schema_version()?, dir, now, |path| db.vacuum_into(path))
+}
+
+pub fn snapshot_file_into(
+    db_path: &Path,
+    expected_version: u32,
+    dir: &Path,
+    now: i64,
+) -> Result<PathBuf> {
+    snapshot_into_with(expected_version, dir, now, |path| {
+        let conn = dupesift_db::open_raw_readonly(db_path)?;
+        conn.execute("VACUUM INTO ?1", [path.to_string_lossy().as_ref()])
+            .map(|_| ())
+            .map_err(map_err)
+    })
 }
 
 fn snapshot_into_with(
-    db: &dupesift_db::Database,
+    expected: u32,
     dir: &Path,
     now: i64,
     write_snapshot: impl FnOnce(&Path) -> Result<()>,
@@ -269,7 +300,6 @@ fn snapshot_into_with(
     std::fs::create_dir_all(dir).map_err(dupesift_core::Error::Io)?;
     let dest = unique_dest(dir, now);
     let partial = PartialSnapshot::reserve(&dest)?;
-    let expected = db.schema_version()?;
     write_snapshot(&partial.0)?;
     if validated_version(&partial.0)? != expected {
         return Err(Error::Database("backup schema version mismatch".into()));
@@ -593,8 +623,11 @@ mod tests {
         assert!(!partial.exists(), "이전 시작의 미완료 백업을 정리해야 한다");
         assert!(dest.exists());
         for stage in 0..3 {
-            let result =
-                snapshot_into_with(&make_db(), dir.path(), 1_700_000_002 + stage, |path| {
+            let result = snapshot_into_with(
+                make_db().schema_version().unwrap(),
+                dir.path(),
+                1_700_000_002 + stage,
+                |path| {
                     assert_eq!(path.extension().unwrap(), "partial");
                     assert!(
                         !dir.path()
@@ -607,7 +640,8 @@ mod tests {
                         std::fs::write(path, b"interrupted write")?;
                     }
                     Err(Error::Cancelled)
-                });
+                },
+            );
             assert!(result.is_err());
         }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
@@ -636,7 +670,7 @@ mod tests {
             .map(|e| e.unwrap().path())
             .collect();
         for wrong_version in [false, true] {
-            assert!(snapshot_into_with(&db, dir.path(), 1_700_000_004, |path| {
+            assert!(snapshot_into_with(db.schema_version().unwrap(), dir.path(), 1_700_000_004, |path| {
                 if wrong_version {
                     db.vacuum_into(path)?;
                     let conn = rusqlite::Connection::open(path).unwrap();
@@ -658,11 +692,16 @@ mod tests {
             .collect();
         let dest = dir.path().join("index-1700000003.db");
         assert!(
-            snapshot_into_with(&db, dir.path(), 1_700_000_003, |path| {
-                db.vacuum_into(path)?;
-                std::fs::write(&dest, b"reserved by another caller")?;
-                Ok(())
-            })
+            snapshot_into_with(
+                db.schema_version().unwrap(),
+                dir.path(),
+                1_700_000_003,
+                |path| {
+                    db.vacuum_into(path)?;
+                    std::fs::write(&dest, b"reserved by another caller")?;
+                    Ok(())
+                }
+            )
             .is_err()
         );
         assert_eq!(std::fs::read(&dest).unwrap(), b"reserved by another caller");
@@ -680,17 +719,22 @@ mod tests {
             .map(|n| snapshot_into(&db, dir.path(), 1_700_000_000 + n).unwrap())
             .collect();
         let mut blocker = None;
-        let result = snapshot_into_with(&db, dir.path(), 1_700_000_003, |path| {
-            db.vacuum_into(path)?;
+        let result = snapshot_into_with(
+            db.schema_version().unwrap(),
+            dir.path(),
+            1_700_000_003,
+            |path| {
+                db.vacuum_into(path)?;
 
-            blocker = Some(
-                std::fs::OpenOptions::new()
-                    .read(true)
-                    .share_mode(3)
-                    .open(path)?,
-            );
-            Ok(())
-        });
+                blocker = Some(
+                    std::fs::OpenOptions::new()
+                        .read(true)
+                        .share_mode(3)
+                        .open(path)?,
+                );
+                Ok(())
+            },
+        );
         assert!(matches!(result, Err(Error::Io(_))));
         assert!(!dir.path().join("index-1700000003.db").exists());
         assert!(good.iter().all(|p| p.exists()));
@@ -906,6 +950,18 @@ mod tests {
             .find(|d| d.path_a == "/path/a.mp4" && d.path_b == "/path/c.mp4")
             .unwrap();
         assert_eq!(invalid_item.status, "invalidated");
+
+        conn.execute_batch(
+            "ALTER TABLE review_decisions ADD COLUMN recheck_since INTEGER;
+             UPDATE review_decisions SET recheck_since = 2000 WHERE file_b = 2;",
+        )
+        .unwrap();
+        let decisions = extract_review_decisions_strict(&conn).unwrap();
+        let rechecked = decisions
+            .iter()
+            .find(|d| d.path_a == "/path/a.mp4" && d.path_b == "/path/b.mp4")
+            .unwrap();
+        assert_eq!(rechecked.status, "invalidated");
     }
 
     #[test]
@@ -920,9 +976,7 @@ mod tests {
         )
         .unwrap();
         {
-            use dupesift_db::repo::{
-                DaemonSettingsRepo, FilesRepo, NewFile, ReviewDecision, ReviewDecisionsRepo,
-            };
+            use dupesift_db::repo::{DaemonSettingsRepo, FilesRepo, NewFile};
             let conn = rusqlite::Connection::open(&db_path).unwrap();
             let file = |path: &str, size_bytes, mtime_ns| {
                 FilesRepo::new(&conn)
@@ -936,9 +990,13 @@ mod tests {
             };
             let a = file("/vid/1.mp4", 1000, 10);
             let b = file("/vid/2.mp4", 2000, 20);
-            ReviewDecisionsRepo::new(&conn)
-                .set_for_files(&[a, b], ReviewDecision::NotDuplicate, 500)
-                .unwrap();
+
+            conn.execute(
+                "INSERT INTO review_decisions(file_a,file_b,decision,a_size_bytes,a_mtime_ns,b_size_bytes,b_mtime_ns,decided_at) \
+                 VALUES(?1,?2,'not_duplicate',1000,10,2000,20,500)",
+                [a.0, b.0],
+            )
+            .unwrap();
             let settings = dupesift_ipc::DaemonSettings {
                 scan_folders: vec!["/movies".to_string()],
                 ..Default::default()

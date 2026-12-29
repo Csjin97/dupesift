@@ -13,7 +13,7 @@ use super::TryOnce;
 use super::model::{InputLayout, ModelManifest};
 
 #[cfg(windows)]
-pub const ORT_VERSION: &str = "1.28.3";
+pub const ORT_VERSION: &str = "1.24.4";
 #[cfg(not(windows))]
 pub const ORT_VERSION: &str = "1.32.0";
 const ENV_RUNTIME_DIR: &str = "DUPESIFT_ONNXRUNTIME_DIR";
@@ -128,7 +128,6 @@ fn runtime_dir() -> Option<PathBuf> {
     library_path().and_then(|path| path.parent().map(Path::to_path_buf))
 }
 
-#[cfg_attr(windows, allow(dead_code))]
 fn openvino_plugin_in(dir: &Path) -> Option<PathBuf> {
     Some(dir.join("libonnxruntime_providers_openvino_plugin.so")).filter(|path| path.is_file())
 }
@@ -137,17 +136,10 @@ fn plugin_libraries() -> std::result::Result<Vec<(String, PathBuf)>, String> {
     let Some(dir) = runtime_dir() else {
         return Err("ONNX Runtime directory unavailable".into());
     };
-    #[cfg(windows)]
-    {
-        super::winml::certified_provider_libraries(&dir)
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(openvino_plugin_in(&dir)
-            .map(|path| ("OpenVINO".to_owned(), path))
-            .into_iter()
-            .collect())
-    }
+    Ok(openvino_plugin_in(&dir)
+        .map(|path| ("OpenVINO".to_owned(), path))
+        .into_iter()
+        .collect())
 }
 
 fn build_info_version(info: &str) -> Option<&str> {
@@ -634,7 +626,7 @@ mod tests {
             build_info_version("ORT Build Info: git-branch=rel-1.32.0, build type=Release"),
             Some("1.32.0")
         );
-        assert_eq!(build_info_version("ONNX Runtime v1.28.3"), Some("1.28.3"));
+        assert_eq!(build_info_version("ONNX Runtime v1.24.4"), Some("1.24.4"));
         assert_eq!(
             build_info_version("ORT Build Info: git-commit-id=123.456"),
             None

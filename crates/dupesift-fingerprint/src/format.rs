@@ -8,7 +8,7 @@ use crate::tier2::{
 
 pub const MAGIC: [u8; 4] = *b"DPSF";
 
-pub const FORMAT_VERSION: u8 = 6;
+pub const FORMAT_VERSION: u8 = 9;
 
 const CROP_BYTES: usize = std::mem::size_of::<CropHashes>();
 

@@ -1,9 +1,7 @@
 import { a as ensure_array_like, f as attr, g as escape_html, t as attr_class } from "./server2.js";
-import { w as Icon } from "./progress.js";
-import { t as ModalDialog } from "./ModalDialog.js";
+import { C as Icon, T as delayedFlag, w as ModalDialog } from "./progress.js";
 import { t as folderPickerStore } from "./folderPickerStore.svelte.js";
 import { o as t } from "./i18n.js";
-import { t as delayedFlag } from "./delayed-flag.svelte.js";
 // src/lib/model/keyboard.ts
 function isImeComposing(e) {
 	return e.isComposing || e.keyCode === 229;
@@ -33,18 +31,18 @@ function FolderPickerModal($$renderer, $$props) {
 				if (folderPickerStore.isOpen) folderPickerStore.cancel();
 			},
 			children: ($$renderer) => {
-				$$renderer.push(`<div class="fpm-header svelte-90wksj"><div><h2 id="fpm-title" class="fpm-title svelte-90wksj">${escape_html(t("folder_picker.modal_title"))}</h2> <span class="fpm-subtitle svelte-90wksj">${escape_html(t("folder_picker.modal_subtitle"))}</span></div> <button class="fpm-close-btn svelte-90wksj" type="button"${attr("aria-label", t("common.close"))}>✕</button></div> <div class="fpm-nav-bar svelte-90wksj"><button class="btn btn--outline fpm-icon-btn svelte-90wksj" type="button"${attr("title", t("folder_picker.base_path_title"))}${attr("aria-label", t("folder_picker.base_path_title"))}>`);
+				$$renderer.push(`<div class="fpm-header svelte-90wksj"><div class="svelte-90wksj"><h2 id="fpm-title" class="fpm-title svelte-90wksj">${escape_html(t("folder_picker.modal_title"))}</h2> <span class="fpm-subtitle svelte-90wksj">${escape_html(t("folder_picker.modal_subtitle"))}</span></div> <button class="fpm-close-btn svelte-90wksj" type="button"${attr("aria-label", t("common.close"))}>✕</button></div> <div class="fpm-nav-bar svelte-90wksj"><button class="btn btn--outline fpm-icon-btn svelte-90wksj" type="button"${attr("title", t("folder_picker.base_path_title"))}${attr("aria-label", t("folder_picker.base_path_title"))}>`);
 				Icon($$renderer, { name: "home" });
 				$$renderer.push(`<!----></button> <button class="btn btn--outline fpm-icon-btn svelte-90wksj" type="button"${attr("title", t("folder_picker.parent_title"))}${attr("aria-label", t("folder_picker.parent_title"))}${attr("disabled", !folderPickerStore.parentPath, true)}>`);
 				Icon($$renderer, { name: "arrow-up" });
 				$$renderer.push(`<!----></button> <label for="fpm-path-input" class="sr-only">${escape_html(t("folder_picker.path_placeholder"))}</label> <input id="fpm-path-input" class="input fpm-path-input svelte-90wksj" type="text" autofocus="" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="none" enterkeyhint="go"${attr("value", pathInput)}${attr("placeholder", t("folder_picker.path_placeholder"))}/> <button class="btn btn--outline" type="button">${escape_html(t("folder_picker.navigate_btn"))}</button></div> `);
-				if (folderPickerStore.basePath) $$renderer.push(`<!--[0--><div class="fpm-badge-bar svelte-90wksj"><span class="fpm-badge svelte-90wksj">${escape_html(t("folder_picker.root_badge", { path: "" }))}<code translate="no"${attr("title", folderPickerStore.basePath)} class="svelte-90wksj">${escape_html(folderPickerStore.basePath)}</code></span></div>`);
+				if (folderPickerStore.basePath) $$renderer.push(`<!--[0--><div class="fpm-badge-bar svelte-90wksj"><span class="fpm-badge svelte-90wksj"${attr("title", folderPickerStore.basePath)}>${escape_html(t("folder_picker.root_badge", { path: "" }))}<code translate="no"${attr("title", folderPickerStore.basePath)} class="svelte-90wksj">${escape_html(folderPickerStore.basePath)}</code></span></div>`);
 				else $$renderer.push("<!--[-1-->");
 				$$renderer.push(`<!--]--> <div class="fpm-body svelte-90wksj">`);
 				if (showLoading.current) $$renderer.push(`<!--[0--><div class="fpm-state svelte-90wksj" role="status"><span class="fpm-spinner svelte-90wksj"></span> <span>${escape_html(t("folder_picker.loading_dirs"))}</span></div>`);
 				else if (folderPickerStore.error) {
-					$$renderer.push(`<!--[1--><div class="fpm-state fpm-state--error svelte-90wksj" role="alert"><p>⚠ ${escape_html(folderPickerStore.error)}</p> `);
-					if (folderPickerStore.basePath && folderPickerStore.currentPath !== folderPickerStore.basePath) $$renderer.push(`<!--[0--><button class="btn btn--outline" type="button">${escape_html(t("folder_picker.back_to_base", { path: folderPickerStore.basePath }))}</button>`);
+					$$renderer.push(`<!--[1--><div class="fpm-state fpm-state--error svelte-90wksj" role="alert"><p class="svelte-90wksj">⚠ ${escape_html(folderPickerStore.error)}</p> `);
+					if (folderPickerStore.basePath && folderPickerStore.currentPath !== folderPickerStore.basePath) $$renderer.push(`<!--[0--><button class="btn btn--outline svelte-90wksj" type="button">${escape_html(t("folder_picker.back_to_base", { path: folderPickerStore.basePath }))}</button>`);
 					else $$renderer.push("<!--[-1-->");
 					$$renderer.push(`<!--]--></div>`);
 				} else if (folderPickerStore.entries.length === 0) $$renderer.push(`<!--[2--><div class="fpm-state fpm-state--empty svelte-90wksj"><p>${escape_html(t("folder_picker.empty"))}</p> <p class="fpm-hint svelte-90wksj">${escape_html(t("folder_picker.empty_hint"))}</p></div>`);

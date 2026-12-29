@@ -6,12 +6,15 @@ import type { ProgressSnapshot } from "#lib/model/types.ts";
 
 const mocks = vi.hoisted(() => ({
   progress: vi.fn(),
+  countRedownloads: vi.fn(),
   listRedownloads: vi.fn(),
   folderStats: vi.fn(),
   clusterReclaimableBytes: vi.fn(),
   listMissingHolds: vi.fn(),
   resolveMissingHold: vi.fn(),
   failedTasks: vi.fn(),
+  suggestRelocation: vi.fn(),
+  relocateFolder: vi.fn(),
 }));
 vi.mock("#lib/app-data.ts", () => ({ dataSource: mocks }));
 vi.mock("#lib/data/settings.ts", async () => {
@@ -24,6 +27,8 @@ vi.mock("#lib/data/settings.ts", async () => {
 });
 
 import Dashboard from "./+page.svelte";
+import { t } from "#lib/i18n/index.ts";
+import { errorStore } from "#lib/stores/errorStore.svelte.ts";
 import { progressStore } from "#lib/stores/progressStore.svelte.ts";
 import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
 import { addScanFolder, defaultSettings, loadSettings } from "#lib/data/settings.ts";
@@ -41,11 +46,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   settingsStore.reset();
   progressStore.clearSnapshot();
+  mocks.countRedownloads.mockResolvedValue(0);
   mocks.listRedownloads.mockResolvedValue([]);
   mocks.folderStats.mockResolvedValue([]);
   mocks.clusterReclaimableBytes.mockResolvedValue(0);
   mocks.listMissingHolds.mockResolvedValue([]);
   mocks.failedTasks.mockResolvedValue([]);
+  mocks.suggestRelocation.mockResolvedValue({ suggested: false });
 });
 
 afterEach(() => {
@@ -53,59 +60,61 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("refreshes redownloads when the shared progress revision changes and respects the minimum interval", async () => {
+it("refreshes redownloads via countRedownloads when the shared progress revision changes and respects the minimum interval", async () => {
   let now = 1_000_000;
   vi.spyOn(Date, "now").mockImplementation(() => now);
   const interval = vi.spyOn(window, "setInterval");
   await publish(1);
   render(Dashboard);
   expect(interval).not.toHaveBeenCalled();
-  await waitFor(() => expect(mocks.listRedownloads).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(mocks.countRedownloads).toHaveBeenCalledTimes(1));
+  expect(mocks.listRedownloads).not.toHaveBeenCalled();
 
   now += 2_000;
   await publish(1);
-  expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+  expect(mocks.countRedownloads).toHaveBeenCalledTimes(1);
 
   now += 3_000;
-  mocks.listRedownloads.mockResolvedValueOnce([{}]);
+  mocks.countRedownloads.mockResolvedValueOnce(1);
   await publish(2);
-  expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+  expect(mocks.countRedownloads).toHaveBeenCalledTimes(1);
 
   now += 5_000;
   await publish(2);
   await waitFor(() => expect(screen.getByTestId("redownload-notice")).toHaveTextContent("1개의"));
-  expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+  expect(mocks.countRedownloads).toHaveBeenCalledTimes(2);
+  expect(mocks.listRedownloads).not.toHaveBeenCalled();
 
   now += 15_000;
   await publish(2);
-  expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+  expect(mocks.countRedownloads).toHaveBeenCalledTimes(2);
 });
 
-it("U-02: does not retry listRedownloads on every poll when the same revision keeps failing", async () => {
+it("U-02: does not retry countRedownloads on every poll when the same revision keeps failing", async () => {
   let now = 2_000_000;
   vi.spyOn(Date, "now").mockImplementation(() => now);
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
-    mocks.listRedownloads.mockRejectedValue(new Error("redownload lookup unavailable"));
+    mocks.countRedownloads.mockRejectedValue(new Error("redownload lookup unavailable"));
     await publish(1);
     render(Dashboard);
     await waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
-    expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+    expect(mocks.countRedownloads).toHaveBeenCalledTimes(1);
 
     now += 15_000;
     await publish(1);
     now += 15_000;
     await publish(1);
-    expect(mocks.listRedownloads).toHaveBeenCalledTimes(1);
+    expect(mocks.countRedownloads).toHaveBeenCalledTimes(1);
 
     now += 15_000;
     await publish(2);
     await waitFor(() => expect(warn).toHaveBeenCalledTimes(2));
-    expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+    expect(mocks.countRedownloads).toHaveBeenCalledTimes(2);
 
     now += 15_000;
     await publish(2);
-    expect(mocks.listRedownloads).toHaveBeenCalledTimes(2);
+    expect(mocks.countRedownloads).toHaveBeenCalledTimes(2);
   } finally {
     warn.mockRestore();
   }
@@ -115,7 +124,7 @@ it("logs redownload lookup failures instead of silently discarding them", async 
   const error = new Error("redownload lookup unavailable");
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
-    mocks.listRedownloads.mockRejectedValueOnce(error);
+    mocks.countRedownloads.mockRejectedValueOnce(error);
     render(Dashboard);
     await publish(1);
     await waitFor(() => expect(warn).toHaveBeenCalledWith("redownload count refresh failed: Error"));
@@ -295,14 +304,19 @@ it("disables all folder rescan buttons while any folder rescan is in flight", as
   expect(buttons).toHaveLength(2);
 
   await fireEvent.click(buttons[0]);
-  const allRescanButtons = screen.getAllByRole("button", { name: /재스캔|요청 중/ });
+  const allRescanButtons = screen.getAllByRole("button", { name: "재스캔" });
   expect(allRescanButtons).toHaveLength(2);
   expect(allRescanButtons[0]).toBeDisabled();
+  expect(allRescanButtons[0]).toHaveAttribute("aria-busy", "true");
   expect(allRescanButtons[1]).toBeDisabled();
+  expect(allRescanButtons[1]).toHaveAttribute("aria-busy", "false");
 
   resolveRescan("ok");
   await waitFor(() => {
-    expect(screen.getAllByRole("button", { name: "재스캔" })).toHaveLength(2);
+    const restored = screen.getAllByRole("button", { name: "재스캔" });
+    expect(restored).toHaveLength(2);
+    expect(restored[0]).toHaveAttribute("aria-busy", "false");
+    expect(restored[0]).toBeEnabled();
   });
 });
 
@@ -437,7 +451,42 @@ it("U-L-05: shows processing label on Stop button (not Pause) when stop is in fl
   expect(stopBtn).toHaveTextContent("전체 정지");
 });
 
-it("U-L-05: stops sequential retryFailures loop when dashboard unmounts", async () => {
+it("retries failed tasks in one forceRescanPaths call with unique paths, translating rejected codes and ignoring unmount", async () => {
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0, running: 0, done: 1, failed: 3,
+    groupsRevision: 1, runState: "idle",
+  } satisfies ProgressSnapshot);
+  mocks.failedTasks.mockResolvedValueOnce([
+    { taskId: 1, path: "/synthetic/a.mp4", reason: "decode_failed", attempts: 1 },
+    { taskId: 2, path: "/synthetic/a.mp4", reason: "decode_failed", attempts: 2 },
+    { taskId: 3, path: "/synthetic/b.mp4", reason: "decode_failed", attempts: 1 },
+    { taskId: 4, path: "/synthetic/c.mp4", reason: "decode_failed", attempts: 1 },
+  ]);
+
+  const rescanSpy = vi.spyOn(rpc, "forceRescanPaths").mockResolvedValueOnce([
+    { accepted: true, detail: "queued", code: null, params: {} },
+    { accepted: false, detail: "raw locked detail", code: "busy.database_locked", params: {} },
+    { accepted: false, detail: "missing file on disk", code: "UNKNOWN_CUSTOM_CODE", params: {} },
+  ]);
+
+  await progressStore.refresh();
+  const { unmount } = render(Dashboard);
+
+  await fireEvent.click(screen.getByRole("button", { name: /실패 3건/ }));
+  await screen.findAllByText(/a\.mp4/);
+  await fireEvent.click(screen.getByRole("button", { name: "현재 페이지 전체 재시도" }));
+
+  await waitFor(() => expect(rescanSpy).toHaveBeenCalledTimes(1));
+  expect(rescanSpy).toHaveBeenCalledWith(["/synthetic/a.mp4", "/synthetic/b.mp4", "/synthetic/c.mp4"]);
+
+  const expectedAccepted = t("dashboard.retry_accepted", { accepted: 1 });
+  const msgEl = await screen.findByText((content) => content.includes(expectedAccepted));
+  expect(msgEl.textContent).toContain(`/synthetic/b.mp4: ${t("server_errors.busy.database_locked")}`);
+  expect(msgEl.textContent).toContain("/synthetic/c.mp4: missing file on disk");
+
+  unmount();
+  mocks.progress.mockClear();
+  mocks.failedTasks.mockClear();
   mocks.progress.mockResolvedValueOnce({
     pending: 0, running: 0, done: 1, failed: 2,
     groupsRevision: 1, runState: "idle",
@@ -446,27 +495,53 @@ it("U-L-05: stops sequential retryFailures loop when dashboard unmounts", async 
     { taskId: 1, path: "/synthetic/a.mp4", reason: "decode_failed", attempts: 1 },
     { taskId: 2, path: "/synthetic/b.mp4", reason: "decode_failed", attempts: 1 },
   ]);
-
-  let resolveFirst!: (val: string) => void;
-  const rescanSpy = vi.spyOn(rpc, "forceRescanDirectory").mockImplementationOnce(
-    () => new Promise<string>((resolve) => { resolveFirst = resolve; }),
+  let resolveBatch!: (val: rpc.WireActionResult[]) => void;
+  rescanSpy.mockImplementationOnce(
+    () => new Promise<rpc.WireActionResult[]>((resolve) => { resolveBatch = resolve; }),
   );
+  await progressStore.refresh();
+  const second = render(Dashboard);
+  await fireEvent.click(screen.getByRole("button", { name: /실패 2건/ }));
+  await screen.findByText(/a\.mp4/);
+  mocks.progress.mockClear();
+  mocks.failedTasks.mockClear();
+  await fireEvent.click(screen.getByRole("button", { name: "현재 페이지 전체 재시도" }));
+  await waitFor(() => expect(resolveBatch).toBeDefined());
+  second.unmount();
+  resolveBatch([
+    { accepted: true, detail: "ok", code: null, params: {} },
+    { accepted: true, detail: "ok", code: null, params: {} },
+  ]);
+  await new Promise((r) => setTimeout(r, 10));
+  expect(mocks.progress).not.toHaveBeenCalled();
+  expect(mocks.failedTasks).not.toHaveBeenCalled();
+});
+
+it("reports a validation error when forceRescanPaths result count does not match requested paths", async () => {
+  errorStore.dismissAll();
+  mocks.progress.mockResolvedValueOnce({
+    pending: 0, running: 0, done: 1, failed: 2,
+    groupsRevision: 1, runState: "idle",
+  } satisfies ProgressSnapshot);
+  mocks.failedTasks.mockResolvedValueOnce([
+    { taskId: 1, path: "/synthetic/a.mp4", reason: "decode_failed", attempts: 1 },
+    { taskId: 2, path: "/synthetic/b.mp4", reason: "decode_failed", attempts: 1 },
+  ]);
+  vi.spyOn(rpc, "forceRescanPaths").mockResolvedValueOnce([
+    { accepted: true, detail: "queued", code: null, params: {} },
+  ]);
 
   await progressStore.refresh();
-  const { unmount } = render(Dashboard);
+  render(Dashboard);
 
   await fireEvent.click(screen.getByRole("button", { name: /실패 2건/ }));
   await screen.findByText(/a\.mp4/);
   await fireEvent.click(screen.getByRole("button", { name: "현재 페이지 전체 재시도" }));
 
-  await waitFor(() => expect(rescanSpy).toHaveBeenCalledTimes(1));
-  expect(rescanSpy).toHaveBeenCalledWith("/synthetic/a.mp4");
-
-  unmount();
-  resolveFirst("ok");
-  await new Promise((r) => setTimeout(r, 10));
-
-  expect(rescanSpy).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(errorStore.errors.length).toBeGreaterThan(0));
+  expect(errorStore.errors[0].message).toContain("length");
+  expect(screen.queryByText(/재분석 요청이 접수되었습니다/)).toBeNull();
+  errorStore.dismissAll();
 });
 
 it("turns the failed tile into an interactive button when failed > 0 that expands FailureAccordion and scrolls to it", async () => {
@@ -499,4 +574,148 @@ it("turns the failed tile into an interactive button when failed > 0 that expand
   await screen.findByText(/err\.mp4/);
   expect(scrollSpy).toHaveBeenCalledTimes(1);
   expect(tileBtn).toHaveAttribute("aria-expanded", "true");
+});
+
+it("refreshes folderStats only on groupsRevision or lastPassFinishedAt changes and ignores done/failed/pending counter churn", async () => {
+  let now = 3_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const base: ProgressSnapshot = {
+    pending: 0,
+    running: 0,
+    done: 2,
+    failed: 0,
+    groupsRevision: 1,
+    runState: "idle",
+    folderScanning: false,
+    scanDiscovered: 2,
+    lastPassFinishedAt: 1_700_000_000,
+  };
+  const push = async (overrides: Partial<ProgressSnapshot> = {}) => {
+    mocks.progress.mockResolvedValueOnce({ ...base, ...overrides });
+    await progressStore.refresh();
+  };
+
+  await push();
+  render(Dashboard);
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(1));
+
+  now += 15_000;
+  await push({ done: 3, failed: 1, pending: 4, folderScanning: true, scanDiscovered: 10 });
+  now += 15_000;
+  await push({ done: 9, failed: 2, pending: 0, folderScanning: false, scanDiscovered: 15 });
+  expect(mocks.folderStats).toHaveBeenCalledTimes(1);
+
+  now += 15_000;
+  await push({ groupsRevision: 2 });
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(2));
+
+  now += 3_000;
+  await push({ groupsRevision: 3 });
+  expect(mocks.folderStats).toHaveBeenCalledTimes(2);
+  now += 8_000;
+  await push({ groupsRevision: 3 });
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(3));
+
+  now += 15_000;
+  await push({ groupsRevision: 3, lastPassFinishedAt: 1_700_000_060 });
+  await waitFor(() => expect(mocks.folderStats).toHaveBeenCalledTimes(4));
+
+  now += 15_000;
+  await push({ groupsRevision: 3, lastPassFinishedAt: 1_700_000_060, done: 50, pending: 5 });
+  expect(mocks.folderStats).toHaveBeenCalledTimes(4);
+});
+
+it("reopens RelocateSuggestionDialog when RelocateFolderDialog closes without applying from dashboard, allowing plain add or cancel, and stays closed after apply", async () => {
+  const oldPath = "/synthetic/offline/videos";
+  const newPath = "/synthetic/moved/videos";
+  mocks.folderStats.mockResolvedValue([
+    { rootPath: oldPath, filesSeen: 10, bytesSeen: 1000, lastScanAt: 1700000000 },
+  ]);
+  vi.spyOn(rpc, "pickFolder")
+    .mockResolvedValueOnce(newPath)
+    .mockResolvedValueOnce(newPath)
+    .mockResolvedValueOnce("/synthetic/relocated/videos");
+  mocks.suggestRelocation
+    .mockResolvedValueOnce({ suggested: true, oldPath, matched: 8, sampled: 10 })
+    .mockResolvedValueOnce({ suggested: true, oldPath, matched: 8, sampled: 10 })
+    .mockResolvedValueOnce({ suggested: true, oldPath, matched: 9, sampled: 10 });
+  vi.mocked(addScanFolder).mockResolvedValueOnce({
+    ...defaultSettings(),
+    scanFolders: [oldPath, newPath],
+  });
+  mocks.relocateFolder
+    .mockResolvedValueOnce({ accepted: true, applied: false, files: 14, staging: 0 })
+    .mockResolvedValueOnce({ accepted: true, applied: true, files: 14, staging: 0 });
+  vi.mocked(loadSettings).mockResolvedValue({
+    ...defaultSettings(),
+    scanFolders: ["/synthetic/relocated/videos"],
+  });
+
+  await publish(1);
+  render(Dashboard);
+
+  const addBtn = await screen.findByRole("button", { name: /폴더 추가/ });
+  await fireEvent.click(addBtn);
+
+  const suggestDialog = (await screen.findByTestId("relocate-suggestion-dialog")) as HTMLDialogElement;
+  expect(suggestDialog).toHaveAttribute("open");
+  expect(screen.getByTestId("relocate-suggest-question")).toHaveTextContent(oldPath);
+  expect(screen.getByTestId("relocate-suggest-question")).toHaveTextContent(newPath);
+  expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("8");
+  expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("10");
+
+  await fireEvent.click(screen.getByTestId("relocate-suggest-yes"));
+  const relocateDialog = (await screen.findByTestId("relocate-folder-dialog")) as HTMLDialogElement;
+  expect(relocateDialog).toHaveAttribute("open");
+  expect(screen.getByTestId("relocate-old-path")).toHaveTextContent(oldPath);
+  expect(screen.getByTestId("relocate-new-path-input")).toHaveValue(newPath);
+
+  const relocateCancelBtn = Array.from(relocateDialog.querySelectorAll("button")).find(
+    (b) => b.textContent?.trim() === t("common.cancel"),
+  )!;
+  await fireEvent.click(relocateCancelBtn);
+
+  await waitFor(() => expect(suggestDialog).toHaveAttribute("open"));
+  expect(screen.getByTestId("relocate-suggest-question")).toHaveTextContent(oldPath);
+  expect(screen.getByTestId("relocate-suggest-question")).toHaveTextContent(newPath);
+  expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("8");
+  expect(screen.getByTestId("relocate-suggest-evidence")).toHaveTextContent("10");
+
+  const suggestCancelBtn = Array.from(suggestDialog.querySelectorAll("button")).find(
+    (b) => b.textContent?.trim() === t("common.cancel"),
+  )!;
+  await fireEvent.click(suggestCancelBtn);
+  await waitFor(() => expect(suggestDialog).not.toHaveAttribute("open"));
+  expect(addScanFolder).not.toHaveBeenCalled();
+
+  await fireEvent.click(screen.getByRole("button", { name: /폴더 추가/ }));
+  await waitFor(() => expect(suggestDialog).toHaveAttribute("open"));
+  await fireEvent.click(screen.getByTestId("relocate-suggest-yes"));
+  await waitFor(() => expect(relocateDialog).toHaveAttribute("open"));
+  relocateDialog.close();
+  await waitFor(() => expect(suggestDialog).toHaveAttribute("open"));
+
+  mocks.progress.mockResolvedValue({
+    pending: 0, running: 0, done: 0, failed: 0,
+    groupsRevision: 2, runState: "idle",
+  } satisfies ProgressSnapshot);
+  await fireEvent.click(screen.getByTestId("relocate-suggest-no"));
+
+  await waitFor(() => expect(addScanFolder).toHaveBeenCalledWith(newPath));
+  await waitFor(() => expect(settingsStore.current.scanFolders).toEqual([oldPath, newPath]));
+  expect(suggestDialog).not.toHaveAttribute("open");
+
+  await fireEvent.click(screen.getByRole("button", { name: /폴더 추가/ }));
+  await waitFor(() => expect(suggestDialog).toHaveAttribute("open"));
+  await fireEvent.click(screen.getByTestId("relocate-suggest-yes"));
+  await waitFor(() => expect(relocateDialog).toHaveAttribute("open"));
+  await fireEvent.click(screen.getByTestId("relocate-check-btn"));
+  await screen.findByTestId("relocate-preview");
+  await fireEvent.click(screen.getByTestId("relocate-apply-btn"));
+
+  await waitFor(() => {
+    expect(settingsStore.current.scanFolders).toEqual(["/synthetic/relocated/videos"]);
+  });
+  expect(relocateDialog).not.toHaveAttribute("open");
+  expect(suggestDialog).not.toHaveAttribute("open");
 });

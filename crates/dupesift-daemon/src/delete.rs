@@ -130,6 +130,12 @@ pub trait FileRemover: Send + Sync {
         self.remove(path, mode)
     }
 
+    fn kept_copy_present(&self, path: &Path, expected_size: i64) -> bool {
+        fs::metadata(path).is_ok_and(|meta| {
+            meta.is_file() && i64::try_from(meta.len()).ok() == Some(expected_size)
+        })
+    }
+
     fn remove_verified(
         &self,
         path: &Path,
@@ -584,11 +590,18 @@ fn remove_verified_with<T: FileRemover + ?Sized>(
         staged
     };
 
+    let mutation_started = std::time::Instant::now();
     let mutation = if for_link {
         remover.trash_for_link(operation_path)
     } else {
         remover.remove(operation_path, mode)
     };
+    tracing::debug!(
+        stage = "delete_mutation_timing",
+        mode = ?mode,
+        mutation_ms = mutation_started.elapsed().as_secs_f64() * 1e3,
+        "delete mutation timing"
+    );
     match mutation {
         Ok(outcome) => Ok(outcome),
         Err(error) => {
@@ -1202,6 +1215,10 @@ pub struct OsFileRemover;
 
 trait NativeTrash: Send + Sync {
     fn list(&self) -> io::Result<Vec<trash::TrashItem>>;
+
+    fn probe(&self) -> io::Result<()> {
+        self.list().map(drop)
+    }
     fn metadata(&self, item: &trash::TrashItem) -> io::Result<trash::TrashItemMetadata>;
     fn delete(&self, path: &Path) -> io::Result<()>;
     fn restore(&self, item: trash::TrashItem) -> io::Result<()>;
@@ -1215,7 +1232,7 @@ struct NativeTrashBatch<T> {
 impl<T: NativeTrash> NativeTrashBatch<T> {
     fn for_links(native: T) -> io::Result<Self> {
 
-        native.list()?;
+        native.probe()?;
         Ok(Self {
             native,
             items: std::sync::Mutex::new(None),
@@ -1288,9 +1305,65 @@ impl<T: NativeTrash> FileRemover for NativeTrashBatch<T> {
     }
 }
 
+#[allow(clippy::needless_pass_by_value)]
+fn trash_io_error(error: trash::Error) -> io::Error {
+    match error {
+        trash::Error::Os { code, description } => {
+            io::Error::other(format!("trash OS error {code}: {description}"))
+        }
+        trash::Error::TargetedRoot => {
+            io::Error::new(io::ErrorKind::InvalidInput, "trash target is a root folder")
+        }
+        trash::Error::CouldNotAccess { .. } => {
+            io::Error::other("trash could not access the target")
+        }
+        trash::Error::CanonicalizePath { .. } => {
+            io::Error::other("trash could not canonicalize the target path")
+        }
+        trash::Error::RestoreCollision { .. } => io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "trash restore destination is occupied",
+        ),
+        trash::Error::RestoreTwins { .. } => {
+            io::Error::other("trash holds several items for one original path")
+        }
+        _ => io::Error::other("trash operation failed"),
+    }
+}
+
 struct OsNativeTrash;
 
 impl NativeTrash for OsNativeTrash {
+
+    fn probe(&self) -> io::Result<()> {
+        #[cfg(any(
+            target_os = "windows",
+            all(
+                unix,
+                not(target_os = "macos"),
+                not(target_os = "ios"),
+                not(target_os = "android")
+            )
+        ))]
+        {
+            trash::os_limited::is_empty()
+                .map(drop)
+                .map_err(trash_io_error)
+        }
+        #[cfg(not(any(
+            target_os = "windows",
+            all(
+                unix,
+                not(target_os = "macos"),
+                not(target_os = "ios"),
+                not(target_os = "android")
+            )
+        )))]
+        {
+            self.list().map(drop)
+        }
+    }
+
     fn list(&self) -> io::Result<Vec<trash::TrashItem>> {
         #[cfg(any(
             target_os = "windows",
@@ -1302,7 +1375,7 @@ impl NativeTrash for OsNativeTrash {
             )
         ))]
         {
-            trash::os_limited::list().map_err(io::Error::other)
+            trash::os_limited::list().map_err(trash_io_error)
         }
         #[cfg(not(any(
             target_os = "windows",
@@ -1332,7 +1405,13 @@ impl NativeTrash for OsNativeTrash {
             )
         ))]
         {
-            trash::os_limited::metadata(item).map_err(io::Error::other)
+            #[cfg(windows)]
+            if let Some(recycled) = WindowsRecycled::of(item) {
+                return Ok(trash::TrashItemMetadata {
+                    size: trash::TrashItemSize::Bytes(fs::metadata(&recycled.data)?.len()),
+                });
+            }
+            trash::os_limited::metadata(item).map_err(trash_io_error)
         }
         #[cfg(not(any(
             target_os = "windows",
@@ -1353,7 +1432,7 @@ impl NativeTrash for OsNativeTrash {
     }
 
     fn delete(&self, path: &Path) -> io::Result<()> {
-        trash::delete(path).map_err(io::Error::other)
+        trash::delete(path).map_err(trash_io_error)
     }
 
     fn restore(&self, item: trash::TrashItem) -> io::Result<()> {
@@ -1367,7 +1446,13 @@ impl NativeTrash for OsNativeTrash {
             )
         ))]
         {
-            trash::os_limited::restore_all([item]).map_err(io::Error::other)
+            #[cfg(windows)]
+            if let Some(recycled) = WindowsRecycled::of(&item)
+                && recycled.restore_directly(&item.original_path())
+            {
+                return Ok(());
+            }
+            trash::os_limited::restore_all([item]).map_err(trash_io_error)
         }
         #[cfg(not(any(
             target_os = "windows",
@@ -1385,6 +1470,103 @@ impl NativeTrash for OsNativeTrash {
                 "native trash restoration is unsupported",
             ))
         }
+    }
+}
+
+#[cfg(windows)]
+struct WindowsRecycled {
+    data: PathBuf,
+    record: PathBuf,
+}
+
+#[cfg(windows)]
+impl WindowsRecycled {
+    fn of(item: &trash::TrashItem) -> Option<Self> {
+        let data = PathBuf::from(&item.id);
+        let name = data.file_name()?.to_str()?;
+        let suffix = name.strip_prefix("$R")?;
+        let sid_dir = data.parent()?;
+        let bin = sid_dir.parent()?.file_name()?.to_str()?;
+        if !bin.eq_ignore_ascii_case("$Recycle.Bin") || !data.is_file() {
+            return None;
+        }
+        let record = sid_dir.join(format!("$I{suffix}"));
+        record.is_file().then_some(Self { data, record })
+    }
+
+    fn restore_directly(&self, original: &Path) -> bool {
+        if let Err(error) = move_file_without_overwrite_windows(&self.data, original) {
+            tracing::debug!(%error, "direct recycle-bin restore failed; using the Shell");
+            return false;
+        }
+        if let Err(error) = fs::remove_file(&self.record) {
+            tracing::debug!(%error, "recycle-bin record left after restore");
+        }
+        true
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_recycled_tests {
+    use super::*;
+
+    fn fake_bin(root: &Path) -> (trash::TrashItem, PathBuf, PathBuf, PathBuf) {
+        let sid = root.join("$Recycle.Bin").join("S-1-5-21-0-0-0-1001");
+        fs::create_dir_all(&sid).unwrap();
+        let data = sid.join("$RAB12CD.mp4");
+        let record = sid.join("$IAB12CD.mp4");
+        fs::write(&data, b"video bytes").unwrap();
+        fs::write(&record, b"record").unwrap();
+        let library = root.join("library");
+        fs::create_dir_all(&library).unwrap();
+        let item = trash::TrashItem {
+            id: data.clone().into_os_string(),
+            name: "clip.mp4".into(),
+            original_parent: library.clone(),
+            time_deleted: 0,
+        };
+        (item, data, record, library.join("clip.mp4"))
+    }
+
+    #[test]
+    fn restores_by_moving_the_data_file_back_and_drops_the_record() {
+        let root = tempfile::tempdir().unwrap();
+        let (item, data, record, original) = fake_bin(root.path());
+        let size = OsNativeTrash.metadata(&item).unwrap().size;
+        assert!(matches!(size, trash::TrashItemSize::Bytes(11)));
+
+        OsNativeTrash.restore(item).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), b"video bytes");
+        assert!(!data.exists() && !record.exists());
+    }
+
+    #[test]
+    fn an_occupied_original_path_is_never_overwritten() {
+        let root = tempfile::tempdir().unwrap();
+        let (item, data, record, original) = fake_bin(root.path());
+        fs::write(&original, b"newer file").unwrap();
+
+        assert!(OsNativeTrash.restore(item).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"newer file");
+        assert!(
+            data.exists() && record.exists(),
+            "the trashed copy stays in the bin"
+        );
+    }
+
+    #[test]
+    fn paths_outside_a_recycle_bin_are_not_taken_for_one() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("$RAB12CD.mp4");
+        fs::write(&data, b"x").unwrap();
+        fs::write(root.path().join("$IAB12CD.mp4"), b"x").unwrap();
+        let item = trash::TrashItem {
+            id: data.into_os_string(),
+            name: "clip.mp4".into(),
+            original_parent: root.path().to_path_buf(),
+            time_deleted: 0,
+        };
+        assert!(WindowsRecycled::of(&item).is_none());
     }
 }
 
@@ -2162,7 +2344,7 @@ impl FileRemover for OsFileRemover {
         let result = match mode {
             DeleteMode::Trash => {
 
-                match trash::delete(path) {
+                match trash::delete(path).map_err(trash_io_error) {
                     Ok(()) => Ok(RemoveOutcome::Trashed),
                     Err(trash_err) => {
 
@@ -2650,5 +2832,33 @@ mod tests {
             Some(expected),
             "delete::metadata_mtime_ns must agree with indexing::mtime_nanos for pre-1970 files"
         );
+    }
+
+    #[test]
+    fn trash_errors_reach_logs_without_paths() {
+        let secret = "/synthetic/private-folder/secret-title.mp4";
+        for error in [
+            trash::Error::CouldNotAccess {
+                target: secret.to_owned(),
+            },
+            trash::Error::CanonicalizePath {
+                original: PathBuf::from(secret),
+            },
+            trash::Error::RestoreCollision {
+                path: PathBuf::from(secret),
+                remaining_items: Vec::new(),
+            },
+            trash::Error::Unknown {
+                description: format!("failed on {secret}"),
+            },
+        ] {
+            let text = trash_io_error(error).to_string();
+            assert!(!text.contains("secret-title"), "{text}");
+        }
+        let collision = trash_io_error(trash::Error::RestoreCollision {
+            path: PathBuf::from(secret),
+            remaining_items: Vec::new(),
+        });
+        assert_eq!(collision.kind(), io::ErrorKind::AlreadyExists);
     }
 }

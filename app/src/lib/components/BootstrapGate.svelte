@@ -2,6 +2,8 @@
   import { BootstrapError, bootstrapRequest, type BootstrapState } from "#lib/ipc/bootstrap.ts";
   import { cancelPendingAuthWaits, login, onAuthRequired, onAuthRestored } from "#lib/ipc/rpc.ts";
   import { t, translateServerError, type TranslationKey } from "#lib/i18n/index.ts";
+  import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
+  import BackupsSection from "#lib/components/BackupsSection.svelte";
   import DbLocationPicker from "#lib/components/DbLocationPicker.svelte";
 
   let { children }: { children: Snippet } = $props();
@@ -16,6 +18,7 @@
   let errorText = $state("");
   const error = $derived(errorKey ? t(errorKey) : errorText);
   let stopped = $state(false);
+  let showBackups = $state(false);
 
   function clearError(): void {
     errorKey = null;
@@ -67,6 +70,9 @@
       const next = await bootstrapRequest("state", controller.signal, undefined, candidate);
       if (!active || current !== sequence) return;
       snapshot = next;
+      if (next?.phase !== "update_failed" && next?.phase !== "update_decision_recovery_required") {
+        showBackups = false;
+      }
       needsAuth = false;
       failures = 0;
       clearError();
@@ -137,6 +143,9 @@
       const body = action === "decide" ? { plan_id: snapshot?.plan_id, choice }
         : action === "retry" ? { plan_id: snapshot?.plan_id, operation_id: snapshot?.operation_id } : undefined;
       await bootstrapRequest(action, controller.signal, body);
+      if (action === "decide" && choice === "rebuild") {
+        reviewBannerStore.reset();
+      }
       if (!active) return;
       if (action === "shutdown") {
         stopped = true;
@@ -159,6 +168,14 @@
       submitting = "";
       if (active) busy = false;
     }
+  }
+
+  function requireAuthFromPicker(): void {
+    clearTimeout(timer);
+    poll?.abort();
+    showBackups = false;
+    needsAuth = true;
+    setErrorKey("bootstrap.token_required");
   }
 
   onMount(() => {
@@ -257,12 +274,27 @@
         <h2>{t("bootstrap.recovery_title")}</h2>
         {#if getSnapshotMessage(snapshot)}<p class="startup__reason">{getSnapshotMessage(snapshot)}</p>{/if}
         {#if snapshot.code === "storage.foreign_database"}
-          <DbLocationPicker location={snapshot.db_location} />
+          <DbLocationPicker location={snapshot.db_location} onauthrequired={requireAuthFromPicker} />
         {:else if snapshot.retry_available && snapshot.plan_id && snapshot.operation_id}
           <p>{t("bootstrap.recovery_has_record")}</p>
           <button class="btn btn--emphasis" aria-busy={submitting === "retry"} disabled={busy} onclick={() => submit("retry")}>{t("bootstrap.retry_btn")}</button>
         {:else}
           <p>{t("bootstrap.recovery_no_record")}</p>
+        {/if}
+        <div class="startup__recovery-backups">
+          <button
+            type="button"
+            class="btn btn--outline"
+            data-testid="bootstrap-open-backups"
+            aria-expanded={showBackups}
+            disabled={busy}
+            onclick={() => (showBackups = !showBackups)}
+          >
+            {showBackups ? t("bootstrap.recovery_hide_backups") : t("bootstrap.recovery_open_backups")}
+          </button>
+        </div>
+        {#if showBackups}
+          <BackupsSection compact onauthrequired={requireAuthFromPicker} />
         {/if}
       {:else}
         <h2>{t("bootstrap.checking_title")}</h2>
@@ -277,7 +309,7 @@
 {/if}
 
 <style>  .startup { min-height: 100dvh; display: grid; place-items: center; padding: max(clamp(var(--space-xs), 4vw, var(--space-lg)), env(safe-area-inset-top, 0px)) max(clamp(var(--space-xs), 4vw, var(--space-lg)), env(safe-area-inset-right, 0px)) max(clamp(var(--space-xs), 4vw, var(--space-lg)), env(safe-area-inset-bottom, 0px)) max(clamp(var(--space-xs), 4vw, var(--space-lg)), env(safe-area-inset-left, 0px)); background: var(--color-canvas); color: var(--color-ink); }
-  .startup__panel { width: min(100%, 36rem); padding: clamp(var(--space-sm), 4vw, var(--space-lg)); border: 1px solid var(--color-hairline); border-radius: var(--radius-xl); background: var(--color-canvas-elevated); }
+  .startup__panel { width: min(100%, 36rem); min-width: 0; padding: clamp(var(--space-sm), 4vw, var(--space-lg)); border: 1px solid var(--color-hairline); border-radius: var(--radius-xl); background: var(--color-canvas-elevated); }
   .startup__modal { width: min(calc(100% - var(--space-sm) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)), 32rem); max-height: calc(100dvh - var(--space-sm) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow-y: auto; overscroll-behavior: contain; margin: auto; padding: clamp(var(--space-sm), 4vw, var(--space-lg)); border: 1px solid var(--color-hairline-strong); border-radius: var(--radius-xl); background: var(--color-canvas-elevated); color: var(--color-ink); box-shadow: var(--shadow-float); }
   .startup__modal::backdrop { background: var(--color-scrim); }
   h1 { font-size: var(--type-title-sm-size); margin: 0 0 var(--space-lg); }
@@ -286,7 +318,8 @@
   form { display: grid; gap: var(--space-md); }
   input { min-width: 0; }
   .startup__actions { display: flex; flex-wrap: wrap; gap: var(--space-md); }
+  .startup__recovery-backups { margin-top: var(--space-sm); }
   .startup__shutdown { margin-top: var(--space-lg); }
-  .startup__error { color: var(--color-warning-text); }
+  .startup__error { color: var(--color-warning-text); overflow-wrap: anywhere; }
   .startup__reason { overflow-wrap: anywhere; }
 </style>

@@ -1,17 +1,16 @@
-import { a as ensure_array_like, f as attr, g as escape_html, h as run, i as derived, l as stringify, n as attr_style, o as head, r as bind_props, t as attr_class } from "../../../chunks/server2.js";
-import { C as splitFileName, _ as formatBytes, a as localeStore, d as safeStorageSet, f as errorStore, l as safeStorageGet, m as fileName, o as t, r as formatNumber, x as resolutionLabel } from "../../../chunks/i18n.js";
+import { a as ensure_array_like, f as attr, g as escape_html, h as run, i as derived, n as attr_style, o as head, t as attr_class } from "../../../chunks/server2.js";
+import { E as splitFileName, _ as fileName, a as localeStore, b as formatBytes, f as safeStorageGet, h as errorStore, m as safeStorageSet, o as t, r as formatNumber, w as resolutionLabel } from "../../../chunks/i18n.js";
 import { t as DataFreshness } from "../../../chunks/DataFreshness.js";
 import { n as tick, t as onDestroy } from "../../../chunks/index-server.js";
 import { t as page } from "../../../chunks/state.js";
 import { i as snapshot, n as goto, t as afterNavigate } from "../../../chunks/navigation.js";
-import { t as delayedFlag } from "../../../chunks/delayed-flag.svelte.js";
-import { n as executeDeleteRequests, r as Thumbnail, t as collectUndoableBatchIds } from "../../../chunks/delete-execution.js";
-import { C as warnCode, S as dataSource, _ as refreshLimit, o as fetchPrefix, r as canSkipGroupRefresh, u as isScanning, w as Icon, y as shouldRefreshGroups } from "../../../chunks/progress.js";
+import { C as Icon, E as dataSource, S as warnCode, T as delayedFlag, _ as refreshLimit, o as fetchPrefix, r as canSkipGroupRefresh, u as isScanning, w as ModalDialog, y as shouldRefreshGroups } from "../../../chunks/progress.js";
+import { i as Thumbnail, n as executeDeleteRequests, r as VirtualList, t as collectUndoableBatchIds } from "../../../chunks/delete-execution.js";
 import { n as introOutroVisibilityStore, r as computeSpecDiff, s as TrustBadge, t as IntroOutroToggleBar } from "../../../chunks/IntroOutroToggleBar.js";
 import { _ as mergeStable, a as defaultClusterSelection, d as planBulkDeletion, f as ClusterIdTracker, g as memberTrustLevels, h as clustersEqual, i as buildClusterDeleteRequests, m as clusterOverlapGroupIds, p as clusterAsGroup, r as buildBulkDeleteRequests, v as nextClusterAfter, x as membersByQuality, y as partitionClustersByIntroOutro } from "../../../chunks/safe-delete.js";
 import { t as settingsStore } from "../../../chunks/settingsStore.svelte.js";
 import { t as createLazyComponent } from "../../../chunks/lazy-component.svelte.js";
-import { t as ModalDialog } from "../../../chunks/ModalDialog.js";
+import { t as reviewBannerStore } from "../../../chunks/reviewBannerStore.js";
 import "../../../chunks/lockStore.svelte.js";
 import { t as progressStore } from "../../../chunks/progressStore.svelte.js";
 // src/lib/model/view-query.ts
@@ -153,8 +152,11 @@ function ClusterCard($$renderer, $$props) {
 		if (overflow() > 0) $$renderer.push(`<!--[0--><span class="card__more svelte-1nzocng">+${escape_html(overflow())}</span>`);
 		else $$renderer.push("<!--[-1-->");
 		$$renderer.push(`<!--]--></span> <span class="card__meta svelte-1nzocng"><span class="card__top svelte-1nzocng"><span class="card__badges svelte-1nzocng">`);
-		if (learnedGrade()) $$renderer.push(`<!--[0--><span class="badge badge--learned" data-testid="cluster-learned-grade"${attr("data-grade", learnedGrade())}>${escape_html(learnedGrade() === "NEEDS_REVIEW" ? t("relation.grade_review") : t("relation.grade_confirmed"))}</span>`);
-		else if (cluster.origin === "learned") $$renderer.push(`<!--[1--><span class="badge badge--learned" data-testid="cluster-learned-badge">${escape_html(t("relation.found_by_precise_scan"))}</span>`);
+		if (learnedGrade()) {
+			$$renderer.push("<!--[0-->");
+			const learnedGradeLabel = learnedGrade() === "NEEDS_REVIEW" ? t("relation.grade_review") : t("relation.grade_confirmed");
+			$$renderer.push(`<span class="badge badge--learned" data-testid="cluster-learned-grade"${attr("data-grade", learnedGrade())}${attr("title", learnedGradeLabel)}>${escape_html(learnedGradeLabel)}</span>`);
+		} else if (cluster.origin === "learned") $$renderer.push(`<!--[1--><span class="badge badge--learned" data-testid="cluster-learned-badge"${attr("title", t("relation.found_by_precise_scan"))}>${escape_html(t("relation.found_by_precise_scan"))}</span>`);
 		else $$renderer.push("<!--[-1-->");
 		$$renderer.push(`<!--]--> <!--[-->`);
 		const each_array_1 = ensure_array_like(badges());
@@ -166,7 +168,7 @@ function ClusterCard($$renderer, $$props) {
 			});
 		}
 		$$renderer.push(`<!--]--> `);
-		if (cluster.introOutro) $$renderer.push(`<!--[0--><span class="card__introoutro svelte-1nzocng" data-testid="cluster-intro-outro-badge">${escape_html(t("timeline.intro_outro_suspect"))}</span>`);
+		if (cluster.introOutro) $$renderer.push(`<!--[0--><span class="card__introoutro svelte-1nzocng" data-testid="cluster-intro-outro-badge"${attr("title", t("timeline.intro_outro_suspect"))}>${escape_html(t("timeline.intro_outro_suspect"))}</span>`);
 		else $$renderer.push("<!--[-1-->");
 		$$renderer.push(`<!--]--> `);
 		if (compactHiddenBadgeCount() > 0) $$renderer.push(`<!--[0--><span class="card__badge-more svelte-1nzocng">+${escape_html(compactHiddenBadgeCount())}</span>`);
@@ -185,54 +187,6 @@ function loadCompareView() {
 }
 function loadBulkDeleteDialog() {
 	return import("../../../chunks/BulkDeleteDialog.js").then((m) => m.default);
-}
-// src/lib/virtual/window.ts
-function computeWindow(input) {
-	const { scrollTop, viewportHeight, rowHeight, count } = input;
-	const overscan = input.overscan ?? 4;
-	const totalHeight = Math.max(0, count) * rowHeight;
-	if (count <= 0 || rowHeight <= 0) return {
-		startIndex: 0,
-		endIndex: 0,
-		offsetY: 0,
-		totalHeight
-	};
-	const maxScroll = Math.max(0, totalHeight - Math.max(0, viewportHeight));
-	const firstVisible = Math.floor(Math.min(Math.max(0, scrollTop), maxScroll) / rowHeight);
-	const visibleRows = Math.ceil(viewportHeight / rowHeight);
-	const startIndex = Math.max(0, firstVisible - overscan);
-	return {
-		startIndex,
-		endIndex: Math.min(count, firstVisible + visibleRows + overscan),
-		offsetY: startIndex * rowHeight,
-		totalHeight
-	};
-}
-// src/lib/components/VirtualList.svelte
-function VirtualList($$renderer, $$props) {
-	$$renderer.component(($$renderer) => {
-		let { items, rowHeight, overscan = 4, onreachend, onscroll, initialScrollTop = 0, row, key } = $$props;
-		let scrollTop = 0;
-		let viewportHeight = 0;
-		const win = derived(() => computeWindow({
-			scrollTop,
-			viewportHeight,
-			rowHeight,
-			count: items.length,
-			overscan
-		}));
-		function scrollToIndex(index) {}
-		$$renderer.push(`<div class="vlist svelte-141dx9j"><div class="vlist__sizer svelte-141dx9j"${attr_style(`height: ${stringify(win().totalHeight)}px`)}><div class="vlist__window svelte-141dx9j" role="list"${attr_style(`transform: translateY(${stringify(win().offsetY)}px)`)}><!--[-->`);
-		const each_array = ensure_array_like(items.slice(win().startIndex, win().endIndex));
-		for (let i = 0, $$length = each_array.length; i < $$length; i++) {
-			let item = each_array[i];
-			$$renderer.push(`<div class="vlist__row svelte-141dx9j" role="listitem"${attr("aria-posinset", win().startIndex + i + 1)}${attr("aria-setsize", items.length)}${attr_style(`height: ${stringify(rowHeight)}px`)}>`);
-			row($$renderer, item, win().startIndex + i);
-			$$renderer.push(`<!----></div>`);
-		}
-		$$renderer.push(`<!--]--></div></div></div>`);
-		bind_props($$props, { scrollToIndex });
-	});
 }
 // src/lib/model/cluster-changes.ts
 async function readClusterPage(source, query) {
@@ -275,22 +229,26 @@ async function readClusterPrefix(source, filter, count, max) {
 	}
 	throw new Error("Cluster view expired during refresh");
 }
-function applyClusterChanges(previous, change) {
+function applyClusterChanges(previous, change, limit) {
 	const { view, rows } = previous;
-	if (!view || view.total !== rows.length || change.kind === "reset" || change.base !== view.token) return null;
+	if (!view || change.kind === "reset" || change.base !== view.token) return null;
+	if (limit === void 0) {
+		if (view.total !== rows.length) return null;
+	} else if (!Number.isSafeInteger(limit) || limit < 1 || rows.length !== Math.min(limit, view.total)) return null;
 	if (change.kind === "unchanged") return previous;
 	const { revision, token, total, upserts, removed } = change;
-	if (revision !== view.revision + 1 || token === view.token || total > rows.length + upserts.length) return null;
+	const expectedLength = limit === void 0 ? total : Math.min(limit, total);
+	if (revision !== view.revision + 1 || token === view.token || expectedLength > rows.length + upserts.length) return null;
 	const skip = new Set(removed);
 	if (skip.size !== removed.length) return null;
 	let last = -1;
 	for (const { index, summary } of upserts) {
-		if (index <= last || index >= total || skip.has(summary.clusterId)) return null;
+		if (index <= last || index >= expectedLength || skip.has(summary.clusterId)) return null;
 		skip.add(summary.clusterId);
 		last = index;
 	}
 	const retained = rows.filter((row) => !skip.has(row.clusterId));
-	if (retained.length + upserts.length !== total) return null;
+	if (retained.length + upserts.length !== expectedLength) return null;
 	const known = new Set(rows.map((row) => row.clusterId));
 	if (known.size !== rows.length || removed.some((id) => !known.has(id))) return null;
 	const next = [];
@@ -362,39 +320,27 @@ function percentile(values, q) {
 	const rank = Math.ceil(Math.min(1, Math.max(0, q)) * sorted.length);
 	return sorted[Math.min(sorted.length - 1, Math.max(0, rank - 1))];
 }
-// src/lib/stores/reviewBannerStore.ts
-var EMPTY = {
-	detail: "",
-	visible: false,
-	ok: true,
-	deleteBatchIds: [],
-	reviewUndo: null
-};
-var saved = EMPTY;
-var reviewBannerStore = {
-	get() {
-		return saved;
-	},
-	save(next) {
-		saved = next;
-	},
-	reset() {
-		saved = EMPTY;
-	}
-};
-var cache = /* @__PURE__ */ new Map();
+var UNVERSIONED_REVISION$1 = "unversioned";
+var cache$1 = /* @__PURE__ */ new Map();
 var inFlight = /* @__PURE__ */ new Map();
-var cacheGeneration = 0;
-function touchCache(groupId, result) {
-	cache.delete(groupId);
-	cache.set(groupId, result);
-	while (cache.size > 512) {
-		const oldest = cache.keys().next().value;
-		if (oldest !== void 0) cache.delete(oldest);
+var cacheGeneration$1 = 0;
+var activeNumericRevision$1 = null;
+function revisionKeyFor(revision) {
+	return typeof revision === "number" ? String(revision) : UNVERSIONED_REVISION$1;
+}
+function cacheKeyFor$1(revKey, groupId) {
+	return `${revKey}:${groupId}`;
+}
+function touchCache(key, result) {
+	cache$1.delete(key);
+	cache$1.set(key, result);
+	while (cache$1.size > 512) {
+		const oldest = cache$1.keys().next().value;
+		if (oldest !== void 0) cache$1.delete(oldest);
 	}
 }
-function enqueueBatchChunk(dataSource, chunk) {
-	const generation = cacheGeneration;
+function enqueueBatchChunk(dataSource, chunk, revKey) {
+	const generation = cacheGeneration$1;
 	const partitionedPromise = dataSource.crossGroupConflicts(chunk).then((conflicts) => {
 		const byGroup = /* @__PURE__ */ new Map();
 		for (let i = 0; i < chunk.length; i += 1) byGroup.set(chunk[i], []);
@@ -410,35 +356,46 @@ function enqueueBatchChunk(dataSource, chunk) {
 				}
 			}
 		}
-		if (generation === cacheGeneration) for (const [gid, list] of byGroup) touchCache(gid, list);
+		if (generation === cacheGeneration$1) for (const [gid, list] of byGroup) touchCache(cacheKeyFor$1(revKey, gid), list);
 		return byGroup;
 	});
 	const groupPromises = [];
 	for (let i = 0; i < chunk.length; i += 1) {
 		const gid = chunk[i];
+		const key = cacheKeyFor$1(revKey, gid);
 		const groupPromise = partitionedPromise.then((byGroup) => byGroup.get(gid) ?? []).finally(() => {
-			if (inFlight.get(gid) === groupPromise) inFlight.delete(gid);
+			if (inFlight.get(key) === groupPromise) inFlight.delete(key);
 		});
-		inFlight.set(gid, groupPromise);
+		inFlight.set(key, groupPromise);
 		groupPromises.push(groupPromise);
 	}
 	return groupPromises;
 }
-async function fetchClusterCrossGroupConflicts(dataSource, groupIds) {
+async function fetchClusterCrossGroupConflicts(dataSource, groupIds, revision) {
 	const ids = [...new Set(groupIds)];
 	if (ids.length === 0) return [];
+	if (typeof revision === "number") {
+		if (activeNumericRevision$1 !== null && revision !== activeNumericRevision$1) {
+			cacheGeneration$1 += 1;
+			cache$1.clear();
+			inFlight.clear();
+		}
+		activeNumericRevision$1 = revision;
+	}
+	const revKey = revisionKeyFor(revision);
 	const cachedLists = [];
 	const promises = [];
 	const missingIds = [];
 	for (let i = 0; i < ids.length; i += 1) {
 		const id = ids[i];
-		const cached = cache.get(id);
+		const key = cacheKeyFor$1(revKey, id);
+		const cached = cache$1.get(key);
 		if (cached !== void 0) {
-			touchCache(id, cached);
+			touchCache(key, cached);
 			cachedLists.push(cached);
 			continue;
 		}
-		const pending = inFlight.get(id);
+		const pending = inFlight.get(key);
 		if (pending) {
 			promises.push(pending);
 			continue;
@@ -447,7 +404,7 @@ async function fetchClusterCrossGroupConflicts(dataSource, groupIds) {
 	}
 	for (let i = 0; i < missingIds.length; i += 256) {
 		const chunk = missingIds.slice(i, i + 256);
-		promises.push(...enqueueBatchChunk(dataSource, chunk));
+		promises.push(...enqueueBatchChunk(dataSource, chunk, revKey));
 	}
 	const fetchedLists = promises.length > 0 ? await Promise.all(promises) : [];
 	const byFile = /* @__PURE__ */ new Map();
@@ -476,9 +433,60 @@ async function fetchClusterCrossGroupConflicts(dataSource, groupIds) {
 	return [...byFile.values()];
 }
 function clearCrossGroupConflictsCache() {
-	cacheGeneration += 1;
-	cache.clear();
+	cacheGeneration$1 += 1;
+	activeNumericRevision$1 = null;
+	cache$1.clear();
 	inFlight.clear();
+}
+var UNVERSIONED_REVISION = "unversioned";
+var cache = /* @__PURE__ */ new Map();
+var cacheGeneration = 0;
+var activeNumericRevision = null;
+function cacheKeyFor(groupIds, revision) {
+	const uniqueSorted = [...new Set(groupIds)].sort((a, b) => a - b);
+	return `${typeof revision === "number" ? String(revision) : UNVERSIONED_REVISION}:${uniqueSorted.join(",")}`;
+}
+function getPartialOverlapsCacheGeneration() {
+	return cacheGeneration;
+}
+function getCachedPartialOverlaps(groupIds, revision) {
+	if (groupIds.length === 0) return [];
+	if (typeof revision === "number") {
+		if (activeNumericRevision !== null && revision !== activeNumericRevision) {
+			cacheGeneration += 1;
+			cache.clear();
+		}
+		activeNumericRevision = revision;
+	}
+	const key = cacheKeyFor(groupIds, revision);
+	const cached = cache.get(key);
+	if (cached === void 0) return void 0;
+	cache.delete(key);
+	cache.set(key, cached);
+	return cached;
+}
+function setCachedPartialOverlaps(groupIds, overlaps, revision, expectedGeneration) {
+	if (groupIds.length === 0) return;
+	if (expectedGeneration !== void 0 && expectedGeneration !== cacheGeneration) return;
+	if (typeof revision === "number") {
+		if (activeNumericRevision !== null && revision !== activeNumericRevision) {
+			cacheGeneration += 1;
+			cache.clear();
+		}
+		activeNumericRevision = revision;
+	}
+	const key = cacheKeyFor(groupIds, revision);
+	cache.delete(key);
+	cache.set(key, overlaps);
+	while (cache.size > 64) {
+		const oldest = cache.keys().next().value;
+		if (oldest !== void 0) cache.delete(oldest);
+	}
+}
+function clearPartialOverlapsCache() {
+	cacheGeneration += 1;
+	activeNumericRevision = null;
+	cache.clear();
 }
 // src/lib/model/cluster-filter.ts
 var immutableMetaCache = /* @__PURE__ */ new WeakMap();
@@ -649,6 +657,7 @@ function _page($$renderer, $$props) {
 	$$renderer.component(($$renderer) => {
 		const PAGE_SIZE = 30;
 		const BASE_ROW_HEIGHT = 140;
+		const PARTIAL_OVERLAPS_DEBOUNCE_MS = 120;
 		const FRAME_TIMING_SAMPLE_CAPACITY = 120;
 		const LIST_MIN_WIDTH = 300;
 		const DETAIL_MIN_WIDTH = 390;
@@ -701,10 +710,18 @@ function _page($$renderer, $$props) {
 		}
 		let pageView;
 		let serverWindow;
-		function rememberWindow(window, displayed) {
+		function rememberWindow(window) {
 			const { view, rows } = window;
-			pageView = rows === displayed ? view : void 0;
-			serverWindow = view && rows.length === view.total ? window : void 0;
+			const valid = Boolean(view) && rows.length <= view.total && (rows.length === view.total || rows.length > 0);
+			pageView = valid ? view : void 0;
+			serverWindow = valid ? window : void 0;
+		}
+		function clusterChangeLimit(window) {
+			const { view, rows } = window;
+			if (!view) return null;
+			if (rows.length === view.total) return void 0;
+			if (rows.length > 0 && rows.length < view.total && rows.length <= MAX_LIST_LIMIT) return rows.length;
+			return null;
 		}
 		let clusters = [];
 		const shownClusterIds = new ClusterIdTracker();
@@ -784,6 +801,7 @@ function _page($$renderer, $$props) {
 		}
 		onDestroy(() => {
 			groupLoadGeneration += 1;
+			cancelPendingOverlapFetch();
 			flushPendingSearchUrlSync();
 		});
 		afterNavigate((navigation) => {
@@ -854,18 +872,57 @@ function _page($$renderer, $$props) {
 		let shortcutsOpen = false;
 		let moreFiltersOpen = false;
 		let reviewUndo = savedBanner.reviewUndo;
-		onDestroy(() => {});
+		let pageDestroyed = false;
+		let savingOwnBanner = false;
+		function persistReviewBanner(next) {
+			savingOwnBanner = true;
+			try {
+				reviewBannerStore.save(next);
+			} finally {
+				savingOwnBanner = false;
+			}
+		}
+		function applyDeleteBanner(next) {
+			persistReviewBanner({
+				...reviewBannerStore.get(),
+				detail: next.detail,
+				ok: next.ok,
+				visible: next.visible,
+				deleteBatchIds: [...next.deleteBatchIds]
+			});
+			if (!pageDestroyed) {
+				undoBatchIds = [...next.deleteBatchIds];
+				undoBannerDetail = next.detail;
+				undoBannerOk = next.ok;
+				undoBannerVisible = next.visible;
+			}
+		}
+		const unsubscribeReviewBanner = reviewBannerStore.subscribe((external) => {
+			if (savingOwnBanner || pageDestroyed) return;
+			undoBatchIds = [...external.deleteBatchIds];
+			undoBannerDetail = external.detail;
+			undoBannerOk = external.ok;
+			undoBannerVisible = external.visible;
+			if (!undoingDecision) {
+				reviewUndo = external.reviewUndo;
+				decisionBanner = external.decision;
+			}
+		});
+		onDestroy(() => {
+			pageDestroyed = true;
+			unsubscribeReviewBanner();
+		});
 		let bulkSelectedIds = /* @__PURE__ */ new Set();
 		let bulkTargetClusterIds = /* @__PURE__ */ new Set();
 		let bulkDialogOpen = false;
 		let bulkProgress = null;
 		let bulkPlan = null;
 		let bulkConflicts = [];
+		let bulkDialogAllConflicts = [];
+		let bulkDialogGroupFingerprint = "";
 		let bulkPlanChangedNotice = "";
 		let bulkMode = "trash";
 		let bulkPolicy = "archival";
-		let bulkRecomputing = false;
-		let bulkPolicyRequestId = 0;
 		let bulkBusy = false;
 		let openingBulk = false;
 		let deciding = false;
@@ -882,20 +939,63 @@ function _page($$renderer, $$props) {
 		let relistInFlight = 0;
 		let groupLoadGeneration = 0;
 		let selectionRequestId = 0;
+		let overlapDebounceTimer = null;
+		let overlapAbortController = null;
+		function cancelPendingOverlapFetch() {
+			if (overlapDebounceTimer !== null) {
+				clearTimeout(overlapDebounceTimer);
+				overlapDebounceTimer = null;
+			}
+			if (overlapAbortController !== null) {
+				overlapAbortController.abort();
+				overlapAbortController = null;
+			}
+		}
+		function currentGroupsRevision() {
+			const snap = progressSnapshot()?.groupsRevision ?? null;
+			if (lastGroupsRevision !== null && snap !== null) return Math.max(lastGroupsRevision, snap);
+			return lastGroupsRevision ?? snap;
+		}
+		function clearCachesIfUnversioned(revision) {
+			if (revision === null) {
+				cancelPendingOverlapFetch();
+				clearCrossGroupConflictsCache();
+				clearPartialOverlapsCache();
+			}
+		}
 		new FrameTimingBuffer(FRAME_TIMING_SAMPLE_CAPACITY);
 		derived(() => progressSnapshot() ? isScanning(progressSnapshot()) : false);
 		async function selectCluster(cluster) {
 			const requestId = ++selectionRequestId;
+			cancelPendingOverlapFetch();
 			selectedCluster = cluster;
 			selectedOverlaps = [];
 			selectedConflicts = [];
+			const gids = clusterOverlapGroupIds(cluster);
+			if (gids.length === 0) return;
+			const revision = currentGroupsRevision();
+			const cachedOverlaps = getCachedPartialOverlaps(gids, revision);
+			const cacheGen = getPartialOverlapsCacheGeneration();
+			if (cachedOverlaps !== void 0) selectedOverlaps = cachedOverlaps;
+			else overlapDebounceTimer = setTimeout(() => {
+				overlapDebounceTimer = null;
+				if (requestId !== selectionRequestId || cacheGen !== getPartialOverlapsCacheGeneration()) return;
+				const controller = new AbortController();
+				overlapAbortController = controller;
+				dataSource.partialOverlaps(gids, controller.signal).then((overlaps) => {
+					if (controller.signal.aborted || cacheGen !== getPartialOverlapsCacheGeneration()) return;
+					setCachedPartialOverlaps(gids, overlaps, revision, cacheGen);
+					if (requestId === selectionRequestId) selectedOverlaps = overlaps;
+				}).catch((err) => {
+					if (controller.signal.aborted || requestId !== selectionRequestId || cacheGen !== getPartialOverlapsCacheGeneration()) return;
+					errorStore.reportError(err);
+				}).finally(() => {
+					if (overlapAbortController === controller) overlapAbortController = null;
+				});
+			}, PARTIAL_OVERLAPS_DEBOUNCE_MS);
 			try {
-				const gids = clusterOverlapGroupIds(cluster);
-				const [overlaps, conflicts] = await Promise.all([dataSource.partialOverlaps(gids), fetchClusterCrossGroupConflicts(dataSource, gids)]);
-				if (requestId === selectionRequestId) {
-					selectedOverlaps = overlaps;
-					selectedConflicts = conflicts;
-				}
+				const conflicts = await fetchClusterCrossGroupConflicts(dataSource, gids, revision);
+				if (requestId === selectionRequestId) selectedConflicts = conflicts;
 			} catch (err) {
 				if (requestId === selectionRequestId) errorStore.reportError(err);
 			}
@@ -917,51 +1017,49 @@ function _page($$renderer, $$props) {
 				return;
 			}
 			try {
-				for (const tab of reviewTabs.toSorted((a, b) => Number(b.id === review) - Number(a.id === review))) {
-					const rows = [];
-					let view;
-					const count = await dataSource.countClusters(void 0, tab.id);
+				const orderedTabs = reviewTabs.toSorted((a, b) => Number(b.id === review) - Number(a.id === review));
+				const reviewOrder = orderedTabs.map((tab) => tab.id);
+				for (let attempt = 0; attempt < 2; attempt += 1) {
+					const located = await dataSource.clusterLocate(groupId, reviewOrder);
 					if (stale()) return;
-					while (rows.length < count) {
-						const page = await readClusterPage(dataSource, {
-							review: tab.id,
-							offset: rows.length,
-							limit: Math.min(MAX_LIST_LIMIT, count - rows.length)
-						});
-						if (stale()) return;
-						if (!rows.length) view = page.view;
-						if (!sameView(view, page.view)) throw new Error("Cluster view changed");
-						if (!page.rows.length) break;
-						const target = findClusterByGroupId(page.rows, groupId);
-						rows.push(...page.rows);
-						if (!target) continue;
-						filter = "ALL";
-						review = tab.id;
-						saveReviewTab(review);
-						searchQuery = serverSearch = "";
-						sortMode = "default";
-						lastServerListKey = "|";
-						hideResolved = onlyWithSelected = false;
-						if (target.introOutro) introOutroVisibilityStore.set(true);
-						bulkSelectedIds = /* @__PURE__ */ new Set();
-						total = view?.total ?? count;
-						replaceClusters(rows, ++groupLoadGeneration);
-						rememberWindow({
-							rows,
-							view
-						}, rows);
-						lastGroupsRevision = view?.revision ?? null;
-						pendingNew = 0;
-						loading = replacingList = listError = false;
-						loadedOk = true;
-						clearCrossGroupConflictsCache();
-						refreshTabCounts(filter, review);
-						notice = t("review.goto_found", { tab: t(tab.key) });
-						await /* @__PURE__ */ tick();
-						if (request !== navigationId || generation + 1 !== groupLoadGeneration) return;
-						await selectCluster(target);
+					if (!located) {
+						notice = t("review.goto_group_not_found", { groupId });
 						return;
 					}
+					const tab = orderedTabs.find((entry) => entry.id === located.review);
+					if (!tab) throw new Error("Unexpected review status from cluster_locate");
+					const prefixCount = Math.min(located.total, Math.max(PAGE_SIZE, located.index + 1));
+					const window = await readClusterPrefix(dataSource, { review: tab.id }, prefixCount, MAX_LIST_LIMIT);
+					if (stale()) return;
+					const target = findClusterByGroupId(window.rows, groupId);
+					if (!target) {
+						if (attempt === 0 && window.view && !sameView(located, window.view)) continue;
+						notice = t("review.goto_group_not_found", { groupId });
+						return;
+					}
+					filter = "ALL";
+					review = tab.id;
+					saveReviewTab(review);
+					searchQuery = serverSearch = "";
+					sortMode = "default";
+					lastServerListKey = "|";
+					hideResolved = onlyWithSelected = false;
+					if (target.introOutro) introOutroVisibilityStore.set(true);
+					bulkSelectedIds = /* @__PURE__ */ new Set();
+					total = window.view?.total ?? located.total;
+					replaceClusters(window.rows, ++groupLoadGeneration);
+					rememberWindow(window);
+					lastGroupsRevision = window.view?.revision ?? located.revision;
+					pendingNew = 0;
+					loading = replacingList = listError = false;
+					loadedOk = true;
+					clearCachesIfUnversioned(lastGroupsRevision);
+					refreshTabCounts(filter, review);
+					notice = t("review.goto_found", { tab: t(tab.key) });
+					await /* @__PURE__ */ tick();
+					if (request !== navigationId || generation + 1 !== groupLoadGeneration) return;
+					await selectCluster(target);
+					return;
 				}
 				notice = t("review.goto_group_not_found", { groupId });
 			} catch {
@@ -1055,21 +1153,28 @@ function _page($$renderer, $$props) {
 			try {
 				if (!keepSelection) {
 					selectionRequestId += 1;
+					cancelPendingOverlapFetch();
 					selectedCluster = null;
 					selectedOverlaps = [];
 					selectedConflicts = [];
 				}
 				const args = listArgs();
 				const requestedReview = reviewArg();
-				const [nextTotal, nextClusters] = await Promise.all([dataSource.countClusters(requestedTrust, requestedReview, args.search), readClusterPage(dataSource, {
+				const nextClusters = await readClusterPage(dataSource, {
 					trust: requestedTrust,
 					review: requestedReview,
 					limit: PAGE_SIZE,
 					offset: 0,
 					...args
-				})]);
+				});
 				if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return;
-				total = nextClusters.view?.total ?? nextTotal;
+				let nextTotal;
+				if (nextClusters.view !== void 0) nextTotal = nextClusters.view.total;
+				else {
+					nextTotal = await dataSource.countClusters(requestedTrust, requestedReview, args.search);
+					if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return;
+				}
+				total = nextTotal;
 				if (!args.search && review !== "ALL") {
 					trustCounts = {
 						...trustCounts,
@@ -1082,12 +1187,12 @@ function _page($$renderer, $$props) {
 				}
 				refreshTabCounts(filter, review);
 				replaceClusters(nextClusters.rows, generation);
-				rememberWindow(nextClusters, clusters);
+				rememberWindow(nextClusters);
 				pendingNew = 0;
 				loadedOk = true;
 				listError = false;
 				lastGroupsRevision = nextClusters.view?.revision ?? requestedRevision;
-				clearCrossGroupConflictsCache();
+				clearCachesIfUnversioned(lastGroupsRevision);
 			} catch (err) {
 				if (generation === groupLoadGeneration) {
 					warnCode("cluster reload failed", err);
@@ -1125,18 +1230,19 @@ function _page($$renderer, $$props) {
 			const args = listArgs();
 			const requestedReview = reviewArg();
 			const baseline = serverWindow;
+			const changeLimit = baseline ? clusterChangeLimit(baseline) : null;
 			loading = true;
 			try {
 				let window = null;
 				let counts;
-				if (revisionChanged && baseline?.view && requestedReview !== void 0) try {
+				if (revisionChanged && baseline?.view && changeLimit !== null && requestedReview !== void 0) try {
 					const change = await dataSource.clusterChanges({
 						trust: requestedTrust,
 						review: requestedReview,
 						...args
-					}, baseline.view.token);
+					}, baseline.view.token, changeLimit);
 					if (stale() || baseline !== serverWindow) return;
-					window = applyClusterChanges(baseline, change);
+					window = applyClusterChanges(baseline, change, changeLimit);
 					if (window && change.kind === "delta") counts = change.counts;
 				} catch {}
 				if (stale()) return;
@@ -1151,15 +1257,15 @@ function _page($$renderer, $$props) {
 					window = await listPrefix(requestedTrust, review, refreshLimit(PAGE_SIZE, baseline?.rows.length ?? clusters.length));
 					if (stale()) return;
 					total = window.view?.total ?? newTotal;
-				} else total = window.rows.length;
+				} else total = window.view?.total ?? window.rows.length;
 				const merged = mergeStable(clusters, window.rows);
 				if (!clustersEqual(clusters, merged.clusters)) replaceClusters(merged.clusters, generation);
-				rememberWindow(window, clusters);
+				rememberWindow(window);
 				pruneBulkSelection(merged.clusters);
 				pendingNew = merged.newCount;
 				loadedOk = true;
 				lastGroupsRevision = window.view?.revision ?? groupsRevision;
-				clearCrossGroupConflictsCache();
+				clearCachesIfUnversioned(lastGroupsRevision);
 				listError = false;
 				if (counts) {
 					tabCountRequestId++;
@@ -1176,11 +1282,13 @@ function _page($$renderer, $$props) {
 			}
 		}
 		async function loadMore() {
-			if (loading || clusters.length >= total) return;
+			const baseWindow = serverWindow;
+			const canExtend = Boolean(baseWindow?.view && pageView && sameView(pageView, baseWindow.view));
+			const offset = canExtend ? baseWindow.rows.length : clusters.length;
+			if (loading || offset >= total) return;
 			const generation = groupLoadGeneration;
 			const requestedFilter = viewKey();
 			const requestedTrust = trustArg();
-			const offset = clusters.length;
 			loading = true;
 			try {
 				const page = await readClusterPage(dataSource, {
@@ -1192,11 +1300,14 @@ function _page($$renderer, $$props) {
 				});
 				if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return;
 				const addedCount = appendUniqueClusters(page.rows, generation);
-				if (!sameView(pageView, page.view) || addedCount !== page.rows.length) pageView = void 0;
-				rememberWindow({
-					view: pageView,
+				if (canExtend && baseWindow === serverWindow && Boolean(page.view) && sameView(pageView, page.view) && addedCount === page.rows.length) rememberWindow({
+					view: page.view,
+					rows: baseWindow.rows.concat(page.rows)
+				});
+				else rememberWindow({
+					view: void 0,
 					rows: clusters
-				}, clusters);
+				});
 				listError = false;
 			} catch (err) {
 				if (generation === groupLoadGeneration) {
@@ -1228,21 +1339,52 @@ function _page($$renderer, $$props) {
 			const requestedFilter = viewKey();
 			const requestedTrust = trustArg();
 			const requestedReview = review;
+			const requestedReviewArg = reviewArg(requestedReview);
+			const args = listArgs();
+			const stale = () => generation !== groupLoadGeneration || requestedFilter !== viewKey();
 			relistInFlight += 1;
 			try {
 				await progressStore.refreshAfterControl(false);
-				if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return false;
+				if (stale()) return false;
 				const requestedRevision = progressSnapshot()?.groupsRevision ?? null;
-				const [nextTotal, nextClusters] = await Promise.all([dataSource.countClusters(requestedTrust, reviewArg(requestedReview), listArgs().search), listPrefix(requestedTrust, requestedReview, refreshLimit(PAGE_SIZE, clusters.length))]);
-				if (generation !== groupLoadGeneration || requestedFilter !== viewKey()) return false;
-				total = nextClusters.view?.total ?? nextTotal;
+				const baseline = serverWindow;
+				const changeLimit = baseline ? clusterChangeLimit(baseline) : null;
+				let nextClusters = null;
+				let counts;
+				if (baseline?.view && changeLimit !== null && requestedReviewArg !== void 0) try {
+					const change = await dataSource.clusterChanges({
+						trust: requestedTrust,
+						review: requestedReviewArg,
+						...args
+					}, baseline.view.token, changeLimit);
+					if (stale()) return false;
+					if (baseline === serverWindow) {
+						nextClusters = applyClusterChanges(baseline, change, changeLimit);
+						if (nextClusters && change.kind === "delta") counts = change.counts;
+					}
+				} catch {}
+				if (stale()) return false;
+				let nextTotal;
+				if (!nextClusters) {
+					nextClusters = await listPrefix(requestedTrust, requestedReview, refreshLimit(PAGE_SIZE, baseline?.rows.length ?? clusters.length));
+					if (stale()) return false;
+					if (nextClusters.view !== void 0) nextTotal = nextClusters.view.total;
+					else {
+						nextTotal = await dataSource.countClusters(requestedTrust, requestedReviewArg, args.search);
+						if (stale()) return false;
+					}
+				} else nextTotal = nextClusters.view?.total ?? nextClusters.rows.length;
+				total = nextTotal;
 				replaceClusters(nextClusters.rows, generation);
-				rememberWindow(nextClusters, clusters);
+				rememberWindow(nextClusters);
 				pendingNew = 0;
 				pruneBulkSelection(nextClusters.rows);
 				lastGroupsRevision = nextClusters.view?.revision ?? requestedRevision;
-				clearCrossGroupConflictsCache();
-				refreshTabCounts(filter, review);
+				clearCachesIfUnversioned(lastGroupsRevision);
+				if (counts) {
+					tabCountRequestId++;
+					applyTabCounts(counts);
+				} else refreshTabCounts(filter, review);
 				return true;
 			} finally {
 				relistInFlight -= 1;
@@ -1265,6 +1407,7 @@ function _page($$renderer, $$props) {
 			if (next) await selectCluster(next);
 			else {
 				selectionRequestId += 1;
+				cancelPendingOverlapFetch();
 				selectedCluster = null;
 				selectedOverlaps = [];
 				selectedConflicts = [];
@@ -1286,6 +1429,7 @@ function _page($$renderer, $$props) {
 				return null;
 			}
 		}
+		let undoingDecision = false;
 		async function decide(decision) {
 			const target = selectedCluster;
 			if (!target || deciding) return;
@@ -1312,11 +1456,13 @@ function _page($$renderer, $$props) {
 		}
 		async function deleteClusterFiles(cluster, fileIds, mode) {
 			const requests = buildClusterDeleteRequests(cluster, fileIds, selectedConflicts, activeBestCopyMode());
-			return executeDeleteRequests(requests, mode, async (...args) => {
+			return executeDeleteRequests(requests, mode, async (batch, deleteMode) => {
 				try {
-					return await dataSource.deleteFiles(...args);
+					return await dataSource.bulkDeleteFiles(batch, deleteMode);
 				} finally {
+					cancelPendingOverlapFetch();
 					clearCrossGroupConflictsCache();
+					clearPartialOverlapsCache();
 				}
 			});
 		}
@@ -1334,18 +1480,18 @@ function _page($$renderer, $$props) {
 				};
 			}
 			const result = await deleteClusterFiles(target, fileIds, mode);
-			if (result.removedFileIds.length > 0) {
-				undoBatchIds = result.batchIds;
-				undoBannerDetail = result.detail || t("review.deleted_success");
-				undoBannerOk = result.ok;
-				undoBannerVisible = true;
-			}
-			if (result.uncertainSideEffect && result.removedFileIds.length === 0) {
-				undoBatchIds = [];
-				undoBannerDetail = result.detail || t("review.delete_error_generic");
-				undoBannerOk = false;
-				undoBannerVisible = true;
-			}
+			if (result.removedFileIds.length > 0) applyDeleteBanner({
+				deleteBatchIds: result.batchIds,
+				detail: result.detail || t("review.deleted_success"),
+				ok: result.ok,
+				visible: true
+			});
+			if (result.uncertainSideEffect && result.removedFileIds.length === 0) applyDeleteBanner({
+				deleteBatchIds: [],
+				detail: result.detail || t("review.delete_error_generic"),
+				ok: false,
+				visible: true
+			});
 			if (result.removedFileIds.length > 0 || result.uncertainSideEffect) try {
 				await relistAndAdvance(target, true);
 			} catch (err) {
@@ -1390,6 +1536,7 @@ function _page($$renderer, $$props) {
 		function clearSelectedIfMissing() {
 			if (selectedCluster && !clusters.some((c) => c.clusterId === selectedCluster?.clusterId)) {
 				selectionRequestId += 1;
+				cancelPendingOverlapFetch();
 				selectedCluster = null;
 				selectedOverlaps = [];
 				selectedConflicts = [];
@@ -1408,33 +1555,56 @@ function _page($$renderer, $$props) {
 			for (const item of b) if (!setA.has(item.fileId)) return false;
 			return true;
 		}
+		function bulkConflictGroupIds(targets) {
+			const ids = [];
+			for (let i = 0; i < targets.length; i += 1) {
+				const members = targets[i].members;
+				for (let j = 0; j < members.length; j += 1) if (members[j].trust !== "POSSIBLE") ids.push(members[j].groupId);
+			}
+			return ids;
+		}
+		function bulkTargetsGroupFingerprint(targets) {
+			const entries = [];
+			for (let i = 0; i < targets.length; i += 1) {
+				const cluster = targets[i];
+				const members = cluster.members.map((m) => `${m.groupId}:${m.fileId}:${m.trust}`).sort().join(",");
+				entries.push(`${cluster.clusterId}[${members}]`);
+			}
+			entries.sort();
+			return entries.join("|");
+		}
 		async function changeBulkPolicy(nextPolicy) {
 			if (bulkBusy || !bulkDialogOpen || nextPolicy === bulkPolicy) return;
 			const targetIds = bulkTargetClusterIds.size > 0 ? bulkTargetClusterIds : bulkSelectedIds;
 			const targets = clusters.filter((c) => targetIds.has(c.clusterId));
 			if (targets.length === 0) return;
-			const requestId = ++bulkPolicyRequestId;
-			const generation = groupLoadGeneration;
-			const requestedFilter = viewKey();
 			const nextPlan = planBulkDeletion(targets, bulkMode, nextPolicy);
+			const deletingIds = new Set(nextPlan.toDelete.map((item) => item.fileId));
+			const currentFingerprint = bulkTargetsGroupFingerprint(targets);
 			bulkPolicy = nextPolicy;
 			bulkPlan = nextPlan;
 			bulkPlanChangedNotice = "";
-			bulkRecomputing = true;
+			if (currentFingerprint === bulkDialogGroupFingerprint) {
+				bulkConflicts = bulkDialogAllConflicts.filter((conflict) => deletingIds.has(conflict.fileId));
+				return;
+			}
+			const generation = groupLoadGeneration;
+			const requestedFilter = viewKey();
+			bulkBusy = true;
 			try {
-				const groupIds = nextPlan.perCluster.flatMap(({ cluster }) => cluster.members.map((member) => member.groupId));
-				const conflicts = await fetchClusterCrossGroupConflicts(dataSource, groupIds);
-				if (requestId !== bulkPolicyRequestId || generation !== groupLoadGeneration || requestedFilter !== viewKey() || !bulkDialogOpen) return;
-				const deletingIds = new Set(nextPlan.toDelete.map((item) => item.fileId));
+				const conflicts = await fetchClusterCrossGroupConflicts(dataSource, bulkConflictGroupIds(targets), currentGroupsRevision());
+				if (generation !== groupLoadGeneration || requestedFilter !== viewKey() || !bulkDialogOpen) return;
+				bulkDialogAllConflicts = conflicts;
+				bulkDialogGroupFingerprint = currentFingerprint;
 				bulkConflicts = conflicts.filter((conflict) => deletingIds.has(conflict.fileId));
 			} catch (err) {
-				if (requestId === bulkPolicyRequestId && bulkDialogOpen) errorStore.reportError(err);
+				if (generation === groupLoadGeneration && requestedFilter === viewKey() && bulkDialogOpen) errorStore.reportError(err);
 			} finally {
-				if (requestId === bulkPolicyRequestId) bulkRecomputing = false;
+				bulkBusy = false;
 			}
 		}
 		async function confirmBulkDelete(excludedClusterIds) {
-			if (bulkBusy || bulkRecomputing) return;
+			if (bulkBusy) return;
 			const targetIds = bulkTargetClusterIds.size > 0 ? bulkTargetClusterIds : bulkSelectedIds;
 			const allTargets = clusters.filter((c) => targetIds.has(c.clusterId));
 			const fullPlan = allTargets.length > 0 ? planBulkDeletion(allTargets, bulkMode, bulkPolicy) : null;
@@ -1443,18 +1613,23 @@ function _page($$renderer, $$props) {
 				bulkDialogOpen = false;
 				bulkSelectedIds = /* @__PURE__ */ new Set();
 				bulkTargetClusterIds = /* @__PURE__ */ new Set();
+				bulkDialogAllConflicts = [];
+				bulkDialogGroupFingerprint = "";
 				bulkConflicts = [];
 				notice = t("bulk_dialog.desc_empty");
 				return;
 			}
-			if (!bulkPlan || !sameFileIdSet(fullPlan.toDelete, bulkPlan.toDelete)) {
+			const currentFingerprint = bulkTargetsGroupFingerprint(allTargets);
+			if (!bulkPlan || !sameFileIdSet(fullPlan.toDelete, bulkPlan.toDelete) || currentFingerprint !== bulkDialogGroupFingerprint) {
 				const generation = groupLoadGeneration;
 				const requestedFilter = viewKey();
 				bulkBusy = true;
 				try {
-					const groupIds = fullPlan.perCluster.flatMap(({ cluster }) => cluster.members.map((member) => member.groupId));
-					const conflicts = await fetchClusterCrossGroupConflicts(dataSource, groupIds);
+					const groupIds = bulkConflictGroupIds(allTargets);
+					const conflicts = await fetchClusterCrossGroupConflicts(dataSource, groupIds, currentGroupsRevision());
 					if (generation !== groupLoadGeneration || requestedFilter !== viewKey() || !bulkDialogOpen) return;
+					bulkDialogAllConflicts = conflicts;
+					bulkDialogGroupFingerprint = currentFingerprint;
 					const deletingIds = new Set(fullPlan.toDelete.map((item) => item.fileId));
 					bulkConflicts = conflicts.filter((conflict) => deletingIds.has(conflict.fileId));
 					bulkPlan = fullPlan;
@@ -1476,7 +1651,7 @@ function _page($$renderer, $$props) {
 			let totalRemoved = 0;
 			let totalReclaimed = 0;
 			let anyFailed = false;
-			const requests = buildBulkDeleteRequests(plan, bulkConflicts, bulkPolicy);
+			const requests = buildBulkDeleteRequests(plan, bulkConflicts, bulkPolicy, activeBestCopyMode());
 			let firstFailureDetail = "";
 			const outcomes = [];
 			bulkProgress = {
@@ -1487,46 +1662,71 @@ function _page($$renderer, $$props) {
 				for (let start = 0; start < requests.length; start += BULK_DELETE_CHUNK) {
 					const chunk = requests.slice(start, start + BULK_DELETE_CHUNK);
 					outcomes.push(...await dataSource.bulkDeleteFiles(chunk, bulkMode));
-					bulkProgress = {
+					if (!pageDestroyed) bulkProgress = {
 						done: outcomes.length,
 						total: requests.length
 					};
+					const removedSoFar = outcomes.reduce((sum, outcome) => sum + outcome.removedFileIds.length, 0);
+					if (removedSoFar > 0) {
+						const reclaimedSoFar = outcomes.reduce((sum, outcome) => sum + outcome.reclaimedBytes, 0);
+						const failedSoFar = outcomes.some((outcome) => !outcome.ok);
+						applyDeleteBanner({
+							deleteBatchIds: collectUndoableBatchIds(outcomes, bulkMode),
+							detail: t("review.bulk_cleanup_progress", {
+								done: formatNumber(outcomes.length),
+								total: formatNumber(requests.length),
+								files: formatNumber(removedSoFar),
+								reclaimed: formatBytes(reclaimedSoFar)
+							}),
+							ok: !failedSoFar,
+							visible: true
+						});
+					}
 				}
 			} catch (err) {
 				errorStore.reportError(err);
 				anyFailed = true;
 			} finally {
-				bulkProgress = null;
+				if (!pageDestroyed) bulkProgress = null;
+				cancelPendingOverlapFetch();
 				clearCrossGroupConflictsCache();
+				clearPartialOverlapsCache();
 			}
 			const batchIds = collectUndoableBatchIds(outcomes, bulkMode);
 			totalRemoved = outcomes.reduce((sum, outcome) => sum + outcome.removedFileIds.length, 0);
 			totalReclaimed = outcomes.reduce((sum, outcome) => sum + outcome.reclaimedBytes, 0);
 			anyFailed ||= outcomes.some((outcome) => !outcome.ok);
 			firstFailureDetail = outcomes.find((outcome) => !outcome.ok)?.detail ?? "";
-			bulkBusy = false;
-			bulkDialogOpen = false;
-			bulkSelectedIds = /* @__PURE__ */ new Set();
-			bulkTargetClusterIds = /* @__PURE__ */ new Set();
-			bulkConflicts = [];
-			bulkPlanChangedNotice = "";
+			if (!pageDestroyed) {
+				bulkBusy = false;
+				bulkDialogOpen = false;
+				bulkSelectedIds = /* @__PURE__ */ new Set();
+				bulkTargetClusterIds = /* @__PURE__ */ new Set();
+				bulkDialogAllConflicts = [];
+				bulkDialogGroupFingerprint = "";
+				bulkConflicts = [];
+				bulkPlanChangedNotice = "";
+			}
 			if (totalRemoved > 0) {
-				undoBatchIds = batchIds;
 				const skippedNote = plan.skippedClusterIds.length > 0 ? ` (${t("review.bulk_skipped_note", { count: plan.skippedClusterIds.length })})` : "";
 				const failureNote = anyFailed && firstFailureDetail ? ` — ${firstFailureDetail}` : "";
-				undoBannerDetail = t("review.bulk_cleanup_summary", {
-					clusters: plan.perCluster.length,
-					files: totalRemoved,
-					reclaimed: formatBytes(totalReclaimed)
-				}) + `${skippedNote}${failureNote}.`;
-				undoBannerOk = !anyFailed;
-				undoBannerVisible = true;
-			} else if (anyFailed) {
-				undoBatchIds = [];
-				undoBannerDetail = `${t("review.delete_failed_prefix")}: ${firstFailureDetail || t("review.delete_all_failed")}`;
-				undoBannerOk = false;
-				undoBannerVisible = true;
-			}
+				applyDeleteBanner({
+					deleteBatchIds: batchIds,
+					detail: t("review.bulk_cleanup_summary", {
+						clusters: plan.perCluster.length,
+						files: totalRemoved,
+						reclaimed: formatBytes(totalReclaimed)
+					}) + `${skippedNote}${failureNote}.`,
+					ok: !anyFailed,
+					visible: true
+				});
+			} else if (anyFailed) applyDeleteBanner({
+				deleteBatchIds: [],
+				detail: `${t("review.delete_failed_prefix")}: ${firstFailureDetail || t("review.delete_all_failed")}`,
+				ok: false,
+				visible: true
+			});
+			if (pageDestroyed) return;
 			try {
 				if (!await relistCurrentView()) return;
 				clearSelectedIfMissing();
@@ -1557,6 +1757,8 @@ function _page($$renderer, $$props) {
 		}
 		function closeSelectedCluster() {
 			const closedId = selectedCluster?.clusterId ?? null;
+			selectionRequestId += 1;
+			cancelPendingOverlapFetch();
 			selectedCluster = null;
 			selectedOverlaps = [];
 			selectedConflicts = [];
@@ -1847,7 +2049,6 @@ function _page($$renderer, $$props) {
 						plan: bulkPlan ?? EMPTY_BULK_PLAN,
 						policy: bulkPolicy,
 						defaultPolicy: activeBestCopyMode(),
-						recomputing: bulkRecomputing,
 						busy: bulkBusy,
 						conflicts: bulkConflicts,
 						notice: bulkPlanChangedNotice,

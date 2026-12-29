@@ -1,8 +1,15 @@
 <script lang="ts">  import { BootstrapError, dbLocationRequest, type DbLocationResult } from "#lib/ipc/bootstrap.ts";
   import type { WireDbLocation } from "#lib/ipc/validate.ts";
   import { t, translateServerError } from "#lib/i18n/index.ts";
+  import { reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
 
-  let { location }: { location: WireDbLocation | undefined } = $props();
+  let {
+    location,
+    onauthrequired,
+  }: {
+    location: WireDbLocation | undefined;
+    onauthrequired?: () => void;
+  } = $props();
 
   let path = $state("");
   let busy = $state(false);
@@ -17,13 +24,24 @@
   async function run(action: "inspect" | "select") {
     const candidate = path.trim();
     if (busy || !candidate) return;
+    if (action === "inspect") {
+      inspected = null;
+    }
     busy = true;
     errorText = "";
     try {
       const result = await dbLocationRequest(action, candidate, AbortSignal.timeout(15000));
-      if (action === "select") saved = result;
-      else inspected = result;
+      if (action === "select") {
+        saved = result;
+        reviewBannerStore.reset();
+      } else {
+        inspected = result;
+      }
     } catch (cause) {
+      if (cause instanceof BootstrapError && cause.status === 401) {
+        onauthrequired?.();
+        return;
+      }
       errorText =
         cause instanceof BootstrapError && cause.message
           ? cause.message
@@ -94,7 +112,7 @@
   form { display: grid; gap: var(--space-sm); }
   input { min-width: 0; font-family: var(--font-mono); }
   .db-location__actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
-  .db-location__current, .db-location__path { overflow-wrap: anywhere; }
+  .db-location__current, .db-location__path, .db-location__result, .db-location__error { min-width: 0; overflow-wrap: anywhere; }
   .db-location__path { display: block; font-family: var(--font-mono); color: var(--color-muted); }
   .db-location__result--blocked, .db-location__error { color: var(--color-warning-text); }
 </style>

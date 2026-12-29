@@ -1,0 +1,1 @@
+import{H as e,at as t,ot as n}from"./caUPveUp.js";function r(r){let i=n(null),a=null;return{get component(){return e(i)},ensure:function(){return e(i)?Promise.resolve(e(i)):a||=r().then(e=>(t(i,e),e)).catch(e=>{throw a=null,e})}}}export{r as t};

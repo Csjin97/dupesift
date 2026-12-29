@@ -37,6 +37,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn barrier_wakes_on_drain_and_reopen_without_idle_self_wake() {
+        let control = crate::ThrottleControl::default();
+        let barrier = &control.work_barrier;
+        let wake = &control.coordinator_wake;
+        drop(barrier.enter().unwrap());
+        assert!(!*wake.pending.lock().unwrap());
+        let work = barrier.enter().unwrap();
+        let reset = barrier.begin_reset().unwrap();
+        assert!(barrier.enter().is_none());
+        drop(work);
+        assert!(*wake.pending.lock().unwrap());
+        wake.wait(Duration::ZERO);
+        drop(reset);
+        assert!(*wake.pending.lock().unwrap());
+        wake.wait(Duration::from_millis(75));
+        assert!(barrier.enter().is_some());
+    }
+
+    #[test]
     fn coordinator_wake_retains_early_signal_and_coalesces_a_storm() {
         let wake = CoordinatorWake::default();
         for _ in 0..10_000 {

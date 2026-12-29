@@ -178,7 +178,7 @@ fn precise_progress_waits_for_audio_sidecars() {
 
     assert!(
         FingerprintSignalsRepo::new(db.conn())
-            .set_audio_if_current(pending.file_id, b"AUD2", 100, 1)
+            .set_audio_if_current(pending.file_id, &audio::unavailable(), 100, 1)
             .unwrap()
     );
     let all_done = progress_counts(db.conn(), true, true).unwrap();
@@ -210,7 +210,14 @@ fn precise_audio_missing_stream_completes_when_ffmpeg_is_available() {
         .into_iter()
         .next()
         .unwrap();
-    assert!(process_audio_file(&Mutex::new(db), &bins, &audio, &|| false).unwrap());
+    let db = Mutex::new(db);
+    assert!(process_audio_file(&db, &bins, &audio, &|| false).unwrap());
+    let guard = db.lock().unwrap();
+    let signals = FingerprintSignalsRepo::new(guard.conn())
+        .get(audio.file_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(signals.audio_fingerprint, Some(audio::unavailable()));
 }
 
 #[test]

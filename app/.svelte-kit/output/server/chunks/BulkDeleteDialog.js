@@ -1,14 +1,14 @@
 import { a as ensure_array_like, f as attr, g as escape_html, i as derived, r as bind_props, s as props_id, t as attr_class } from "./server2.js";
-import { t as ModalDialog } from "./ModalDialog.js";
+import { w as ModalDialog } from "./progress.js";
 import { t as DeleteModeSelect } from "./DeleteModeSelect.js";
 import { n as BEST_COPY_MODE_OPTIONS } from "./settingsStore.svelte.js";
-import { _ as formatBytes, m as fileName, o as t, r as formatNumber } from "./i18n.js";
+import { _ as fileName, b as formatBytes, o as t, r as formatNumber } from "./i18n.js";
 import { c as deleteModeConfirmLabel, u as needsModeAcknowledgement } from "./safe-delete.js";
 // src/lib/components/BulkDeleteDialog.svelte
 function BulkDeleteDialog($$renderer, $$props) {
 	$$renderer.component(($$renderer) => {
 		const uid = props_id($$renderer);
-		let { open = false, plan, mode = void 0, policy, defaultPolicy, recomputing = false, busy = false, conflicts = [], notice = "", progress = null, onpolicychange, onconfirm } = $$props;
+		let { open = false, plan, mode = void 0, policy, defaultPolicy, busy = false, conflicts = [], notice = "", progress = null, onpolicychange, onconfirm } = $$props;
 		const titleId = `${uid}-title`;
 		const descId = `${uid}-desc`;
 		const policySelectId = `${uid}-policy`;
@@ -82,7 +82,7 @@ function BulkDeleteDialog($$renderer, $$props) {
 		});
 		const deleteConflicts = derived(() => allDeleteConflicts().filter((conflict) => effectiveDeleteFileIds().has(conflict.fileId)));
 		const requiresAck = derived(() => canProceed() && (needsModeAcknowledgement(mode) || deleteConflicts().length > 0));
-		const confirmDisabled = derived(() => busy || recomputing || !canProceed() || requiresAck() && true);
+		const confirmDisabled = derived(() => busy || !canProceed() || requiresAck() && true);
 		derived(() => {
 			return [];
 		});
@@ -127,7 +127,7 @@ function BulkDeleteDialog($$renderer, $$props) {
 							class: "input",
 							"data-testid": "bulk-policy-select",
 							value: policy,
-							disabled: busy || recomputing,
+							disabled: busy,
 							onchange: (e) => onpolicychange(e.currentTarget.value)
 						}, ($$renderer) => {
 							$$renderer.push(`<!--[-->`);
@@ -144,9 +144,6 @@ function BulkDeleteDialog($$renderer, $$props) {
 					} else $$renderer.push("<!--[-1-->");
 					$$renderer.push(`<!--]--></div> `);
 					if (policy && defaultPolicy && policy !== defaultPolicy) $$renderer.push(`<!--[0--><p class="dlg__policy-hint svelte-afvvu1" data-testid="bulk-policy-custom-hint">${escape_html(t("bulk_dialog.policy_custom_hint", { defaultLabel: defaultPolicyLabel() }))}</p>`);
-					else $$renderer.push("<!--[-1-->");
-					$$renderer.push(`<!--]--> `);
-					if (recomputing) $$renderer.push(`<!--[0--><p class="dlg__progress svelte-afvvu1" role="status" aria-live="polite">${escape_html(t("bulk_dialog.policy_recomputing"))}</p>`);
 					else $$renderer.push("<!--[-1-->");
 					$$renderer.push(`<!--]--> `);
 					if (previewClusters().length > 0) {
@@ -172,7 +169,7 @@ function BulkDeleteDialog($$renderer, $$props) {
 						else $$renderer.push("<!--[-1-->");
 						$$renderer.push(`<!--]--></div> `);
 						{
-							$$renderer.push(`<!--[0--><ul><!--[-->`);
+							$$renderer.push(`<!--[0--><ul class="dlg__conflict-list svelte-afvvu1" tabindex="0"${attr("aria-label", t("bulk_dialog.conflict_warn", { count: formatNumber(allDeleteConflicts().length) }))}><!--[-->`);
 							const each_array_4 = ensure_array_like(allDeleteConflicts());
 							for (let $$index_4 = 0, $$length = each_array_4.length; $$index_4 < $$length; $$index_4++) {
 								let conflict = each_array_4[$$index_4];
@@ -202,7 +199,7 @@ function BulkDeleteDialog($$renderer, $$props) {
 						total: formatNumber(progress.total)
 					}))}</p>`);
 					else $$renderer.push("<!--[-1-->");
-					$$renderer.push(`<!--]--> <div class="dlg__actions"><button type="button" class="btn btn--outline" data-initial-focus=""${attr("disabled", busy, true)}>${escape_html(t("common.cancel"))}</button> <button type="button"${attr_class(`btn ${mode === "permanent" ? "btn--danger" : "btn--primary"}`)}${attr("disabled", confirmDisabled(), true)}${attr("aria-busy", busy || recomputing)}>${escape_html(t("bulk_dialog.btn_confirm_groups", {
+					$$renderer.push(`<!--]--> <div class="dlg__actions"><button type="button" class="btn btn--outline" data-initial-focus=""${attr("disabled", busy, true)}>${escape_html(t("common.cancel"))}</button> <button type="button"${attr_class(`btn ${mode === "permanent" ? "btn--danger" : "btn--primary"}`)}${attr("disabled", confirmDisabled(), true)}${attr("aria-busy", busy)}>${escape_html(t("bulk_dialog.btn_confirm_groups", {
 						label: confirmLabel(),
 						count: formatNumber(effectivePerCluster().length)
 					}))}</button></div>`);

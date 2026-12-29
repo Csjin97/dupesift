@@ -592,3 +592,27 @@ it("displays only parentDir in .path below the filename while preserving full pa
   expect(pathEl.textContent?.trim()).toBe("/synthetic/library");
   expect(pathEl.getAttribute("title")).toBe("/synthetic/library/a.mp4");
 });
+
+it("virtualizes large redownload lists with VirtualList and keeps loading=lazy thumbnails", async () => {
+  const many = Array.from({ length: 120 }, (_, i) => item(i + 1, `video-${i + 1}.mp4`, 1_000));
+  mocks.listRedownloads.mockResolvedValueOnce(many);
+  mocks.fetchThumbnail.mockImplementation(async (fileId: number) => `data:image/svg+xml;utf8,<svg data-id="${fileId}"/>`);
+
+  const { container } = render(Redownloads);
+  await screen.findByRole("checkbox", { name: /video-1\.mp4/ });
+
+  const rows = container.querySelectorAll(".vlist__row");
+  expect(rows.length).toBeGreaterThan(0);
+  expect(rows.length).toBeLessThan(20);
+  expect(rows[0]).toHaveAttribute("aria-setsize", "120");
+
+  await waitFor(() => expect(container.querySelectorAll("img.thumb__img").length).toBe(rows.length));
+  for (const img of container.querySelectorAll("img.thumb__img")) {
+    expect(img).toHaveAttribute("loading", "lazy");
+  }
+
+  await fireEvent.click(screen.getByTestId("redownload-select-all"));
+  expect(screen.getByTestId("redownload-selection")).toHaveTextContent("120");
+
+  expect(container.querySelector("section.page")).toHaveClass("page--virtual");
+});

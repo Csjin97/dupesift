@@ -40,7 +40,7 @@ pub(crate) fn read(trailer: &[u8], version: u8, expand: bool) -> Option<Cow<'_, 
             && data.len().is_multiple_of(STRIDE))
         .then_some(Cow::Borrowed(data));
     }
-    if version != 6 {
+    if !(6..=crate::format::FORMAT_VERSION).contains(&version) {
         return None;
     }
 

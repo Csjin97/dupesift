@@ -1,6 +1,8 @@
 import type { DeleteMode } from "../model/safe-delete";
 import type { EngineStatus } from "../model/engine-status";
 import type {
+  BackupListState,
+  CancelRestoreResult,
   ClipOverlap,
   ComparisonFramePair,
   ContentCluster,
@@ -14,6 +16,10 @@ import type {
   MissingHold,
   MissingHoldAction,
   Redownload,
+  RelocateFolderOutcome,
+  RelocationSuggestion,
+  RestorePreview,
+  RestoreRequestResult,
   ReviewDecision,
   ReviewPairDecision,
   ReviewStatus,
@@ -100,6 +106,11 @@ export interface ClusterView {
   total: number;
 }
 
+export interface ClusterLocation extends ClusterView {
+  review: ReviewStatus;
+  index: number;
+}
+
 export type ClusterChanges =
   | { kind: "reset" }
   | { kind: "unchanged"; base: string }
@@ -118,6 +129,8 @@ export interface DataSource {
 
   listRedownloads(): Promise<Redownload[]>;
 
+  countRedownloads(): Promise<number>;
+
   deleteRedownloaded(fileIds: readonly number[], permanent: boolean): Promise<DeleteOutcome>;
 
   keepRedownloads(fileIds: readonly number[]): Promise<{ files: number; token: string }>;
@@ -130,7 +143,9 @@ export interface DataSource {
 
   listClusters(query: GroupPageQuery): Promise<ContentCluster[]>;
 
-  clusterChanges(query: ClusterFilter, base: string): Promise<ClusterChanges>;
+  clusterChanges(query: ClusterFilter, base: string, limit?: number): Promise<ClusterChanges>;
+
+  clusterLocate(groupId: number, reviews: readonly ReviewStatus[]): Promise<ClusterLocation | null>;
 
   thumbnailUrl?(
     fileId: number,
@@ -153,13 +168,6 @@ export interface DataSource {
 
   clusterReclaimableBytes(): Promise<number>;
 
-  deleteFiles(
-    groupId: number,
-    fileIds: readonly number[],
-    mode: DeleteMode,
-    confirmBest?: boolean,
-  ): Promise<DeleteOutcome>;
-
   bulkDeleteFiles(
     requests: readonly DeleteBatchRequest[],
     mode: DeleteMode,
@@ -169,7 +177,7 @@ export interface DataSource {
 
   folderStats(): Promise<FolderStat[]>;
 
-  partialOverlaps(groupIds: readonly number[]): Promise<ClipOverlap[]>;
+  partialOverlaps(groupIds: readonly number[], signal?: AbortSignal): Promise<ClipOverlap[]>;
 
   failedTasks(limit: number): Promise<FailedTask[]>;
 
@@ -182,6 +190,8 @@ export interface DataSource {
   cleanupOperationArtifacts(previewToken: string): Promise<OperationArtifactCleanupResult>;
 
   undoLastDelete(expectedBatchId?: number): Promise<UndoOutcome>;
+
+  undoDeleteBatches(batchIds: readonly number[]): Promise<UndoOutcome[]>;
 
   setReviewDecision(fileIds: readonly number[], decision: ReviewDecision): Promise<void>;
 
@@ -199,4 +209,24 @@ export interface DataSource {
   ): Promise<void>;
 
   clearLearnedEmbeddings(): Promise<number>;
+
+  relocateFolder(
+    oldPath: string,
+    newPath: string,
+    apply: boolean,
+  ): Promise<RelocateFolderOutcome>;
+
+  suggestRelocation(newPath: string): Promise<RelocationSuggestion>;
+
+  listBackups(signal?: AbortSignal): Promise<BackupListState>;
+
+  previewRestore(name: string, signal?: AbortSignal): Promise<RestorePreview>;
+
+  requestRestore(
+    name: string,
+    acceptLostUndo?: boolean,
+    signal?: AbortSignal,
+  ): Promise<RestoreRequestResult>;
+
+  cancelRestore(signal?: AbortSignal): Promise<CancelRestoreResult>;
 }

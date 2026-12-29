@@ -31,7 +31,49 @@ fn get_vec<T: serde::de::DeserializeOwned>(
     snake: &str,
     camel: &str,
 ) -> Option<Vec<T>> {
-    get_field(payload, snake, camel).and_then(|v| serde_json::from_value(v.clone()).ok())
+    get_field(payload, snake, camel).and_then(|v| serde::Deserialize::deserialize(v).ok())
+}
+
+fn action_result_from_reply(response: IpcResponse) -> dupesift_ipc::protocol::ActionResult {
+    match response {
+        IpcResponse::Action(result) => result,
+        IpcResponse::Error(err) => dupesift_ipc::protocol::ActionResult {
+            accepted: false,
+            detail: err.message,
+            code: Some(err.code),
+            params: err.params,
+        },
+        _ => dupesift_ipc::protocol::ActionResult {
+            accepted: false,
+            detail: "unexpected response".to_owned(),
+            code: Some("UNEXPECTED_RESPONSE".to_owned()),
+            params: ParamMap::new(),
+        },
+    }
+}
+
+fn undo_result_from_reply(response: IpcResponse) -> dupesift_ipc::protocol::UndoResult {
+    let refused = |detail: String, code: Option<String>, params: ParamMap| {
+        dupesift_ipc::protocol::UndoResult {
+            ok: false,
+            group_id: None,
+            restored_file_ids: Vec::new(),
+            missing_paths: Vec::new(),
+            detail,
+            code,
+            params,
+        }
+    };
+    match response {
+        IpcResponse::Undo(result) => result,
+        IpcResponse::Error(err) => refused(err.message, Some(err.code), err.params),
+        IpcResponse::Action(action) => refused(action.detail, action.code, action.params),
+        _ => refused(
+            "unexpected response".to_owned(),
+            Some("UNEXPECTED_RESPONSE".to_owned()),
+            ParamMap::new(),
+        ),
+    }
 }
 
 fn delete_action_for_mode(mode: &str) -> Result<fn(DeleteRequest) -> Action, &'static str> {
@@ -427,6 +469,18 @@ impl ServerState {
         Ok(permit)
     }
 
+    fn enter_control_slot(&self) -> std::result::Result<ControlSlot, RpcFailure> {
+        ControlSlot::try_enter(&self.control_in_flight).ok_or_else(|| {
+            RpcFailure::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "server.control_busy",
+                format!(
+                    "Too many control requests in progress ({MAX_CONTROL_IN_FLIGHT}); please retry"
+                ),
+            )
+        })
+    }
+
     pub async fn dispatch_control(
         &self,
         req: Request,
@@ -439,16 +493,7 @@ impl ServerState {
         let slot = if is_run_state_action(&req) {
             None
         } else {
-            let Some(slot) = ControlSlot::try_enter(&self.control_in_flight) else {
-                return Err(RpcFailure::new(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "server.control_busy",
-                    format!(
-                        "Too many control requests in progress ({MAX_CONTROL_IN_FLIGHT}); please retry"
-                    ),
-                ));
-            };
-            Some(slot)
+            Some(self.enter_control_slot()?)
         };
         let handler = self.get_handler().await?;
         tokio::task::spawn_blocking(move || {
@@ -756,7 +801,7 @@ impl ServerState {
             "cluster_stats" => {
                 let trust: Option<TrustLevel> = payload
                     .get("trust")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+                    .and_then(|v| serde::Deserialize::deserialize(v).ok());
                 let review = review_status(payload);
                 let request = match search_field(payload) {
                     Some(search) => Request::ClusterSearchStats {
@@ -773,7 +818,7 @@ impl ServerState {
             "cluster_tab_counts" => {
                 let trust: Option<TrustLevel> = payload
                     .get("trust")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+                    .and_then(|v| serde::Deserialize::deserialize(v).ok());
                 let Some(review) = review_status(payload) else {
                     return bad_request("request.invalid", "review status is required");
                 };
@@ -784,7 +829,7 @@ impl ServerState {
             "list_clusters" | "cluster_changes" => {
                 let trust: Option<TrustLevel> = payload
                     .get("trust")
-                    .and_then(|v| serde_json::from_value(v.clone()).ok());
+                    .and_then(|v| serde::Deserialize::deserialize(v).ok());
                 let limit = match parse_u32_field(payload, "limit", 50, 1, MAX_QUERY_PAGE_SIZE) {
                     Ok(value) => value,
                     Err(error) => return bad_request("request.invalid", error),
@@ -797,7 +842,7 @@ impl ServerState {
                 let search = search_field(payload);
                 let sort = match payload.get("sort") {
                     None | Some(Value::Null) => None,
-                    Some(value) => match serde_json::from_value::<ClusterSort>(value.clone()) {
+                    Some(value) => match <ClusterSort as serde::Deserialize>::deserialize(value) {
                         Ok(sort) => Some(sort),
                         Err(_) => {
                             return bad_request(
@@ -831,7 +876,12 @@ impl ServerState {
                             return bad_request("request.invalid", "invalid base_token");
                         };
                         return Some(handle_single!(
-                            self.dispatch(Request::ClusterChanges { query, base_token: token.to_owned() }).await,
+                            self.dispatch(Request::ClusterChanges {
+                                query,
+                                base_token: token.to_owned(),
+
+                                limit: payload.get("limit").is_some().then_some(limit),
+                            }).await,
                             IpcResponse::ClusterChanges(changes) => changes_json(changes)
                         ));
                     }
@@ -913,7 +963,7 @@ impl ServerState {
             "review_pair_decisions" | "restore_review_decisions" => {
                 let Some(groups) = payload
                     .get("groups")
-                    .and_then(|v| serde_json::from_value::<Vec<Vec<i64>>>(v.clone()).ok())
+                    .and_then(|v| <Vec<Vec<i64>> as serde::Deserialize>::deserialize(v).ok())
                 else {
                     return bad_request(
                         "request.invalid",
@@ -927,10 +977,8 @@ impl ServerState {
                     ));
                 }
                 let Some(decisions) = payload.get("decisions").and_then(|v| {
-                    serde_json::from_value::<Vec<dupesift_ipc::protocol::ReviewPairDecision>>(
-                        v.clone(),
-                    )
-                    .ok()
+                    <Vec<dupesift_ipc::protocol::ReviewPairDecision> as serde::Deserialize>::deserialize(v)
+                        .ok()
                 }) else {
                     return bad_request("request.invalid", "decisions array is required");
                 };
@@ -986,6 +1034,47 @@ impl ServerState {
                 Some(handle_single!(
                     self.dispatch(Request::OperationArtifactPreview { artifact_ids }).await,
                     IpcResponse::OperationArtifactPreview(preview) => preview
+                ))
+            }
+            "count_redownloads" => Some(handle_single!(
+                self.dispatch(Request::CountRedownloads).await,
+                IpcResponse::RedownloadCount(count) => count
+            )),
+            "cluster_locate" => {
+                let Some(group_id) =
+                    get_field(payload, "group_id", "groupId").and_then(Value::as_i64)
+                else {
+                    return bad_request("request.invalid", "groupId must be an integer");
+                };
+                let Some(names) = get_vec::<String>(payload, "reviews", "reviews") else {
+                    return bad_request("request.invalid", "reviews must be a string array");
+                };
+                let mut reviews = Vec::with_capacity(names.len());
+                for name in names {
+                    match review_status(&serde_json::json!({ "review": name })) {
+                        Some(review) => reviews.push(review),
+                        None => {
+                            return bad_request(
+                                "request.invalid",
+                                "reviews must be unreviewed, hold or done",
+                            );
+                        }
+                    }
+                }
+                Some(handle_single!(
+                    self.dispatch(Request::ClusterLocate { group_id, reviews }).await,
+                    IpcResponse::ClusterLocation(location) => location.map(|found| serde_json::json!({
+
+                        "review": match found.review {
+                            ReviewStatus::Unreviewed => "unreviewed",
+                            ReviewStatus::Hold => "hold",
+                            ReviewStatus::Done => "done",
+                        },
+                        "index": found.index,
+                        "total": found.total,
+                        "view_token": found.view_token,
+                        "revision": found.revision,
+                    }))
                 ))
             }
             "list_redownloads" => Some(handle_single!(
@@ -1127,7 +1216,7 @@ impl ServerState {
             "bulk_set_review_decision" | "bulk_clear_review_decision" => {
                 let Some(groups) = payload
                     .get("groups")
-                    .and_then(|v| serde_json::from_value::<Vec<Vec<i64>>>(v.clone()).ok())
+                    .and_then(|v| <Vec<Vec<i64>> as serde::Deserialize>::deserialize(v).ok())
                 else {
                     return bad_request(
                         "request.invalid",
@@ -1154,29 +1243,6 @@ impl ServerState {
                     self.dispatch(Request::Action(action)).await,
                 ))
             }
-            "delete_files" => {
-                let group_id: i64 = get_i64(payload, "group_id", "groupId").unwrap_or(0);
-                let file_ids: Vec<i64> =
-                    get_vec(payload, "file_ids", "fileIds").unwrap_or_default();
-                let mode = match parse_delete_mode(payload) {
-                    Ok(mode) => mode,
-                    Err(error) => return bad_request("INVALID_DELETE_MODE", error),
-                };
-                let confirm_best =
-                    get_bool(payload, "confirm_best", "confirmBest").unwrap_or(false);
-                let req = DeleteRequest {
-                    group_id,
-                    file_ids,
-                    confirm_best,
-                };
-                let action = match delete_action_for_mode(mode) {
-                    Ok(make_action) => make_action(req),
-                    Err(error) => return bad_request("INVALID_DELETE_MODE", error),
-                };
-                Some(
-                    handle_single!(self.dispatch(Request::Action(action)).await, IpcResponse::Delete(res) => res),
-                )
-            }
             "bulk_delete_files" => {
                 let group_requests: Vec<DeleteRequest> =
                     get_vec(payload, "group_requests", "groupRequests").unwrap_or_default();
@@ -1201,9 +1267,9 @@ impl ServerState {
                 let task_res = tokio::task::spawn_blocking(move || {
                     let _guard = permit;
                     let mut results = Vec::new();
-                    for req in group_requests {
-                        let action = make_action(req);
-                        match handler.handle(Request::Action(action)) {
+                    let actions = group_requests.into_iter().map(make_action).collect();
+                    for reply in handler.handle_actions(actions) {
+                        match reply {
                             dupesift_ipc::Reply(IpcResponse::Delete(res)) => results.push(res),
                             dupesift_ipc::Reply(IpcResponse::Error(err)) => {
                                 results.push(DeleteResult {
@@ -1245,6 +1311,39 @@ impl ServerState {
                     }
                 }
             }
+            "undo_delete_batches" => {
+                let Some(batch_ids) = get_vec::<i64>(payload, "batch_ids", "batchIds") else {
+                    return bad_request("INVALID_BATCH_ID", "batchIds must be an integer array");
+                };
+                let permit = match self.try_acquire_query_permit().await {
+                    Ok(permit) => permit,
+                    Err(rejection) => return Some(rejection.bulk_delete_response()),
+                };
+                let handler = match self.get_handler().await {
+                    Ok(h) => h,
+                    Err(failure) => return Some(failure.into_response()),
+                };
+                let task_res = tokio::task::spawn_blocking(move || {
+                    let _guard = permit;
+                    handler
+                        .undo_delete_batches(&batch_ids)
+                        .into_iter()
+                        .map(|reply| undo_result_from_reply(reply.0))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+                match task_res {
+                    Ok(results) => Some(Json(results).into_response()),
+                    Err(join_err) => {
+                        tracing::error!(error = %join_err, "undo_delete_batches worker panicked or failed");
+                        Some(error_response(
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            "BULK_UNDO_PANIC",
+                            "Undo failed unexpectedly. Some files may already be restored. Please refresh the library view to check current status.",
+                        ))
+                    }
+                }
+            }
             "undo_last_delete" => {
                 let expected_batch_id = match parse_expected_batch_id(payload) {
                     Ok(id) => id,
@@ -1264,6 +1363,74 @@ impl ServerState {
                     self.dispatch_control(Request::Action(Action::Rescan { path }))
                         .await,
                 ))
+            }
+            "relocate_folder" => {
+                let field =
+                    |name: &str| payload.get(name).and_then(Value::as_str).map(str::to_owned);
+                let (Some(old), Some(new)) = (field("old"), field("new")) else {
+                    return bad_request("request.invalid", "old and new folder paths are required");
+                };
+                let apply = payload
+                    .get("apply")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+
+                Some(handle_single!(
+                    self.dispatch(Request::Action(Action::RelocateFolder { old, new, apply }))
+                        .await,
+                    IpcResponse::Action(result) => result
+                ))
+            }
+            "suggest_relocation" => {
+                let Some(new) = payload
+                    .get("new")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                else {
+                    return bad_request("request.invalid", "the new folder path is required");
+                };
+                Some(handle_single!(
+                    self.dispatch(Request::Action(Action::SuggestRelocation { new }))
+                        .await,
+                    IpcResponse::Action(result) => result
+                ))
+            }
+            "force_rescan_paths" => {
+
+                let Some(paths) = get_vec::<String>(payload, "paths", "paths") else {
+                    return bad_request("INVALID_PATHS", "paths must be a string array");
+                };
+                if self.shutdown.is_triggered() {
+                    return Some(
+                        shutting_down("Server is shutting down. Control request rejected.")
+                            .into_response(),
+                    );
+                }
+                let slot = match self.enter_control_slot() {
+                    Ok(slot) => slot,
+                    Err(failure) => return Some(failure.into_response()),
+                };
+                let handler = match self.get_handler().await {
+                    Ok(h) => h,
+                    Err(failure) => return Some(failure.into_response()),
+                };
+                let results = tokio::task::spawn_blocking(move || {
+                    let _slot = slot;
+                    let actions = paths
+                        .into_iter()
+                        .map(|path| Action::ForceRescan { path })
+                        .collect();
+                    handler
+                        .handle_actions(actions)
+                        .into_iter()
+                        .map(|reply| action_result_from_reply(reply.0))
+                        .collect::<Vec<_>>()
+                })
+                .await;
+                Some(match results {
+                    Ok(results) => Json(results).into_response(),
+                    Err(error) => dispatch_join_error(error).into_response(),
+                })
             }
             "force_rescan_directory" => {
                 let path = payload
@@ -1462,13 +1629,16 @@ pub async fn handle_thumbnail_binary(
             StatusCode::NOT_MODIFIED.into_response()
         }
         Ok(dupesift_daemon::ThumbnailBinaryOutcome::Ok { bytes, etag }) => {
+            let has_rev = query.get("rev").is_some_and(|v| !v.is_empty());
+            let cache_control = if timestamp_ms.is_some() && !has_rev {
+                HeaderValue::from_static("private, no-cache")
+            } else {
+                HeaderValue::from_static("private, max-age=86400")
+            };
             let mut builder = Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg"))
-                .header(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static("private, max-age=86400"),
-                );
+                .header(header::CACHE_CONTROL, cache_control);
             if let Ok(etag_val) = HeaderValue::from_str(&format!("\"{etag}\"")) {
                 builder = builder.header(header::ETAG, etag_val);
             }
@@ -2103,20 +2273,53 @@ mod tests {
             None,
             std::path::PathBuf::from("/synthetic"),
         );
-        for command in ["delete_files", "bulk_delete_files"] {
-            for mode in ["typo", ""] {
-                let response = state.handle_action(command, &serde_json::json!({
-                    "mode": mode,
-                    "groupId": 42,
-                    "fileIds": [7],
-                    "groupRequests": [{ "group_id": 42, "file_ids": [7], "confirm_best": false }]
-                })).await.unwrap();
-                assert_eq!(
-                    response.status(),
-                    StatusCode::BAD_REQUEST,
-                    "{command}: {mode}"
-                );
-            }
+        for mode in ["typo", ""] {
+            let response = state.handle_action("bulk_delete_files", &serde_json::json!({
+                "mode": mode,
+                "groupRequests": [{ "group_id": 42, "file_ids": [7], "confirm_best": false }]
+            })).await.unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{mode}");
+        }
+    }
+
+    #[tokio::test]
+    async fn batch_endpoints_reject_malformed_id_lists_before_dispatch() {
+        let state = ServerState::new_pending(
+            dupesift_daemon::ShutdownToken::new(),
+            Arc::new(tokio::sync::RwLock::new(
+                crate::engine::EngineStatus::default(),
+            )),
+            None,
+            std::path::PathBuf::from("/synthetic"),
+        );
+        for (command, payload) in [
+            (
+                "force_rescan_paths",
+                serde_json::json!({ "paths": "/v/a.mp4" }),
+            ),
+            ("force_rescan_paths", serde_json::json!({ "paths": [1, 2] })),
+            (
+                "undo_delete_batches",
+                serde_json::json!({ "batchIds": ["x"] }),
+            ),
+            ("undo_delete_batches", serde_json::json!({})),
+            (
+                "relocate_folder",
+                serde_json::json!({ "old": "/synthetic/a" }),
+            ),
+            (
+                "relocate_folder",
+                serde_json::json!({ "old": 1, "new": "/synthetic/b" }),
+            ),
+            ("suggest_relocation", serde_json::json!({})),
+            ("suggest_relocation", serde_json::json!({ "new": 2 })),
+        ] {
+            let response = state.handle_action(command, &payload).await.unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "{command}: {payload}"
+            );
         }
     }
 
@@ -3046,5 +3249,112 @@ mod tests {
         };
         let value = serde_json::to_value(&member).unwrap();
         assert_eq!(value["extra_similar_count"], serde_json::json!(2));
+    }
+
+    #[tokio::test]
+    async fn timestamped_thumbnail_cache_control_requires_revalidation_without_rev() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let file_path = temp.path().join("scrub.mp4");
+        std::fs::write(&file_path, b"synthetic-video").expect("write video");
+        let meta = std::fs::metadata(&file_path).expect("meta");
+        let mtime_ns = dupesift_core::metadata_mtime_nanos(&meta).expect("mtime");
+        let size_bytes = i64::try_from(meta.len()).expect("size");
+        let norm_path = dupesift_core::NormalizedPath::new(&file_path);
+
+        let db = dupesift_db::open_in_memory().expect("open db");
+        let file_id = dupesift_db::repo::FilesRepo::new(db.conn())
+            .insert(&dupesift_db::repo::NewFile {
+                path: norm_path.clone(),
+                size_bytes,
+                mtime_ns,
+                duration: Some(dupesift_core::types::VideoDuration::from_millis(60_000)),
+                ..Default::default()
+            })
+            .expect("insert file")
+            .0;
+
+        let thumbnails = Arc::new(
+            dupesift_daemon::ThumbnailProvider::new(temp.path().join("thumbs"), None)
+                .with_test_decode_hook(|| Ok(vec![0xFF, 0xD8, 0xFF, 0xD9])),
+        );
+        let shutdown = dupesift_daemon::ShutdownToken::new();
+        let handler = Arc::new(
+            dupesift_daemon::DaemonRequestHandler::new(
+                Arc::new(std::sync::Mutex::new(db)),
+                shutdown.clone(),
+                "scan".to_owned(),
+                Arc::new(dupesift_daemon::OsFileRemover),
+            )
+            .with_thumbnails(thumbnails),
+        );
+        let engine_status = Arc::new(tokio::sync::RwLock::new(crate::engine::EngineStatus {
+            state: crate::engine::EngineState::Running,
+            message: None,
+            ffmpeg_available: true,
+            db_accessible: true,
+        }));
+        let state = ServerState::new(
+            handler,
+            shutdown,
+            engine_status,
+            None,
+            temp.path().to_path_buf(),
+        );
+
+        let mut query_no_rev = std::collections::HashMap::new();
+        query_no_rev.insert("timestamp_ms".to_owned(), "2000".to_owned());
+        let resp_no_rev = handle_thumbnail_binary(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(file_id),
+            Query(query_no_rev),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(resp_no_rev.status(), StatusCode::OK);
+        assert_eq!(
+            resp_no_rev.headers().get(header::CACHE_CONTROL),
+            Some(&HeaderValue::from_static("private, no-cache"))
+        );
+        assert!(resp_no_rev.headers().get(header::ETAG).is_some());
+
+        let key = dupesift_daemon::thumbnails::thumbnail_key(
+            norm_path.as_str(),
+            size_bytes,
+            mtime_ns,
+            None,
+            None,
+        );
+        let frame = dupesift_daemon::thumbnails::ThumbnailFrame::for_request(Some(2000), 60_000)
+            .with_source_revision(size_bytes, mtime_ns);
+        let rev = dupesift_daemon::thumbnails::thumbnail_revision(&key, frame);
+        let mut query_with_rev = std::collections::HashMap::new();
+        query_with_rev.insert("timestamp_ms".to_owned(), "2000".to_owned());
+        query_with_rev.insert("rev".to_owned(), rev);
+        let resp_with_rev = handle_thumbnail_binary(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(file_id),
+            Query(query_with_rev),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(resp_with_rev.status(), StatusCode::OK);
+        assert_eq!(
+            resp_with_rev.headers().get(header::CACHE_CONTROL),
+            Some(&HeaderValue::from_static("private, max-age=86400"))
+        );
+        assert!(resp_with_rev.headers().get(header::ETAG).is_some());
+
+        let resp_rep = handle_thumbnail_binary(
+            axum::extract::State(state),
+            axum::extract::Path(file_id),
+            Query(std::collections::HashMap::new()),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(resp_rep.status(), StatusCode::OK);
+        assert_eq!(
+            resp_rep.headers().get(header::CACHE_CONTROL),
+            Some(&HeaderValue::from_static("private, max-age=86400"))
+        );
     }
 }

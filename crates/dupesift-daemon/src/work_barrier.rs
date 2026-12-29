@@ -10,6 +10,7 @@ struct State {
 
 #[derive(Debug, Default)]
 pub(crate) struct WorkBarrier {
+    pub(crate) wake: Arc<crate::coordinator_wake::CoordinatorWake>,
     state: Mutex<State>,
     changed: Condvar,
 }
@@ -80,7 +81,13 @@ impl Drop for WorkLease {
     fn drop(&mut self) {
         let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.active -= 1;
+
+        let drained = state.resetting && state.active == 0;
+        drop(state);
         self.0.changed.notify_all();
+        if drained {
+            self.0.wake.notify();
+        }
     }
 }
 
@@ -92,5 +99,6 @@ impl Drop for ResetLease {
             .unwrap_or_else(PoisonError::into_inner)
             .resetting = false;
         self.0.changed.notify_all();
+        self.0.wake.notify();
     }
 }

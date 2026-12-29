@@ -1,20 +1,21 @@
-<script lang="ts">  import { t } from "#lib/i18n/index.ts";
+<script lang="ts">  import { t, translateServerError } from "#lib/i18n/index.ts";
   import DataFreshness from "#lib/components/DataFreshness.svelte";
   import { onMount, tick } from "svelte";
   import FailureAccordion from "#lib/components/FailureAccordion.svelte";
   import Icon from "#lib/components/Icon.svelte";
   import ProgressSparkline from "#lib/components/ProgressSparkline.svelte";
+  import RelocateFolderDialog from "#lib/components/RelocateFolderDialog.svelte";
+  import RelocateSuggestionDialog from "#lib/components/RelocateSuggestionDialog.svelte";
   import { loadMissingHoldsDialog } from "#lib/components/lazy-shell.ts";
   import { createLazyComponent } from "#lib/util/lazy-component.svelte.ts";
   import { dataSource } from "#lib/app-data.ts";
-  import { normalizeError } from "#lib/errors/normalizeError.ts";
   import { engineStatusLabel } from "#lib/model/engine-status.ts";
   import {
     DASHBOARD_POLL_OPTIONS,
     loadDashboardPollMs,
     saveDashboardPollMs,
   } from "#lib/data/dashboard-prefs.ts";
-  import { addScanFolder } from "#lib/data/settings.ts";
+  import { addScanFolder, loadSettings } from "#lib/data/settings.ts";
   import { settingsStore } from "#lib/stores/settingsStore.svelte.ts";
   import { fileName, formatBytes, formatNumber } from "#lib/model/format.ts";
   import {
@@ -41,10 +42,11 @@
   import type { FailedTask, FolderStat, ProgressSnapshot } from "#lib/model/types.ts";
   import {
     runCommand as invokeRunCommand,
-    forceRescanDirectory,
+    forceRescanPaths,
     pickFolder,
     rescanDirectory,
   } from "#lib/ipc/rpc.ts";
+  import { IpcValidationError } from "#lib/ipc/validate.ts";
   import { errorStore } from "#lib/stores/errorStore.svelte.ts";
   import { warnCode } from "#lib/errors/logCode.ts";
   import { progressStore } from "#lib/stores/progressStore.svelte.ts";
@@ -113,6 +115,7 @@
   let lastReclaimableMs = 0;
   let lastRedownloadsMs = 0;
   let prevRevision: number | null = null;
+  let prevFolderStatsKey: string | null = null;
   let previousFailedCount: number | null = null;
   let lastProcessedSnapshot: ProgressSnapshot | null = null;
   let skippedBreakdownOpen = $state(false);
@@ -316,24 +319,41 @@
 
   async function retryFailures(tasks: FailedTask[]): Promise<void> {
     if (retryingFailures || tasks.length === 0) return;
+    const uniquePaths = [...new Set(tasks.map((task) => task.path).filter(Boolean))];
+    if (uniquePaths.length === 0) return;
     retryingFailures = true;
     retryMessage = t("dashboard.retry_requesting");
     let accepted = 0;
     const errors: string[] = [];
     try {
-      for (const path of new Set(tasks.map((task) => task.path).filter(Boolean))) {
-        if (!mounted) return;
-        try { await forceRescanDirectory(path); accepted += 1; }
-        catch (err) { errors.push(`${path}: ${normalizeError(err).message}`); }
-      }
+      const results = await forceRescanPaths(uniquePaths);
       if (!mounted) return;
+      if (results.length !== uniquePaths.length) {
+        throw new IpcValidationError("force_rescan_paths", "length", results.length);
+      }
+      for (let i = 0; i < uniquePaths.length; i += 1) {
+        const path = uniquePaths[i];
+        const result = results[i];
+        if (result.accepted) {
+          accepted += 1;
+        } else {
+          const reason = translateServerError(result.code, result.params) ?? result.detail;
+          errors.push(`${path}: ${reason}`);
+        }
+      }
       retryMessage = t("dashboard.retry_accepted", { accepted });
       if (errors.length) retryMessage += t("dashboard.retry_failures", { errors: errors.join(" / ") });
       await progressStore.refreshAfterControl();
       if (!mounted) return;
       await refreshFailedTasks();
-    } catch (err) { if (mounted) errorStore.reportError(err); }
-    finally { retryingFailures = false; }
+    } catch (err) {
+      if (mounted) {
+        retryMessage = "";
+        errorStore.reportError(err);
+      }
+    } finally {
+      retryingFailures = false;
+    }
   }
 
   async function refreshRedownloads(
@@ -344,13 +364,17 @@
     redownloadRevision = revision;
     lastRedownloadsMs = timestampMs;
     try {
-      const items = await dataSource.listRedownloads();
-      if (requestId === redownloadRequestId) redownloadCount = items.length;
+      const count = await dataSource.countRedownloads();
+      if (requestId === redownloadRequestId) redownloadCount = count;
     } catch (err) {
       if (requestId === redownloadRequestId) {
         warnCode("redownload count refresh failed", err);
       }
     }
+  }
+
+  function folderStatsKeyFor(s: ProgressSnapshot): string {
+    return `${s.groupsRevision ?? "null"}:${s.lastPassFinishedAt ?? "null"}`;
   }
 
   function processSnapshot(next: ProgressSnapshot): void {
@@ -378,11 +402,18 @@
     eta = etaEstimator.displayEta();
     stalled = isDrainStalled(samples);
 
-    if (nowMs - lastFolderStatsMs >= AUXILIARY_STATS_MIN_INTERVAL_MS) {
+    const folderStatsKey = folderStatsKeyFor(next);
+    if (
+      folderStatsKey !== prevFolderStatsKey &&
+      nowMs - lastFolderStatsMs >= AUXILIARY_STATS_MIN_INTERVAL_MS
+    ) {
       lastFolderStatsMs = nowMs;
       const requestId = ++folderStatsRequestId;
       void dataSource.folderStats().then((value) => {
-        if (requestId === folderStatsRequestId) folders = value;
+        if (requestId === folderStatsRequestId) {
+          folders = value;
+          prevFolderStatsKey = folderStatsKey;
+        }
       })
         .catch((err) => {
           if (requestId === folderStatsRequestId) {
@@ -437,6 +468,8 @@
     if (refreshing) return;
     refreshing = true;
     lastFolderStatsMs = 0;
+    prevFolderStatsKey = null;
+    folderStatsRequestId += 1;
     lastReclaimableMs = 0;
     prevRevision = null;
     try {
@@ -452,6 +485,27 @@
     }
   }
 
+  let suggestOpen = $state(false);
+  let suggestOldPath = $state("");
+  let suggestNewPath = $state("");
+  let suggestMatched = $state(0);
+  let suggestSampled = $state(0);
+  let relocateOpen = $state(false);
+  let relocateOldPath = $state("");
+  let relocateInitialNewPath = $state("");
+  let relocateFromSuggestion = $state(false);
+
+  async function commitDashboardAddFolder(picked: string): Promise<void> {
+    const updated = await addScanFolder(picked);
+    settingsStore.update(updated);
+    scanFolderCount = updated.scanFolders.length;
+    folderActionMessage = t("dashboard.folder_added_msg", { path: picked });
+    lastFolderStatsMs = 0;
+    prevFolderStatsKey = null;
+    folderStatsRequestId += 1;
+    await progressStore.refreshAfterControl();
+  }
+
   async function addFolderFromDashboard(): Promise<void> {
     if (addingFolder) return;
     addingFolder = true;
@@ -459,16 +513,80 @@
     try {
       const picked = await pickFolder();
       if (!picked) return;
-      const updated = await addScanFolder(picked);
-      settingsStore.update(updated);
-      scanFolderCount = updated.scanFolders.length;
-      folderActionMessage = t("dashboard.folder_added_msg", { path: picked });
-      lastFolderStatsMs = 0;
-      await progressStore.refreshAfterControl();
+      let suggested = false;
+      try {
+        const res =
+          typeof dataSource.suggestRelocation === "function"
+            ? await dataSource.suggestRelocation(picked)
+            : { suggested: false as const };
+        if (res.suggested) {
+          suggestOldPath = res.oldPath;
+          suggestNewPath = picked;
+          suggestMatched = res.matched;
+          suggestSampled = res.sampled;
+          suggestOpen = true;
+          suggested = true;
+        }
+      } catch {
+
+      }
+      if (!suggested) {
+        await commitDashboardAddFolder(picked);
+      }
     } catch (err) {
       errorStore.reportError(err);
     } finally {
       addingFolder = false;
+    }
+  }
+
+  function handleDashboardSuggestionYes(): void {
+    relocateOldPath = suggestOldPath;
+    relocateInitialNewPath = suggestNewPath;
+    relocateFromSuggestion = true;
+    relocateOpen = true;
+  }
+
+  $effect(() => {
+    if (!relocateOpen && relocateFromSuggestion) {
+      relocateFromSuggestion = false;
+      suggestOpen = true;
+    }
+  });
+
+  async function handleDashboardSuggestionNo(): Promise<void> {
+    if (addingFolder) return;
+    addingFolder = true;
+    folderActionMessage = "";
+    try {
+      await commitDashboardAddFolder(suggestNewPath);
+    } catch (err) {
+      errorStore.reportError(err);
+    } finally {
+      addingFolder = false;
+    }
+  }
+
+  async function handleDashboardRelocated(result: {
+    oldPath: string;
+    newPath: string;
+    files: number;
+    staging: number;
+  }): Promise<void> {
+    relocateFromSuggestion = false;
+    try {
+      const updated = await loadSettings();
+      settingsStore.update(updated);
+      scanFolderCount = updated.scanFolders.length;
+      folderActionMessage = t("options.relocate_applied_notice", {
+        count: formatNumber(result.files),
+      });
+      lastFolderStatsMs = 0;
+      prevFolderStatsKey = null;
+      folderStatsRequestId += 1;
+      await progressStore.refreshAfterControl();
+    } catch (err) {
+      errorStore.reportError(err);
     }
   }
 
@@ -673,7 +791,12 @@
           >
             <Icon name={tile.icon} class="tile__icon" />
             <span class="tile__label">{tile.label}</span>
-            <span class="tile__value">{formatNumber(tile.value)}</span>
+            <span
+              class="tile__value"
+              class:tile__value--compact={tile.value >= 100_000 && tile.value < 10_000_000}
+              class:tile__value--dense={tile.value >= 10_000_000}
+              title={formatNumber(tile.value)}
+            >{formatNumber(tile.value)}</span>
             <span class="tile__jump">{t("dashboard.tile_failed_view_hint")}</span>
           </button>
         {:else}
@@ -685,7 +808,12 @@
           >
             <Icon name={tile.icon} class="tile__icon" />
             <span class="tile__label">{tile.label}</span>
-            <span class="tile__value">{formatNumber(tile.value)}</span>
+            <span
+              class="tile__value"
+              class:tile__value--compact={tile.value >= 100_000 && tile.value < 10_000_000}
+              class:tile__value--dense={tile.value >= 10_000_000}
+              title={formatNumber(tile.value)}
+            >{formatNumber(tile.value)}</span>
           </div>
         {/if}
       {/each}
@@ -727,9 +855,10 @@
           class="chip-btn"
           type="button"
           disabled={addingFolder}
+          aria-busy={addingFolder}
           onclick={() => void addFolderFromDashboard()}
         >
-          {addingFolder ? t("dashboard.folders_adding") : t("dashboard.folders_add")}
+          {t("dashboard.folders_add")}
         </button>
       </div>
       {#if folderActionMessage}
@@ -749,9 +878,10 @@
                 class="chip-btn"
                 type="button"
                 disabled={rescanningFolder !== null}
+                aria-busy={rescanningFolder === folder.rootPath}
                 onclick={() => void rescanFolderFromDashboard(folder.rootPath)}
               >
-                {rescanningFolder === folder.rootPath ? t("dashboard.folders_requesting") : t("dashboard.folders_rescan")}
+                {t("dashboard.folders_rescan")}
               </button>
             </dd>
             {#if totalFolderBytes > 0}
@@ -771,9 +901,10 @@
           class="btn btn--emphasis"
           type="button"
           disabled={addingFolder}
+          aria-busy={addingFolder}
           onclick={() => void addFolderFromDashboard()}
         >
-          {addingFolder ? t("dashboard.folders_adding") : t("dashboard.folders_add")}
+          {t("dashboard.folders_add")}
         </button>
       </div>
       <p class="folders__empty">{t("dashboard.folders_empty")}</p>
@@ -785,7 +916,7 @@
 
   <div class="dash__grid">
     <section class="panel"><h2 class="panel__title">{t("dashboard.panel_throughput")}</h2><p class="panel__value" class:panel__value--text={!speedKnown} data-testid="dashboard-speed">{speedText}</p><ProgressSparkline values={throughput} width={480} height={72} label={t("dashboard.sparkline_label")} /></section>
-    <section class="panel"><h2 class="panel__title">{t("dashboard.panel_resources")}</h2><dl class="panel__rows"><div><dt>{t("dashboard.cpu")}</dt><dd class:panel__idle={idle && view.cpuPermille === 0}>{formatNumber(view.cpuPermille / 10, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</dd></div><div><dt>{t("dashboard.memory")}</dt><dd class="num-unit">{formatBytes(view.rssBytes)}</dd></div><div><dt>{t("dashboard.last_activity")}</dt><dd>{activityText}</dd></div>{#if view.pendingBytes > 0}<div><dt>{t("dashboard.pending_bytes")}</dt><dd class="num-unit">{formatBytes(view.pendingBytes)}</dd></div>{/if}</dl></section>
+    <section class="panel"><h2 class="panel__title">{t("dashboard.panel_resources")}</h2><dl class="panel__rows"><div><dt>{t("dashboard.cpu")}</dt><dd class="panel__mono" class:panel__idle={idle && view.cpuPermille === 0}>{formatNumber(view.cpuPermille / 10, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%</dd></div><div><dt>{t("dashboard.memory")}</dt><dd class="panel__mono num-unit">{formatBytes(view.rssBytes)}</dd></div><div><dt>{t("dashboard.last_activity")}</dt><dd>{activityText}</dd></div>{#if view.pendingBytes > 0}<div><dt>{t("dashboard.pending_bytes")}</dt><dd class="panel__mono num-unit">{formatBytes(view.pendingBytes)}</dd></div>{/if}</dl></section>
     <section class="panel">
       <h2 class="panel__title">{t("dashboard.panel_scan")}</h2>
       <dl class="panel__rows">
@@ -835,6 +966,21 @@
   {#if LoadedMissingHoldsDialog}
     <LoadedMissingHoldsDialog bind:open={missingHoldsOpen} onresolved={() => void progressStore.refresh()} />
   {/if}
+  <RelocateSuggestionDialog
+    bind:open={suggestOpen}
+    oldPath={suggestOldPath}
+    newPath={suggestNewPath}
+    matched={suggestMatched}
+    sampled={suggestSampled}
+    onyes={handleDashboardSuggestionYes}
+    onno={() => void handleDashboardSuggestionNo()}
+  />
+  <RelocateFolderDialog
+    bind:open={relocateOpen}
+    oldPath={relocateOldPath}
+    initialNewPath={relocateInitialNewPath}
+    onrelocated={(result) => void handleDashboardRelocated(result)}
+  />
 </section>
 
 <style>  .redownload-notice {
@@ -886,6 +1032,10 @@
     height: 100%;
     overflow-y: auto;
     container-type: inline-size;
+  }
+
+  .dash > * {
+    flex-shrink: 0;
   }
 
   .dash__bento-hero {
@@ -961,16 +1111,16 @@
   .dash__status--idle .dash__dot { background: var(--color-success-icon); }
   .dash__status--warn { color: var(--color-warning-text); }
   .dash__status--warn .dash__dot { background: var(--color-warning-icon); }
-  .dash__caption { margin: var(--space-xxxs) 0 0; color: var(--color-body); font-size: var(--type-body-sm-size); font-variant-numeric: tabular-nums; word-break: keep-all; }
+  .dash__caption { margin: var(--space-xxxs) 0 0; min-width: 0; color: var(--color-body); font-size: var(--type-body-sm-size); font-variant-numeric: tabular-nums; word-break: keep-all; overflow-wrap: anywhere; }
 
   .dash__caption--count { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
   .dash__percent { display: flex; align-items: baseline; gap: 2px; color: var(--color-ink); }
   .dash__percent strong { font-family: var(--font-mono); font-size: clamp(2rem, 7cqi, 3rem); font-weight: var(--type-number-display-weight); line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
   .dash__percent span { font-size: var(--type-title-md-size); color: var(--color-muted); }
-  .dash__eta { display: flex; flex-wrap: wrap; gap: var(--space-xs) 20px; }
-  .dash__eta dl { margin: 0; }
+  .dash__eta { display: flex; flex-wrap: wrap; min-width: 0; gap: var(--space-xs) 20px; }
+  .dash__eta dl { margin: 0; min-width: 0; }
   .dash__eta dt { font-size: var(--type-caption-uppercase-size); font-weight: var(--type-caption-uppercase-weight); letter-spacing: var(--type-caption-uppercase-tracking); text-transform: var(--type-caption-uppercase-transform); color: var(--color-muted-soft); }
-  .dash__eta dd { margin: 2px 0 0; font-family: var(--font-sans); font-size: var(--type-title-sm-size); font-weight: var(--font-weight-strong); color: var(--color-body-strong); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .dash__eta dd { margin: 2px 0 0; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-sans); font-size: var(--type-title-sm-size); font-weight: var(--font-weight-strong); color: var(--color-body-strong); font-variant-numeric: tabular-nums; }
 
   .dash__bar {
     grid-column: 1 / -1;
@@ -1062,13 +1212,16 @@
   }
   .dash__subphase-reason {
     flex: 1 0 100%;
+    min-width: 0;
+    max-width: 100%;
     margin: 0;
     font-size: var(--type-caption-size);
     color: var(--color-warning-text);
     word-break: keep-all;
+    overflow-wrap: anywhere;
   }
   .dash__tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .tile { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; align-items: center; column-gap: var(--space-xxs); padding: 12px 14px; background: var(--color-canvas-soft); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); min-width: 0; text-align: left; }
+  .tile { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; align-items: center; column-gap: var(--space-xxs); padding: 12px 14px; background: var(--color-canvas-soft); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); min-width: 0; text-align: left; }
   .tile--action { cursor: pointer; font: inherit; color: inherit; transition: border-color 150ms ease-out, background-color 150ms ease-out; }
   .tile--action:hover { border-color: var(--color-warning-text); background: var(--color-surface-hover); }
   .tile__jump { grid-column: 2; font-size: var(--type-caption-size); color: var(--color-warning-text); margin-top: 2px; }
@@ -1080,15 +1233,18 @@
   .tile--running :global(.tile__icon) { color: var(--color-info-icon); }
   .tile--done :global(.tile__icon) { color: var(--color-success-icon); }
   .tile--alert :global(.tile__icon) { color: var(--color-warning-icon); }
-  .tile__label { font-size: var(--type-caption-uppercase-size); font-weight: var(--type-caption-uppercase-weight); letter-spacing: var(--type-caption-uppercase-tracking); text-transform: var(--type-caption-uppercase-transform); color: var(--color-muted-soft); }
-  .tile__value { margin: 0; font-family: var(--font-mono); font-size: clamp(1.5rem, 5cqi, var(--type-display-lg-size)); font-weight: var(--font-weight-strong); line-height: 1.1; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+  .tile__label { min-width: 0; font-size: var(--type-caption-uppercase-size); font-weight: var(--type-caption-uppercase-weight); letter-spacing: var(--type-caption-uppercase-tracking); text-transform: var(--type-caption-uppercase-transform); color: var(--color-muted-soft); }
+  .tile__value { margin: 0; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: clamp(1.5rem, 5cqi, var(--type-display-lg-size)); font-weight: var(--font-weight-strong); line-height: 1.1; color: var(--color-ink); font-variant-numeric: tabular-nums; }
+  .tile__value--compact { font-size: clamp(1rem, 2.8cqi, 1.375rem); }
+  .tile__value--dense { font-size: clamp(0.875rem, 2cqi, 1.0625rem); }
   .dash__grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--space-xs); }
-  .panel__value { margin: 0; font-family: var(--font-mono); font-size: var(--type-display-md-size); font-weight: var(--font-weight-strong); color: var(--color-ink); font-variant-numeric: tabular-nums; }
+  .panel__value { margin: 0; min-width: 0; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--type-display-md-size); font-weight: var(--font-weight-strong); color: var(--color-ink); font-variant-numeric: tabular-nums; }
   .panel__value--text { font-family: var(--font-sans); }
   .panel__rows { display: flex; flex-direction: column; gap: var(--space-xxs); margin: 0; }
   .panel__rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px var(--space-xs); }
   .panel__rows dt { font-size: var(--type-body-sm-size); color: var(--color-body); min-width: 0; }
-  .panel__rows dd { margin: 0; font-family: var(--font-mono); font-size: var(--type-title-sm-size); color: var(--color-body-strong); font-variant-numeric: tabular-nums; min-width: 0; }
+  .panel__rows dd { margin: 0; font-family: var(--font-sans); font-size: var(--type-title-sm-size); color: var(--color-body-strong); font-variant-numeric: tabular-nums; min-width: 0; overflow-wrap: anywhere; }
+  .panel__rows dd.panel__mono { font-family: var(--font-mono); }
   .panel__rows > .panel__root { flex-wrap: wrap; }
   .panel__rows > .panel__row--current { flex-wrap: wrap; row-gap: 2px; }
   .panel__rows .panel__current-files {
@@ -1237,7 +1393,7 @@
 
   .folders__row dd {
     margin: 0;
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--type-body-sm-size);
     color: var(--color-body);
@@ -1248,6 +1404,10 @@
   .folders__files,
   .folders__bytes {
     min-width: 88px;
+  }
+
+  .folders__bytes {
+    font-family: var(--font-mono);
   }
 
   .folders__seen {
@@ -1316,6 +1476,8 @@
 
   .folders__empty {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--color-muted-soft);
     font-size: var(--type-body-sm-size);
   }

@@ -17,7 +17,7 @@ export function getCpuSnapshot(): CpuUsageSnapshot {
   return { idle, total };
 }
 
-export function calculateCpuPercent(start: CpuUsageSnapshot, end: CpuUsageSnapshot): number {
+function calculateCpuPercent(start: CpuUsageSnapshot, end: CpuUsageSnapshot): number {
   const idleDiff = end.idle - start.idle;
   const totalDiff = end.total - start.total;
   if (totalDiff <= 0) return 0;

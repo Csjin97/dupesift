@@ -672,6 +672,86 @@ describe("buildBulkDeleteRequests", () => {
     const requests = buildBulkDeleteRequests(plan, []);
     expect(requests).toEqual([{ groupId: 101, fileIds: [2], confirmBest: false }]);
   });
+
+  it("indexes conflicts once across many clusters and preserves per-file confirmBest accuracy", () => {
+    const clusters: ContentCluster[] = Array.from({ length: 400 }, (_, i) => {
+      const id = i + 1;
+      const keepId = id * 10 + 1;
+      const delId = id * 10 + 2;
+      return {
+        clusterId: id,
+        representativeTrust: "VERY_LIKELY",
+        bestFileId: keepId,
+        members: [
+          clusterMember(keepId, "VERY_LIKELY", id, { width: 3840, height: 2160, sizeBytes: 4_000_000 }),
+          clusterMember(delId, "VERY_LIKELY", id, { width: 1920, height: 1080, sizeBytes: 2_000_000 }),
+        ],
+      };
+    });
+    const conflicts: CrossGroupConflict[] = [
+
+      {
+        fileId: 52,
+        path: "/v/52.mp4",
+        memberships: [{ groupId: 9001, trust: "POSSIBLE", isBest: false }],
+      },
+      {
+        fileId: 52,
+        path: "/v/52.mp4",
+        memberships: [{ groupId: 9002, trust: "EXACT", isBest: true }],
+      },
+      {
+        fileId: 2502,
+        path: "/v/2502.mp4",
+        memberships: [{ groupId: 9003, trust: "EXACT", isBest: true }],
+      },
+    ];
+    const plan = planBulkDeletion(clusters, "trash");
+    const requests = buildBulkDeleteRequests(plan, conflicts);
+
+    expect(requests).toHaveLength(400);
+    const confirmBestGroups = requests.filter((r) => r.confirmBest).map((r) => r.groupId);
+    expect(confirmBestGroups).toEqual([5, 250]);
+  });
+
+  it("sets confirmBest = true when a non-default preview policy deletes the server's stored bestFileId (AG-1)", () => {
+    const cluster: ContentCluster = {
+      clusterId: 501,
+      representativeTrust: "VERY_LIKELY",
+      bestFileId: 1,
+      groupBest: [
+        {
+          groupId: 501,
+          byMode: {
+            archival: 1,
+            space_saving: 2,
+            max_quality: 1,
+            min_size: 2,
+            compatible: 1,
+            max_resolution: 1,
+          },
+          reasonByMode: {
+            archival: "pixels",
+            space_saving: "size",
+            max_quality: "pixels",
+            min_size: "size",
+            compatible: "pixels",
+            max_resolution: "pixels",
+          },
+        },
+      ],
+      members: [
+        clusterMember(1, "VERY_LIKELY", 501, { width: 3840, height: 2160, sizeBytes: 4_000_000 }),
+        clusterMember(2, "VERY_LIKELY", 501, { width: 1920, height: 1080, sizeBytes: 1_000_000 }),
+      ],
+    };
+
+    const plan = planBulkDeletion([cluster], "trash", "min_size");
+    expect(plan.toDelete.map((f) => f.fileId)).toEqual([1]);
+
+    const requests = buildBulkDeleteRequests(plan, [], "min_size");
+    expect(requests).toEqual([{ groupId: 501, fileIds: [1], confirmBest: true }]);
+  });
 });
 
 describe("assessDeletion — EXACT byte-identical groups (UX-03)", () => {

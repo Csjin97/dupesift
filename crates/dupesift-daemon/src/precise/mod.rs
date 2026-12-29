@@ -9,8 +9,6 @@ pub mod pca;
 pub(crate) mod post_stage;
 pub(crate) mod preprocess;
 pub(crate) mod runtime;
-#[cfg(windows)]
-mod winml;
 
 use std::path::Path;
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -131,7 +129,7 @@ pub(crate) struct SessionAudioDir(tempfile::TempDir);
 impl SessionAudioDir {
     pub(crate) fn new_in(parent: &Path) -> std::io::Result<Self> {
         tempfile::Builder::new()
-            .prefix("dupesift-aud2-")
+            .prefix("dupesift-aud3-")
             .tempdir_in(parent)
             .map(Self)
     }
@@ -162,7 +160,24 @@ pub fn process_audio_file(
     )
 }
 
-pub fn init_runtime_metadata(bins: &FfmpegBinaries, throttle: &ThrottleControl) {
+#[derive(Debug, Clone)]
+pub struct RuntimeMetadata {
+    audio_available: bool,
+    model_id: Option<String>,
+}
+
+impl RuntimeMetadata {
+
+    pub fn apply(self, throttle: &ThrottleControl) {
+        throttle.set_precise_audio_available(self.audio_available);
+        if let Some(model_id) = self.model_id {
+            throttle.set_precise_model_id(model_id);
+        }
+    }
+}
+
+#[must_use]
+pub fn probe_runtime_metadata(bins: &FfmpegBinaries) -> RuntimeMetadata {
     let audio_available = match audio::chromaprint_available(bins) {
         Ok(true) => {
             tracing::info!("learned analysis audio route available (FFmpeg Chromaprint)");
@@ -179,12 +194,16 @@ pub fn init_runtime_metadata(bins: &FfmpegBinaries, throttle: &ThrottleControl) 
             false
         }
     };
-    throttle.set_precise_audio_available(audio_available);
-    match ModelManifest::resolve() {
-        Ok(resolved) => throttle.set_precise_model_id(resolved.manifest.model_id),
+    let model_id = match ModelManifest::resolve() {
+        Ok(resolved) => Some(resolved.manifest.model_id),
         Err(error) => {
             tracing::warn!(%error, "learned analysis model manifest invalid at startup");
+            None
         }
+    };
+    RuntimeMetadata {
+        audio_available,
+        model_id,
     }
 }
 

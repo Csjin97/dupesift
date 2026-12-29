@@ -199,13 +199,17 @@ mod tests {
 
     #[test]
     fn compatible_library_is_selectable_and_gains_no_companions() {
+
+        let setup = tempfile::tempdir().unwrap();
+        let source = setup.path().join("source.db");
+        drop(dupesift_db::prepare_file(&source).unwrap());
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("lib.db");
-        drop(dupesift_db::prepare_file(&path).unwrap());
-        let before = files_in(dir.path());
+        std::fs::copy(source, &path).unwrap();
+        assert_eq!(files_in(dir.path()), ["lib.db"]);
         let inspection = inspect(&path);
         assert_eq!(inspection.status, DbLocationStatus::Compatible);
         assert!(inspection.status.selectable());
-        assert_eq!(files_in(dir.path()), before);
+        assert_eq!(files_in(dir.path()), ["lib.db"]);
     }
 }

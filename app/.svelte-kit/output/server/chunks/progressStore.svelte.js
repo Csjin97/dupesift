@@ -1,5 +1,5 @@
 import "./server2.js";
-import { C as warnCode, S as dataSource, a as errorBackoffMs, c as isFolderScanning, g as pollIntervalMs, u as isScanning } from "./progress.js";
+import { E as dataSource, S as warnCode, a as errorBackoffMs, c as isFolderScanning, g as pollIntervalMs, u as isScanning } from "./progress.js";
 // src/lib/model/adaptive-poller.ts
 function startAdaptivePoller(options) {
 	let timer = null;

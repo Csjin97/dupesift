@@ -1,4 +1,5 @@
-<script lang="ts">  import DeleteDialog from "./DeleteDialog.svelte";
+<script lang="ts">  import CompareTimeline from "./CompareTimeline.svelte";
+  import DeleteDialog from "./DeleteDialog.svelte";
   import Icon from "./Icon.svelte";
   import IntroOutroToggleBar from "./IntroOutroToggleBar.svelte";
   import ModalDialog from "./ModalDialog.svelte";
@@ -429,6 +430,11 @@
       ?? ordered.find((m) => m.fileId !== evidenceLeftMember?.fileId),
   );
   let evidence = $state<ComparisonFramePair | null>(null);
+  let scrubLeftMs = $state<number | null>(null);
+  let scrubRightMs = $state<number | null>(null);
+  let scrubLeftRev = $state<string | undefined>(undefined);
+  let scrubRightRev = $state<string | undefined>(undefined);
+  let activeDifferingIndex = $state<number | null>(null);
   const selectedGrade = $derived(group.learnedGrades?.find(pair =>
     (pair.fileA === evidenceLeftMember?.fileId && pair.fileB === comparisonMember?.fileId) ||
     (pair.fileB === evidenceLeftMember?.fileId && pair.fileA === comparisonMember?.fileId))?.grade);
@@ -443,12 +449,54 @@
   const memberPaths = $derived(group.members.map((m) => m.path));
   const evidenceLoading = delayedFlag(() => evidencePending);
 
+  const displayLeftSide = $derived(
+    evidence
+      ? {
+          fileId: evidence.left.fileId,
+          timestampMs: scrubLeftMs ?? evidence.left.timestampMs,
+          thumbnailRevision: scrubLeftRev ?? evidence.left.thumbnailRevision,
+        }
+      : undefined,
+  );
+  const displayRightSide = $derived(
+    evidence
+      ? {
+          fileId: evidence.right.fileId,
+          timestampMs: scrubRightMs ?? evidence.right.timestampMs,
+          thumbnailRevision: scrubRightRev ?? evidence.right.thumbnailRevision,
+        }
+      : undefined,
+  );
+
+  function handleTimelineJump(leftMs: number, rightMs: number, _segmentIndex: number | null): void {
+    activeDifferingIndex = null;
+    scrubLeftMs = leftMs;
+    scrubRightMs = rightMs;
+    scrubLeftRev = evidence && leftMs === evidence.left.timestampMs ? evidence.left.thumbnailRevision : "";
+    scrubRightRev = evidence && rightMs === evidence.right.timestampMs ? evidence.right.thumbnailRevision : "";
+  }
+
+  function handleSelectDifferingScene(index: number): void {
+    const sample = evidence?.differingScenes[index];
+    if (!sample) return;
+    activeDifferingIndex = index;
+    scrubLeftMs = sample.leftTimestampMs;
+    scrubRightMs = sample.rightTimestampMs;
+    scrubLeftRev = sample.leftThumbnailRevision;
+    scrubRightRev = sample.rightThumbnailRevision;
+  }
+
   $effect(() => {
     const left = evidenceLeftMember;
     const right = comparisonMember;
 
     const identity = `${group.groupId}:${left?.thumbnailRevision}:${right?.thumbnailRevision}:${evidenceRetry}`;
     evidence = null;
+    scrubLeftMs = null;
+    scrubRightMs = null;
+    scrubLeftRev = undefined;
+    scrubRightRev = undefined;
+    activeDifferingIndex = null;
     evidenceError = false;
     evidenceImageFailed = false;
     evidencePending = false;
@@ -462,6 +510,22 @@
           throw new Error("comparison response does not match the requested pair");
         }
         evidence = pair;
+        if (pair) {
+          if (pair.summary.staticBackgroundCaution && pair.differingScenes.length > 0) {
+            const firstDiff = pair.differingScenes[0];
+            scrubLeftMs = firstDiff.leftTimestampMs;
+            scrubRightMs = firstDiff.rightTimestampMs;
+            scrubLeftRev = firstDiff.leftThumbnailRevision;
+            scrubRightRev = firstDiff.rightThumbnailRevision;
+            activeDifferingIndex = 0;
+          } else {
+            scrubLeftMs = pair.left.timestampMs;
+            scrubRightMs = pair.right.timestampMs;
+            scrubLeftRev = pair.left.thumbnailRevision;
+            scrubRightRev = pair.right.thumbnailRevision;
+            activeDifferingIndex = null;
+          }
+        }
       })
       .catch(() => { if (!controller.signal.aborted) evidenceError = true; })
       .finally(() => { if (!controller.signal.aborted) evidencePending = false; });
@@ -635,10 +699,11 @@
     <div class="compare__heading">
       <TrustBadge trust={group.trust} collapseAt={428} />
       {#if selectedGrade}
-        <span class="badge badge--learned">{selectedGrade === "NEEDS_REVIEW" ? t("relation.grade_review") : t("relation.grade_confirmed")}</span>
+        {@const gradeLabel = selectedGrade === "NEEDS_REVIEW" ? t("relation.grade_review") : t("relation.grade_confirmed")}
+        <span class="badge badge--learned" title={gradeLabel}>{gradeLabel}</span>
       {/if}
       {#if group.origin === "learned"}
-        <span class="badge badge--learned" data-testid="evidence-learned-badge"
+        <span class="badge badge--learned" data-testid="evidence-learned-badge" title={t("relation.found_by_precise_scan")}
           >{t("relation.found_by_precise_scan")}</span
         >
       {/if}
@@ -790,8 +855,30 @@
       {#if evidence?.alignment}
         <p class="evidence__alignment">{t("compare.alignment_scenes", { matched: evidence.alignment.matchedScenes, total: evidence.alignment.clipScenes })}</p>
       {/if}
+      {#if evidence}
+        <CompareTimeline
+          leftLabel={fileName(evidenceLeftMember.path)}
+          rightLabel={fileName(comparisonMember.path)}
+          leftDurationMs={evidenceLeftMember.durationMs}
+          rightDurationMs={comparisonMember.durationMs}
+          segments={evidence.segments}
+          summary={evidence.summary}
+          differingScenes={evidence.differingScenes}
+          keepReasonText={keep}
+          activeLeftMs={displayLeftSide?.timestampMs ?? evidence.left.timestampMs}
+          activeRightMs={displayRightSide?.timestampMs ?? evidence.right.timestampMs}
+          {activeDifferingIndex}
+          onjump={handleTimelineJump}
+          onselectdiffering={handleSelectDifferingScene}
+        />
+      {/if}
+      {#if activeDifferingIndex !== null}
+        <p class="evidence__diff-active" data-testid="differing-scene-active">
+          {t("compare.differing_scene_active_badge", { index: activeDifferingIndex + 1 })}
+        </p>
+      {/if}
       <div class="evidence__frames">
-        {#each [{ member: evidenceLeftMember, side: evidence?.left, name: "left" as const }, { member: comparisonMember, side: evidence?.right, name: "right" as const }] as item (item.name)}
+        {#each [{ member: evidenceLeftMember, side: displayLeftSide, name: "left" as const }, { member: comparisonMember, side: displayRightSide, name: "right" as const }] as item (item.name)}
           <figure data-testid={`comparison-frame-${item.name}`}>
             {#if evidencePending}
               <div class="evidence__placeholder" aria-hidden="true"></div>
@@ -804,9 +891,9 @@
               aria-label={t("compare.evidence_zoom_aria", { name: fileName(item.member.path) })}
               onclick={() => openLightbox(item.name)}
             >
-              {#key `${evidenceRetry}:${item.member.fileId}:${item.side?.thumbnailRevision ?? item.member.thumbnailRevision}:${item.side?.timestampMs ?? "representative"}`}
+              {#key `${evidenceRetry}:${item.member.fileId}:${item.side ? item.side.thumbnailRevision : item.member.thumbnailRevision}:${item.side?.timestampMs ?? "representative"}`}
               <Thumbnail src={item.side ? null : item.member.thumbnailUrl} fileId={item.member.fileId}
-                revision={item.side?.thumbnailRevision ?? item.member.thumbnailRevision}
+                revision={item.side ? item.side.thumbnailRevision : item.member.thumbnailRevision}
                 timestampMs={item.side?.timestampMs} {resolveThumbnailUrl} {fetchThumbnail}
                 failureText={item.side ? t("compare.evidence_image_error") : undefined}
                 onfail={() => (evidenceImageFailed = true)}
@@ -816,7 +903,7 @@
             {/if}
             <figcaption>
               <span class="evidence__filename" translate="no" title={item.member.path}>{fileName(item.member.path)}</span>
-              {#if item.side}<span class="evidence__time">{sceneTime(item.side.timestampMs)}{#if evidence?.alignment}–{sceneTime(item.name === "left" ? evidence.alignment.leftEndMs : evidence.alignment.rightEndMs)}{/if}</span>
+              {#if item.side}<span class="evidence__time">{sceneTime(item.side.timestampMs)}{#if evidence?.alignment && activeDifferingIndex === null && item.side.timestampMs === (item.name === "left" ? evidence.left.timestampMs : evidence.right.timestampMs)}–{sceneTime(item.name === "left" ? evidence.alignment.leftEndMs : evidence.alignment.rightEndMs)}{/if}</span>
               {:else if !evidencePending}<span>{t("compare.representative_image")}</span>{/if}
             </figcaption>
           </figure>
@@ -963,8 +1050,8 @@
           </div>
           <div class:diff={diffs.has("size")} class:member__spec--hidden={hideSameSpecs && !diffs.has("size")}>
             <dt>{t("compare.spec_size")}</dt>
-            <dd class="num-unit">
-              {formatBytes(member.sizeBytes)}
+            <dd>
+              <span class="num-unit">{formatBytes(member.sizeBytes)}</span>
               {#if specDiff && !specDiff.isBest && specDiff.sizeDiffText !== t("common.same")}
                 <span class="spec-delta" data-testid="diff-size">({specDiff.sizeDiffText})</span>
               {/if}
@@ -972,8 +1059,8 @@
           </div>
           <div class:diff={diffs.has("bitrate")} class:member__spec--hidden={hideSameSpecs && !diffs.has("bitrate")}>
             <dt>{t("compare.spec_bitrate")}</dt>
-            <dd class="num-unit">
-              {formatBitrate(member.bitrateBps)}
+            <dd>
+              <span class="num-unit">{formatBitrate(member.bitrateBps)}</span>
               {#if specDiff && !specDiff.isBest && specDiff.bitrateDiffText !== t("common.same")}
                 <span class="spec-delta" data-testid="diff-bitrate">({specDiff.bitrateDiffText})</span>
               {/if}
@@ -1095,8 +1182,8 @@
   </footer>
 
   {#if evidenceLeftMember && comparisonMember && !exactGroup}
-    {@const leftFrame = { member: evidenceLeftMember, side: evidence?.left, name: "left" as const }}
-    {@const rightFrame = { member: comparisonMember, side: evidence?.right, name: "right" as const }}
+    {@const leftFrame = { member: evidenceLeftMember, side: displayLeftSide, name: "left" as const }}
+    {@const rightFrame = { member: comparisonMember, side: displayRightSide, name: "right" as const }}
     {@const visibleLightboxFrames =
       lightboxView === "side-by-side"
         ? [leftFrame, rightFrame]
@@ -1162,11 +1249,11 @@
       >
         {#each visibleLightboxFrames as item (item.name)}
           <figure class="lightbox__figure" data-testid={`lightbox-frame-${item.name}`}>
-            {#key `lb:${evidenceRetry}:${item.member.fileId}:${item.side?.thumbnailRevision ?? item.member.thumbnailRevision}:${item.side?.timestampMs ?? "representative"}`}
+            {#key `lb:${evidenceRetry}:${item.member.fileId}:${item.side ? item.side.thumbnailRevision : item.member.thumbnailRevision}:${item.side?.timestampMs ?? "representative"}`}
             <Thumbnail
               src={item.side ? null : item.member.thumbnailUrl}
               fileId={item.member.fileId}
-              revision={item.side?.thumbnailRevision ?? item.member.thumbnailRevision}
+              revision={item.side ? item.side.thumbnailRevision : item.member.thumbnailRevision}
               timestampMs={item.side?.timestampMs}
               {resolveThumbnailUrl}
               {fetchThumbnail}
@@ -1183,7 +1270,7 @@
               </span>
               {#if item.side}
                 <span class="evidence__time">
-                  {sceneTime(item.side.timestampMs)}{#if evidence?.alignment}–{sceneTime(item.name === "left" ? evidence.alignment.leftEndMs : evidence.alignment.rightEndMs)}{/if}
+                  {sceneTime(item.side.timestampMs)}{#if evidence?.alignment && activeDifferingIndex === null && item.side.timestampMs === (item.name === "left" ? evidence.left.timestampMs : evidence.right.timestampMs)}–{sceneTime(item.name === "left" ? evidence.alignment.leftEndMs : evidence.alignment.rightEndMs)}{/if}
                 </span>
               {:else}
                 <span>{t("compare.representative_image")}</span>
@@ -1215,6 +1302,7 @@
   .evidence__placeholder { aspect-ratio: 16 / 9; border-radius: var(--radius-md); background: var(--color-canvas-elevated); }
   .evidence__error { color: var(--color-warning-text); }
   .evidence__alignment { margin: 4px 0 8px; color: var(--color-info-text); font-size: var(--type-caption-size); }
+  .evidence__diff-active { margin: 0 0 6px; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--color-warning-bg); border: 1px solid var(--color-warning-border); color: var(--color-warning-text); font-size: var(--type-caption-size); font-weight: var(--font-weight-strong); }
   .evidence__frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; }
   .evidence figure { margin: 0; min-width: 0; }
   .evidence__frame-btn {
@@ -1397,10 +1485,11 @@
     min-width: 0;
   }
   .compare__title {
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-size: clamp(var(--type-title-sm-size), 3cqi, var(--type-title-md-size));
     font-weight: var(--font-weight-strong);
     letter-spacing: -0.01em;
-    white-space: nowrap;
   }
   .compare__count {
     font-family: var(--font-sans);
@@ -1411,7 +1500,10 @@
   }
   .compare__head-actions {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
+    max-width: 100%;
     gap: var(--space-xxxs);
     flex-shrink: 0;
     margin-left: auto;
@@ -1454,7 +1546,7 @@
     gap: var(--space-xs);
   }
   .compare__page-range {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     font-variant-numeric: tabular-nums;
     font-size: var(--type-body-sm-size);
     color: var(--color-body);
@@ -1538,9 +1630,12 @@
     position: absolute;
     top: var(--space-xxxs);
     left: var(--space-xxxs);
+    right: var(--space-xxxs);
     display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
     gap: var(--space-xxxs);
+    max-height: calc(100% - 26px);
+    overflow: hidden;
   }
   .member__altbestflag {
     padding: 0 var(--space-xxs);
@@ -1632,6 +1727,8 @@
   }
   .member__reason {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--color-body);
     font-size: var(--type-caption-size);
     line-height: 1.45;
@@ -1711,6 +1808,8 @@
   }
   .relation__headline {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--color-ink);
     font-size: var(--type-title-sm-size);
     font-weight: var(--font-weight-display);
@@ -1719,7 +1818,9 @@
   }
   .relation__detail {
     margin: 0;
+    min-width: 0;
     max-width: 72ch;
+    overflow-wrap: anywhere;
     color: var(--color-body);
     font-size: var(--type-body-sm-size);
     line-height: 1.5;
@@ -1774,6 +1875,7 @@
     font-size: var(--type-caption-size);
     color: var(--color-warning-text);
     min-width: 0;
+    overflow-wrap: anywhere;
   }
   .member__actions {
     display: flex;
@@ -1811,6 +1913,8 @@
   }
   .compare__notice {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     color: var(--color-warning-text);
     font-size: var(--type-body-sm-size);
   }
@@ -1829,9 +1933,14 @@
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
+    min-width: 0;
     gap: var(--space-xs) var(--space-sm);
     font-size: var(--type-body-sm-size);
     font-variant-numeric: tabular-nums;
+  }
+  .compare__summary > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .compare__delete-btn {
     flex-shrink: 0;

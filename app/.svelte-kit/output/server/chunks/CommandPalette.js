@@ -2,11 +2,11 @@ import { a as ensure_array_like, f as attr, g as escape_html, i as derived, r as
 import { n as goto } from "./navigation.js";
 import { t as page } from "./state.js";
 import { n as tick } from "./index-server.js";
-import { t as ModalDialog } from "./ModalDialog.js";
-import { F as rescanDirectory, I as runCommand, w as Icon } from "./progress.js";
-import { c as updateSettings, n as BEST_COPY_MODE_OPTIONS, t as settingsStore } from "./settingsStore.svelte.js";
+import { B as runCommand, C as Icon, w as ModalDialog, z as rescanDirectory } from "./progress.js";
+import { l as updateSettings, n as BEST_COPY_MODE_OPTIONS, t as settingsStore } from "./settingsStore.svelte.js";
 import { t as progressStore } from "./progressStore.svelte.js";
-import { f as errorStore, o as t, r as formatNumber } from "./i18n.js";
+import { h as errorStore, o as t, r as formatNumber } from "./i18n.js";
+import { t as reviewBannerStore } from "./reviewBannerStore.js";
 // src/lib/components/CommandPalette.svelte
 function CommandPalette($$renderer, $$props) {
 	$$renderer.component(($$renderer) => {
@@ -47,7 +47,9 @@ function CommandPalette($$renderer, $$props) {
 				await goto("/");
 				await /* @__PURE__ */ tick();
 			}
-			if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("dupesift:open-policy-cleanup"));
+			if (typeof window !== "undefined") {
+				if (window.dispatchEvent(new CustomEvent("dupesift:open-policy-cleanup", { cancelable: true }))) reviewBannerStore.requestPolicyCleanup();
+			}
 		}
 		async function runSwitchPolicy(mode) {
 			const prev = settingsStore.current;
@@ -248,7 +250,7 @@ function CommandPalette($$renderer, $$props) {
 								const isActive = entry.flatIndex === activeIndex;
 								$$renderer.push(`<button type="button" role="option"${attr("id", optionDomId(entry.item.id))}${attr_class("cmd-palette__item svelte-wh9uu8", void 0, { "cmd-palette__item--active": isActive })}${attr("aria-selected", isActive)} tabindex="-1"${attr("data-testid", `cmd-item-${entry.item.id}`)}><span class="cmd-palette__item-icon svelte-wh9uu8" aria-hidden="true">`);
 								Icon($$renderer, { name: entry.item.icon });
-								$$renderer.push(`<!----></span> <span class="cmd-palette__item-label svelte-wh9uu8">${escape_html(entry.item.label)}</span> `);
+								$$renderer.push(`<!----></span> <span class="cmd-palette__item-label svelte-wh9uu8"${attr("title", entry.item.label)}>${escape_html(entry.item.label)}</span> `);
 								if (entry.item.badge) $$renderer.push(`<!--[0--><span class="cmd-palette__item-badge svelte-wh9uu8">${escape_html(entry.item.badge)}</span>`);
 								else $$renderer.push("<!--[-1-->");
 								$$renderer.push(`<!--]--></button>`);

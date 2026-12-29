@@ -67,19 +67,27 @@ const VALID_JOIN: &str = "FROM review_decisions r \
      JOIN files fa ON fa.id = r.file_a AND fa.deleted_at IS NULL \
          AND fa.size_bytes = r.a_size_bytes AND fa.mtime_ns = r.a_mtime_ns \
      JOIN files fb ON fb.id = r.file_b AND fb.deleted_at IS NULL \
-         AND fb.size_bytes = r.b_size_bytes AND fb.mtime_ns = r.b_mtime_ns";
+         AND fb.size_bytes = r.b_size_bytes AND fb.mtime_ns = r.b_mtime_ns \
+         AND r.recheck_since IS NULL";
 
-fn pairs(file_ids: &[FileId]) -> Vec<(FileId, FileId)> {
-    let mut ids: Vec<FileId> = file_ids.to_vec();
+fn id_list(file_ids: &[FileId]) -> Result<Option<(Vec<i64>, String)>> {
+    let mut ids: Vec<i64> = file_ids.iter().map(|id| id.0).collect();
     ids.sort_unstable();
     ids.dedup();
-    let mut out = Vec::new();
-    for (i, &a) in ids.iter().enumerate() {
-        for &b in &ids[i + 1..] {
-            out.push((a, b));
-        }
+    if ids.len() < 2 {
+        return Ok(None);
     }
-    out
+    if ids.len() > crate::SQLITE_IN_BATCH {
+        return Err(Error::Unsupported(format!(
+            "review decisions take at most {} files",
+            crate::SQLITE_IN_BATCH
+        )));
+    }
+    let list = (1..=ids.len())
+        .map(|n| format!("?{n}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    Ok(Some((ids, list)))
 }
 
 impl<'a> ReviewDecisionsRepo<'a> {
@@ -94,68 +102,68 @@ impl<'a> ReviewDecisionsRepo<'a> {
         decision: ReviewDecision,
         decided_at: i64,
     ) -> Result<usize> {
-        let mut stmt = self
+        let Some((ids, list)) = id_list(file_ids)? else {
+            return Ok(0);
+        };
+        let n = ids.len();
+        let mut args: Vec<rusqlite::types::Value> = ids.iter().map(|&id| id.into()).collect();
+        args.push(decision.as_str().to_owned().into());
+        args.push(decided_at.into());
+        let written = self
             .conn
-            .prepare_cached(
-                "INSERT INTO review_decisions \
-                    (file_a, file_b, decision, a_size_bytes, a_mtime_ns, b_size_bytes, b_mtime_ns, decided_at) \
-                 SELECT fa.id, fb.id, ?3, fa.size_bytes, fa.mtime_ns, fb.size_bytes, fb.mtime_ns, ?4 \
-                 FROM files fa, files fb WHERE fa.id = ?1 AND fb.id = ?2 \
-                 ON CONFLICT(file_a, file_b) DO UPDATE SET \
-                    decision = excluded.decision, \
-                    a_size_bytes = excluded.a_size_bytes, a_mtime_ns = excluded.a_mtime_ns, \
-                    b_size_bytes = excluded.b_size_bytes, b_mtime_ns = excluded.b_mtime_ns, \
-                    decided_at = excluded.decided_at",
+            .execute(
+                &format!(
+                    "INSERT INTO review_decisions \
+                        (file_a, file_b, decision, a_size_bytes, a_mtime_ns, b_size_bytes, b_mtime_ns, decided_at) \
+                     SELECT fa.id, fb.id, ?{d}, fa.size_bytes, fa.mtime_ns, fb.size_bytes, fb.mtime_ns, ?{t} \
+                     FROM files fa JOIN files fb ON fa.id < fb.id \
+                     WHERE fa.id IN ({list}) AND fb.id IN ({list}) \
+                     ON CONFLICT(file_a, file_b) DO UPDATE SET \
+                        decision = excluded.decision, \
+                        a_size_bytes = excluded.a_size_bytes, a_mtime_ns = excluded.a_mtime_ns, \
+                        b_size_bytes = excluded.b_size_bytes, b_mtime_ns = excluded.b_mtime_ns, \
+                        decided_at = excluded.decided_at, recheck_since = NULL, \
+                        a_prior_tier1 = NULL, a_prior_format = NULL, \
+                        b_prior_tier1 = NULL, b_prior_format = NULL",
+                    d = n + 1,
+                    t = n + 2,
+                ),
+                rusqlite::params_from_iter(&args),
             )
             .map_err(map_err)?;
-        let mut written = 0;
-        for (a, b) in pairs(file_ids) {
-            written += stmt
-                .execute(params![a.0, b.0, decision.as_str(), decided_at])
-                .map_err(map_err)?;
-            self.invalidate_staging_for_pair(a, b)?;
-        }
+        self.invalidate_staging_among(&ids, &list)?;
         Ok(written)
     }
 
     pub fn clear_for_files(&self, file_ids: &[FileId]) -> Result<usize> {
-        let mut stmt = self
+        let Some((ids, list)) = id_list(file_ids)? else {
+            return Ok(0);
+        };
+        let removed = self
             .conn
-            .prepare_cached("DELETE FROM review_decisions WHERE file_a = ?1 AND file_b = ?2")
+            .execute(
+                &format!(
+                    "DELETE FROM review_decisions WHERE file_a IN ({list}) AND file_b IN ({list})"
+                ),
+                rusqlite::params_from_iter(&ids),
+            )
             .map_err(map_err)?;
-        let mut removed = 0;
-        for (a, b) in pairs(file_ids) {
-            removed += stmt.execute(params![a.0, b.0]).map_err(map_err)?;
-            self.invalidate_staging_for_pair(a, b)?;
-        }
+        self.invalidate_staging_among(&ids, &list)?;
         Ok(removed)
     }
 
-    fn invalidate_staging_for_pair(&self, a: FileId, b: FileId) -> Result<()> {
-        let stmt_res = self
-            .conn
-            .prepare_cached(
-                "UPDATE staging_review_decisions \
-                 SET status = 'invalidated' \
-                 WHERE status = 'pending' \
-                   AND EXISTS ( \
-                       SELECT 1 FROM files fa, files fb \
-                       WHERE fa.id = ?1 AND fb.id = ?2 \
-                         AND ((staging_review_decisions.path_a = fa.path_key AND staging_review_decisions.path_b = fb.path_key) \
-                           OR (staging_review_decisions.path_a = fb.path_key AND staging_review_decisions.path_b = fa.path_key)) \
-                   )",
-            );
-        match stmt_res {
-            Ok(mut s) => {
-                s.execute(params![a.0, b.0]).map_err(map_err)?;
-            }
-            Err(e) => {
-                let msg = e.to_string();
-                if !msg.contains("no such table") {
-                    return Err(map_err(e));
-                }
-            }
-        }
+    fn invalidate_staging_among(&self, ids: &[i64], list: &str) -> Result<()> {
+        self.conn
+            .execute(
+                &format!(
+                    "UPDATE staging_review_decisions SET status = 'invalidated' \
+                     WHERE status = 'pending' \
+                       AND path_a IN (SELECT path_key FROM files WHERE id IN ({list})) \
+                       AND path_b IN (SELECT path_key FROM files WHERE id IN ({list}))"
+                ),
+                rusqlite::params_from_iter(ids),
+            )
+            .map_err(map_err)?;
         Ok(())
     }
 
@@ -508,22 +516,9 @@ impl<'a> ReviewDecisionsRepo<'a> {
     }
 
     pub fn list_valid_among(&self, file_ids: &[FileId]) -> Result<Vec<ReviewPair>> {
-        let mut ids: Vec<i64> = file_ids.iter().map(|id| id.0).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        if ids.len() < 2 {
+        let Some((ids, list)) = id_list(file_ids)? else {
             return Ok(Vec::new());
-        }
-        if ids.len() > crate::SQLITE_IN_BATCH {
-            return Err(Error::Unsupported(format!(
-                "review pair lookup takes at most {} files",
-                crate::SQLITE_IN_BATCH
-            )));
-        }
-        let list = (1..=ids.len())
-            .map(|n| format!("?{n}"))
-            .collect::<Vec<_>>()
-            .join(",");
+        };
         let mut stmt = self
             .conn
             .prepare(&format!(

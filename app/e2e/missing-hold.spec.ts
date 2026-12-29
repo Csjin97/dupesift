@@ -119,6 +119,10 @@ test.describe("Missing Hold Dialog and Notice", () => {
         });
         return;
       }
+      if (command === "count_redownloads") {
+        await route.fulfill({ json: 0 });
+        return;
+      }
       await route.fulfill({ json: [] });
     });
 

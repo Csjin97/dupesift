@@ -233,6 +233,13 @@ describe("MissingHoldsDialog", () => {
 
     await fireEvent.click(screen.getByTestId("missing-hold-keep"));
 
+    const keepBtn = screen.getByTestId("missing-hold-keep");
+    const confirmRemovedBtn = screen.getByTestId("missing-hold-confirm-removed");
+    expect(keepBtn).toHaveAttribute("aria-busy", "true");
+    expect(confirmRemovedBtn).toHaveAttribute("aria-busy", "false");
+    expect(keepBtn).toBeDisabled();
+    expect(confirmRemovedBtn).toBeDisabled();
+
     const closeBtn = screen.getByRole("button", { name: "닫기" });
     expect(closeBtn).toBeDisabled();
     await fireEvent.keyDown(document.body, { key: "Escape" });

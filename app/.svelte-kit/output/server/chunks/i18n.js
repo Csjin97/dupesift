@@ -43,6 +43,9 @@ var ko = {
 	"gates.protocol_mismatch_p2": "앱은",
 	"gates.protocol_mismatch_p3": "을 사용하고 있습니다. 서로 다른 버전끼리는 데이터가 잘못 해석될 수 있어 모든 요청을 차단했습니다.",
 	"gates.protocol_mismatch_hint": "앱과 데몬을 같은 버전으로 업데이트한 뒤 데몬을 재시작하면 자동으로 다시 연결됩니다.",
+	"gates.foreign_product_title": "다른 프로그램이 응답하고 있습니다",
+	"gates.foreign_product_body": "이 포트에서 dupesift 대신 다른 프로그램({product})이 응답했습니다. 데이터 손상을 막기 위해 모든 요청을 차단했습니다.",
+	"gates.foreign_product_hint": "다른 프로그램을 종료하거나 dupesift 데몬 포트를 변경한 뒤 다시 연결해 주세요.",
 	"screen_lock.wrong_password": "비밀번호가 틀렸습니다",
 	"screen_lock.locked_title": "화면이 잠겨 있습니다",
 	"screen_lock.password_placeholder": "비밀번호",
@@ -78,6 +81,8 @@ var ko = {
 	"bootstrap.recovery_has_record": "검증 가능한 중단 기록이 있습니다. 데이터와 보존본을 다시 확인한 뒤 이전 작업을 이어갑니다. 적용이 끝난 경우에는 완료 기록만 발행합니다.",
 	"bootstrap.retry_btn": "기존 작업 재시도",
 	"bootstrap.recovery_no_record": "안전한 자동 재시도를 확인하지 못했습니다. 서버를 종료하고 원본과 보존본을 유지한 채 복구를 확인해 주세요.",
+	"bootstrap.recovery_open_backups": "백업에서 복원…",
+	"bootstrap.recovery_hide_backups": "백업 목록 닫기",
 	"bootstrap.checking_title": "라이브러리 확인 중",
 	"bootstrap.checking_desc": "서버와 데이터 상태를 확인하고 있습니다.",
 	"bootstrap.shutdown_btn": "서버 종료",
@@ -196,6 +201,16 @@ var ko = {
 	"server_errors.db_location.invalid": "이 위치는 쓸 수 없습니다: {reason}",
 	"server_errors.db_location.env_override": "DUPESIFT_DB가 위치를 정합니다. 환경변수를 바꿔 주세요.",
 	"server_errors.db_location.save_failed": "위치를 저장하지 못했습니다: {error}",
+	"server_errors.restore.backup_not_found": "선택한 백업 파일을 찾을 수 없습니다. 목록을 새로 고친 뒤 다시 확인해 주세요.",
+	"server_errors.restore.backup_unreadable": "백업 파일이 손상되었거나 이 버전에서 읽을 수 없는 형식입니다.",
+	"server_errors.restore.backup_changed": "복원을 예약한 뒤 백업 파일이 바뀌어 복원을 적용하지 않았습니다.",
+	"server_errors.restore.pending_deletes": "완료되지 않은 삭제 작업이 {count}건 남아 있어 지금은 복원할 수 없습니다. 삭제 복구가 끝난 뒤 다시 시도해 주세요.",
+	"server_errors.restore.undoable_deletes": "백업 이후 실행 취소할 수 있는 삭제 {count}건이 있습니다. 실행 취소 불가 안내에 동의한 뒤 다시 시도해 주세요.",
+	"server_errors.restore.update_running": "라이브러리 업데이트가 진행 중입니다. 업데이트가 끝난 뒤 복원해 주세요.",
+	"server_errors.restore.failed": "백업 복원에 실패해 현재 라이브러리를 그대로 유지했습니다.",
+	"server_errors.restore.no_database": "라이브러리 데이터베이스 위치가 아직 정해지지 않았습니다.",
+	"server_errors.restore.io_failed": "백업 처리 중 입출력 오류가 발생했습니다: {error}",
+	"server_errors.restore.interrupted": "이전 백업 복원이 중간에 멈췄습니다. 백업 목록이나 저장소를 확인한 뒤 복구해 주세요.",
 	"server_errors.review_needs_files": "리뷰 판단은 2~{max}개의 파일이 필요합니다.",
 	"server_errors.review_files_inactive": "삭제되거나 옮겨진 파일이 있어 판단을 저장하지 않았습니다. 목록을 새로 고쳐 주세요.",
 	"server_errors.review_pairs_updated": "{pairs}개 쌍의 판단을 반영했습니다.",
@@ -364,7 +379,6 @@ var ko = {
 	"bulk_dialog.plan_changed_reconfirm": "대화상자가 열린 동안 목록이 바뀌어 삭제 대상을 최신 상태로 갱신했습니다. 변경된 내용을 확인한 뒤 다시 눌러 주세요.",
 	"bulk_dialog.policy_label": "보존 정책 (미리보기)",
 	"bulk_dialog.policy_custom_hint": "기본 설정({defaultLabel})과 다른 정책으로 이번 일괄 정리를 미리 보고 있습니다.",
-	"bulk_dialog.policy_recomputing": "정책 기준으로 대상 다시 계산 중…",
 	"bulk_dialog.queue_exclude_btn": "제외",
 	"bulk_dialog.queue_include_btn": "포함",
 	"bulk_dialog.queue_excluded_badge": "제외됨",
@@ -470,6 +484,51 @@ var ko = {
 	"compare.evidence_loading": "일치 장면 확인 중…",
 	"compare.evidence_none": "일치 장면 근거 없음",
 	"compare.evidence_error": "일치 장면을 불러오지 못했습니다.",
+	"compare.evidence_summary_aria": "판정 근거 요약",
+	"compare.evidence_picture_label": "화면 일치",
+	"compare.evidence_picture_phash": "pHash · {matched}/{total}장면",
+	"compare.evidence_picture_learned": "심층 분석 · {matched}/{total}장면",
+	"compare.evidence_picture_both": "pHash + 심층 분석 · {matched}/{total}장면",
+	"compare.evidence_audio_label": "오디오 일치",
+	"compare.evidence_audio_confirmed": "일치 ({percent}%)",
+	"compare.evidence_audio_confirmed_plain": "일치",
+	"compare.evidence_audio_mismatch": "불일치 ({percent}%)",
+	"compare.evidence_audio_mismatch_plain": "불일치",
+	"compare.evidence_audio_unavailable": "오디오 없음 · 비교 불가",
+	"compare.evidence_continuity_label": "연속 시간 정렬",
+	"compare.evidence_continuity_continuous": "연속 일치",
+	"compare.evidence_continuity_fragmented": "분할 · 단절 ({count}개 구간)",
+	"compare.evidence_continuity_none": "정렬 정보 없음",
+	"compare.evidence_static_label": "고정 배경 주의",
+	"compare.evidence_static_caution": "주의 · 다른 장면 우선 확인",
+	"compare.evidence_static_normal": "정상 (동적 변화 확인)",
+	"compare.evidence_keep_label": "보관 추천 사유",
+	"compare.evidence_keep_none": "수동 선택 필요",
+	"compare.static_caution_title": "고정 배경 주의 — 서로 다른 장면을 먼저 확인하세요",
+	"compare.static_caution_desc": "고정 카메라·정적 배경 비중이 높아 서로 다른 영상이 비슷하게 보일 수 있습니다. 일치 장면보다 아래 차이 장면부터 대조하세요.",
+	"compare.differing_scenes_heading": "서로 다른 장면 먼저 보기",
+	"compare.differing_scene_btn": "차이 장면 #{index}",
+	"compare.differing_scene_active_badge": "차이 장면 #{index} 표시 중",
+	"compare.timeline_heading": "A·B 시간축 일치 구간",
+	"compare.timeline_legend_matched": "일치 구간",
+	"compare.timeline_legend_unmatched": "비일치 구간",
+	"compare.timeline_legend_differing": "차이 장면",
+	"compare.timeline_track_a": "파일 A",
+	"compare.timeline_track_b": "파일 B",
+	"compare.timeline_track_coverage": "일치 {matched}% · 비일치 {unmatched}%",
+	"compare.timeline_segments_aria": "일치 구간 바로가기",
+	"compare.timeline_segment_label": "구간 {index}",
+	"compare.timeline_segment_meta": "길이 {length} · A {leftPct}% / B {rightPct}%",
+	"compare.timeline_unmatched_title": "비일치 구간 · {start}–{end} ({length})",
+	"compare.timeline_matched_title": "구간 {index} · {start}–{end} ({length}, {percent}%)",
+	"compare.scrub_aria": "동기 프레임 탐색",
+	"compare.scrub_slider_aria": "파일 A 기준 동기 프레임 위치 탐색",
+	"compare.scrub_prev_step": "-5초",
+	"compare.scrub_seg_start": "구간 시작",
+	"compare.scrub_seg_mid": "구간 중간",
+	"compare.scrub_seg_end": "구간 끝",
+	"compare.scrub_next_step": "+5초",
+	"compare.scrub_hint": "구간 이동·슬라이더로 A·B 프레임을 동기 비교합니다.",
 	"compare.representative_image": "대표 이미지",
 	"compare.decide_aria": "이 묶음 판단",
 	"compare.focus_aria": "{name} 기준으로 겹침 구간 보기",
@@ -541,7 +600,6 @@ var ko = {
 	"review.search_placeholder": "파일명·경로 또는 그룹 #ID 검색…",
 	"review.search_aria": "현재 탭 전체에서 파일명, 경로 또는 그룹 번호 검색",
 	"review.shortcuts": "키보드 단축키",
-	"review.shortcut_help": "J / K 다음·이전 그룹 (목록에서는 ↓ / ↑), Ctrl+K 명령 팔레트, X / Space 선택 전환, Esc 메뉴·비교 닫기, Delete / Backspace 삭제 창 열기, 1 둘 다 보관, 2 중복 아님, 3 보류, ? 도움말",
 	"review.shortcut_cat_nav": "탐색 · 검색",
 	"review.shortcut_cat_select": "선택 · 정리",
 	"review.shortcut_cat_decide": "검토 판단",
@@ -566,6 +624,9 @@ var ko = {
 	"options.remove_folder": "목록에서 제거",
 	"options.remove_folder_title": "등록 폴더를 목록에서 제거할까요?",
 	"options.remove_folder_detail": "{path} 폴더의 파일은 지워지지 않습니다. 다시 추가하면 재검사합니다.",
+	"options.relocate_folder_btn": "위치 변경",
+	"options.relocate_applied_notice": "폴더 위치를 변경했습니다. 파일 {count}개의 판단·그룹을 옮기고 새 위치 검사를 시작했습니다.",
+	"options.relocate_saved_pill": "폴더 위치 변경됨 (파일 {count}개)",
 	"screen_lock.forgot": "비밀번호를 잊었나요?",
 	"screen_lock.recover": "브라우저 설정에서 이 주소의 사이트 데이터를 삭제한 뒤 새로고침하세요. 화면 잠금과 이 브라우저의 환경설정이 초기화되며 연결 토큰이 다시 필요할 수 있습니다. 서버의 파일과 검토 기록은 유지됩니다.",
 	"redownloads.undo_keep": "유지 되돌리기",
@@ -596,6 +657,7 @@ var ko = {
 	"review.bulk_unreviewed": "미검토 복귀",
 	"review.bulk_open_dialog": "선택 항목 일괄 정리…",
 	"review.bulk_skipped_note": "{count}개 그룹은 건너뜀",
+	"review.bulk_cleanup_progress": "일괄 정리 진행 중: 그룹 {done}/{total}개 처리함 ({files}개 파일 정리, 회수 {reclaimed})",
 	"review.bulk_cleanup_summary": "{clusters}개 그룹에서 {files}개 파일을 정리했습니다 (회수 {reclaimed})",
 	"review.delete_failed_prefix": "삭제 실패",
 	"review.delete_all_failed": "모든 삭제 작업이 거부되었거나 실패했습니다.",
@@ -698,10 +760,8 @@ var ko = {
 	"dashboard.folders_title": "감시 폴더 ({count})",
 	"dashboard.folders_title_empty": "감시 폴더",
 	"dashboard.folders_add": "+ 폴더 추가",
-	"dashboard.folders_adding": "선택 중…",
 	"dashboard.folders_empty": "등록된 폴더가 없습니다. 폴더를 추가하면 자동으로 중복 분석을 시작합니다.",
 	"dashboard.folders_rescan": "재스캔",
-	"dashboard.folders_requesting": "요청 중…",
 	"dashboard.folder_added_msg": "폴더가 등록되었습니다: {path}",
 	"dashboard.folder_rescan_msg": "재스캔 요청이 접수되었습니다: {path}",
 	"dashboard.panel_throughput": "처리량",
@@ -772,7 +832,6 @@ var ko = {
 	"options.perf_hwaccel_device_hint": "GPU가 여러 개일 때 디코드에 쓸 장치를 고릅니다. 장치마다 디코드 결과가 조금 달라 지문이 바뀔 수 있고, 이미 분석한 파일은 자동으로 다시 분석하지 않습니다. 환경 변수 DUPESIFT_HWACCEL_DEVICE가 있으면 그 값이 우선합니다.",
 	"options.perf_hwaccel_device_auto": "자동 (기본 장치)",
 	"options.perf_hwaccel_device_unavailable": "{label} — 사용 불가: {reason}",
-	"options.best_copy_policy_label": "보존 정책",
 	"options.folder_match_scope": "중복 그룹 표시 범위",
 	"options.folder_match_all": "모든 그룹",
 	"options.folder_match_across_only": "서로 다른 등록 폴더 사이 그룹만",
@@ -957,6 +1016,84 @@ var ko = {
 	"missing_holds.action_keep_hint": "드라이브 재연결을 기다리며 DB 기록을 유지합니다.",
 	"missing_holds.empty": "확인이 필요한 빈 폴더가 없습니다.",
 	"missing_holds.loading": "목록을 불러오는 중…",
+	"relocate.dialog_title": "폴더 위치 변경",
+	"relocate.dialog_desc": "드라이브 문자나 마운트 경로가 바뀐 폴더의 새 위치를 지정하면 기존 파일의 검토 판단·그룹·지문을 유지합니다.",
+	"relocate.old_path_label": "기존 폴더",
+	"relocate.new_path_label": "새 폴더 경로",
+	"relocate.new_path_placeholder": "새 폴더의 절대 경로를 입력하거나 찾아보기로 선택",
+	"relocate.check_btn": "확인",
+	"relocate.apply_btn": "적용",
+	"relocate.preview_summary": "파일 {count}개의 판단·그룹을 새 위치로 옮깁니다",
+	"relocate.preview_staging": "보류 중인 경로 기준 판단 {count}건도 함께 갱신합니다.",
+	"relocate.request_failed": "위치 변경 요청을 처리하지 못했습니다. 서버 연결을 확인한 뒤 다시 시도해 주세요.",
+	"relocate_refusal.not_registered": "등록되지 않은 폴더입니다. 설정을 새로 고친 뒤 다시 확인해 주세요.",
+	"relocate_refusal.not_absolute": "절대 경로를 입력해 주세요. 상대 경로는 사용할 수 없습니다.",
+	"relocate_refusal.source_online": "기존 폴더에 아직 접근할 수 있습니다. 기존 위치가 남아 있으면 이동이 아니라 사본으로 보므로 위치를 변경할 수 없습니다.",
+	"relocate_refusal.target_unreadable": "새 폴더를 읽을 수 없습니다. 폴더가 존재하고 읽기 권한이 있는지 확인해 주세요.",
+	"relocate_refusal.overlaps_registered": "새 폴더가 이미 등록된 다른 폴더와 같거나 겹칩니다. 겹치지 않는 경로를 선택해 주세요.",
+	"relocate_refusal.overlapping": "기존 폴더와 새 폴더가 같거나 서로 포함 관계입니다. 다른 위치를 선택해 주세요.",
+	"relocate_refusal.target_in_use": "새 폴더 아래 파일이 이미 라이브러리에 등록되어 있습니다. 기존 기록과 충돌해 위치를 옮길 수 없습니다.",
+	"relocate_refusal.task_running": "기존 폴더에서 분석 작업이 진행 중입니다. 작업이 끝나거나 멈춘 뒤 잠시 후 다시 시도해 주세요.",
+	"relocate_refusal.delete_pending": "기존 폴더에서 완료되지 않은 파일 정리 작업이 있습니다. 정리가 끝난 뒤 다시 시도해 주세요.",
+	"relocate_refusal.staging_conflict": "새 경로에 이미 저장된 검토 판단과 충돌합니다. 기존 판단을 정리한 뒤 다시 시도해 주세요.",
+	"relocate_refusal.unknown": "폴더 위치를 변경할 수 없습니다. 폴더 상태와 진행 중인 작업을 확인한 뒤 다시 시도해 주세요.",
+	"relocate.suggest_title": "폴더 위치 변경 제안",
+	"relocate.suggest_question": "{old} 폴더가 {new}(으)로 이동했나요?",
+	"relocate.suggest_evidence": "표본 {sampled}개 중 {matched}개 파일이 같은 상대 경로·크기·수정 시각으로 확인되었습니다. 위치 변경을 선택하면 기존 검토 판단·그룹·지문을 유지합니다.",
+	"relocate.suggest_yes_btn": "예, 위치 변경",
+	"relocate.suggest_no_btn": "아니요, 새 폴더로 추가",
+	"backups.section_title": "라이브러리 백업 및 복원",
+	"backups.section_desc": "삭제·업데이트·재구축·복원 시 생성된 라이브러리 백업 목록입니다. 복원을 예약하면 다음 시작 때 적용되며, 현재 라이브러리는 백업 폴더에 따로 보관됩니다.",
+	"backups.refresh_btn": "새로 고침",
+	"backups.loading": "백업 목록을 불러오는 중…",
+	"backups.empty": "저장된 백업이 없습니다. 삭제·업데이트·복원 시 자동으로 백업이 생성됩니다.",
+	"backups.load_failed": "백업 목록을 불러오지 못했습니다.",
+	"backups.retry_btn": "다시 시도",
+	"backups.kind_after_delete": "삭제 후 자동 백업",
+	"backups.kind_before_update": "업데이트 전 백업",
+	"backups.kind_before_rebuild": "재구축 전 백업",
+	"backups.kind_before_restore": "복원 전 백업",
+	"backups.schema_version": "v{version}",
+	"backups.not_restorable": "복원 불가",
+	"backups.pending_badge": "복원 예약됨",
+	"backups.preview_restore_btn": "미리보기 및 복원…",
+	"backups.pending_title": "다음 시작 때 복원이 적용됩니다",
+	"backups.pending_desc": "dupesift를 다시 시작하면 아래 백업으로 되돌립니다. 시작 전까지 취소할 수 있습니다.",
+	"backups.pending_requested_at": "예약 시각",
+	"backups.cancel_restore_btn": "복원 예약 취소",
+	"backups.cancel_done": "예약된 복원을 취소했습니다.",
+	"backups.cancel_not_pending": "취소할 복원 예약이 없습니다.",
+	"backups.cancel_failed": "복원 예약을 취소하지 못했습니다.",
+	"backups.last_title": "최근 복원 결과",
+	"backups.last_ok": "복원 완료",
+	"backups.last_failed": "복원 실패",
+	"backups.last_finished_at": "완료 시각",
+	"backups.last_before_restore": "교체 전 라이브러리는 {name}에 보관되었습니다. 필요하면 이 백업으로 되돌릴 수 있습니다.",
+	"backups.preview_title": "백업 복원 미리보기",
+	"backups.preview_desc": "이 백업으로 되돌릴 때 바뀌는 라이브러리 구성을 확인하세요. 실제 영상 파일은 변경되지 않습니다.",
+	"backups.preview_loading": "백업 내용을 확인하는 중…",
+	"backups.preview_col_metric": "항목",
+	"backups.preview_col_backup": "백업",
+	"backups.preview_col_current": "현재",
+	"backups.preview_metric_files": "등록 파일",
+	"backups.preview_metric_decisions": "검토 판단",
+	"backups.preview_metric_folders": "등록 폴더",
+	"backups.preview_metric_schema": "스키마 버전",
+	"backups.preview_current_unreadable": "현재 DB를 읽을 수 없음",
+	"backups.preview_folders_added": "복원 시 추가되는 폴더",
+	"backups.preview_folders_removed": "복원 시 제외되는 폴더",
+	"backups.preview_folders_unchanged": "등록 폴더 구성에 변경이 없습니다.",
+	"backups.preview_needs_update": "이 백업은 이전 버전 형식입니다. 다시 시작한 뒤 일반 라이브러리 업데이트 확인 화면이 나타납니다.",
+	"backups.preview_undoable_ack": "복원하면 최근 삭제 {count}건은 dupesift에서 실행 취소할 수 없게 됩니다(파일은 휴지통에 그대로 남습니다). 이를 이해하고 계속합니다.",
+	"backups.preview_apply_btn": "복원 예약",
+	"backups.preview_restart_title": "복원을 예약했습니다",
+	"backups.preview_restart_notice": "dupesift를 다시 시작하면 {name} 백업으로 복원합니다.",
+	"backups.preview_restart_reversible": "현재 라이브러리는 백업 폴더(before-restore-…)로 옮겨 보관되므로 필요하면 같은 방법으로 되돌릴 수 있습니다.",
+	"backups.saved_pill": "복원 예약됨 · 다음 시작 때 적용",
+	"backups.refusal_pending_deletes_generic": "완료되지 않은 삭제 작업이 남아 있어 복원할 수 없습니다. 삭제 복구가 끝난 뒤 다시 시도해 주세요.",
+	"backups.refusal_undoable_deletes_generic": "백업 이후 실행 취소할 수 있는 삭제가 남아 있어 복원이 거부되었습니다.",
+	"backups.refusal_unknown": "지금은 이 백업을 복원할 수 없습니다. 상태를 확인한 뒤 다시 시도해 주세요.",
+	"backups.request_failed": "백업 복원 요청을 처리하지 못했습니다. 서버 연결을 확인한 뒤 다시 시도해 주세요.",
 	"error.ipc_validation": "IPC 응답 검증 오류: 필드 '{field}' 형식이 올바르지 않습니다.",
 	"error.path_redacted": "[경로]",
 	"settings.throttle_full_label": "최대 성능 (Full)",
@@ -1278,6 +1415,139 @@ var DB_PATH_SOURCES = [
 	"saved",
 	"default"
 ];
+var WIRE_BACKUP_KINDS = [
+	"after_delete",
+	"before_update",
+	"before_rebuild",
+	"before_restore"
+];
+var WIRE_RESTORE_REFUSAL_CODES = [
+	"restore.backup_not_found",
+	"restore.backup_unreadable",
+	"restore.backup_changed",
+	"restore.pending_deletes",
+	"restore.undoable_deletes",
+	"restore.update_running"
+];
+var WIRE_RESTORE_OUTCOME_CODES = [...WIRE_RESTORE_REFUSAL_CODES, "restore.failed"];
+function validateLibrarySummary(cmd, field, raw) {
+	const o = expectObject(cmd, field, raw);
+	return {
+		schema_version: expectNonNegativeSafeInt(cmd, `${field}.schema_version`, o.schema_version),
+		files: expectNonNegativeSafeInt(cmd, `${field}.files`, o.files),
+		decisions: expectNonNegativeSafeInt(cmd, `${field}.decisions`, o.decisions),
+		folders: expectStringArray(cmd, `${field}.folders`, o.folders)
+	};
+}
+function validateBackupList(cmd, raw) {
+	const o = expectObject(cmd, "(root)", raw);
+	const backups = expectArray(cmd, "backups", o.backups).map((item, i) => {
+		const e = expectObject(cmd, `backups[${i}]`, item);
+		const name = expectString(cmd, `backups[${i}].name`, e.name);
+		if (name.length === 0) throw new IpcValidationError(cmd, `backups[${i}].name`, e.name);
+		return {
+			name,
+			kind: expectOneOf(cmd, `backups[${i}].kind`, e.kind, WIRE_BACKUP_KINDS),
+			created_at: expectNonNegativeSafeInt(cmd, `backups[${i}].created_at`, e.created_at),
+			size_bytes: expectNonNegativeSafeInt(cmd, `backups[${i}].size_bytes`, e.size_bytes),
+			schema_version: e.schema_version === null ? null : expectNonNegativeSafeInt(cmd, `backups[${i}].schema_version`, e.schema_version),
+			restorable: expectBoolean(cmd, `backups[${i}].restorable`, e.restorable)
+		};
+	});
+	let pending_restore;
+	if (o.pending_restore === null) pending_restore = null;
+	else {
+		const p = expectObject(cmd, "pending_restore", o.pending_restore);
+		const name = expectString(cmd, "pending_restore.name", p.name);
+		if (name.length === 0) throw new IpcValidationError(cmd, "pending_restore.name", p.name);
+		pending_restore = {
+			name,
+			requested_at: expectNonNegativeSafeInt(cmd, "pending_restore.requested_at", p.requested_at)
+		};
+	}
+	let last_restore;
+	if (o.last_restore === null) last_restore = null;
+	else {
+		const l = expectObject(cmd, "last_restore", o.last_restore);
+		const code = l.code === void 0 || l.code === null ? null : expectOneOf(cmd, "last_restore.code", l.code, WIRE_RESTORE_OUTCOME_CODES);
+		const reason = l.reason === void 0 ? null : expectStringOrNull(cmd, "last_restore.reason", l.reason);
+		const before_restore = l.before_restore === void 0 ? null : expectStringOrNull(cmd, "last_restore.before_restore", l.before_restore);
+		last_restore = {
+			name: expectString(cmd, "last_restore.name", l.name),
+			ok: expectBoolean(cmd, "last_restore.ok", l.ok),
+			code,
+			reason,
+			finished_at: expectNonNegativeSafeInt(cmd, "last_restore.finished_at", l.finished_at),
+			before_restore
+		};
+	}
+	return {
+		backups,
+		pending_restore,
+		last_restore
+	};
+}
+function validateRestorePreview(cmd, raw) {
+	const o = expectObject(cmd, "(root)", raw);
+	const name = expectString(cmd, "name", o.name);
+	if (name.length === 0) throw new IpcValidationError(cmd, "name", o.name);
+	let refusal;
+	if (o.refusal === null) refusal = null;
+	else {
+		const r = expectObject(cmd, "refusal", o.refusal);
+		refusal = {
+			code: expectOneOf(cmd, "refusal.code", r.code, WIRE_RESTORE_REFUSAL_CODES),
+			params: parseParamMap(cmd, "refusal.params", r.params)
+		};
+	}
+	return {
+		name,
+		backup: validateLibrarySummary(cmd, "backup", o.backup),
+		current: o.current === null ? null : validateLibrarySummary(cmd, "current", o.current),
+		folders_added: expectStringArray(cmd, "folders_added", o.folders_added),
+		folders_removed: expectStringArray(cmd, "folders_removed", o.folders_removed),
+		needs_update: expectBoolean(cmd, "needs_update", o.needs_update),
+		undoable_deletes: expectNonNegativeSafeInt(cmd, "undoable_deletes", o.undoable_deletes),
+		refusal
+	};
+}
+function validateRestoreRequestResult(cmd, raw) {
+	const o = expectObject(cmd, "(root)", raw);
+	const preview = validateRestorePreview(cmd, raw);
+	if (o.restart_required !== true) throw new IpcValidationError(cmd, "restart_required", o.restart_required);
+	return {
+		...preview,
+		restart_required: true
+	};
+}
+function validateCancelRestoreResult(cmd, raw) {
+	return { cancelled: expectBoolean(cmd, "cancelled", expectObject(cmd, "(root)", raw).cancelled) };
+}
+function parseNonNegativeDecimalParam(cmd, field, raw) {
+	if (typeof raw !== "string" || !/^\d+$/.test(raw)) throw new IpcValidationError(cmd, field, raw);
+	const n = Number(raw);
+	if (!Number.isSafeInteger(n) || n < 0) throw new IpcValidationError(cmd, field, raw);
+	return n;
+}
+function validateRelocationSuggestion(cmd, raw) {
+	const wire = validateActionResult(cmd, raw);
+	if (!wire.accepted) throw new IpcValidationError(cmd, "accepted", wire.accepted);
+	if (wire.code === "RELOCATE_NO_SUGGESTION") return { code: "RELOCATE_NO_SUGGESTION" };
+	if (wire.code === "RELOCATE_SUGGESTED") {
+		const old = expectString(cmd, "params.old", wire.params.old);
+		if (old.trim().length === 0) throw new IpcValidationError(cmd, "params.old", wire.params.old);
+		const matched = parseNonNegativeDecimalParam(cmd, "params.matched", wire.params.matched);
+		const sampled = parseNonNegativeDecimalParam(cmd, "params.sampled", wire.params.sampled);
+		if (sampled < 1 || matched > sampled) throw new IpcValidationError(cmd, "params.sampled", wire.params.sampled);
+		return {
+			code: "RELOCATE_SUGGESTED",
+			old,
+			matched,
+			sampled
+		};
+	}
+	throw new IpcValidationError(cmd, "code", wire.code);
+}
 function validateBootstrapState(cmd, raw) {
 	const o = expectObject(cmd, "(root)", raw);
 	const choices = expectArray(cmd, "allowed_choices", o.allowed_choices).map((choice, i) => expectOneOf(cmd, `allowed_choices[${i}]`, choice, BOOTSTRAP_CHOICES));
@@ -1388,6 +1658,27 @@ function validateClusterPage(raw) {
 		items: validateClusterSummaryArray(cmd, o.items)
 	};
 }
+var WIRE_LOWER_REVIEW_STATUSES = [
+	"unreviewed",
+	"hold",
+	"done"
+];
+function validateClusterLocation(raw) {
+	if (raw === null) return null;
+	const cmd = "cluster_locate";
+	const o = expectObject(cmd, "(root)", raw);
+	const review = expectOneOf(cmd, "review", o.review, WIRE_LOWER_REVIEW_STATUSES);
+	const index = clusterInteger(cmd, "index", o.index);
+	const total = clusterInteger(cmd, "total", o.total);
+	if (index >= total) throw new IpcValidationError(cmd, "index", index);
+	return {
+		review,
+		index,
+		total,
+		token: viewToken(cmd, "view_token", o.view_token),
+		revision: clusterInteger(cmd, "revision", o.revision)
+	};
+}
 function validateClusterChanges(raw) {
 	const cmd = "cluster_changes";
 	const o = expectObject(cmd, "(root)", raw);
@@ -1471,6 +1762,9 @@ function validateKept(raw) {
 		files,
 		token: viewToken(cmd, "undo_token", o.undo_token)
 	};
+}
+function validateRedownloadCount(cmd, raw) {
+	return clusterInteger(cmd, "(root)", raw);
 }
 function validateRedownloads(cmd, raw) {
 	return expectArray(cmd, "(root)", raw).map((item, i) => {
@@ -1558,6 +1852,21 @@ function validateUndoResult(cmd, raw) {
 		params: parseParamMap(cmd, "params", o.params),
 		detail: expectString(cmd, "detail", o.detail)
 	};
+}
+function validateUndoResultArray(cmd, raw) {
+	return expectArray(cmd, "(root)", raw).map((item, i) => validateUndoResult(`${cmd}[${i}]`, item));
+}
+function validateActionResult(cmd, raw) {
+	const o = expectObject(cmd, "(root)", raw);
+	return {
+		accepted: expectBoolean(cmd, "accepted", o.accepted),
+		detail: expectString(cmd, "detail", o.detail),
+		code: o.code === void 0 ? null : expectStringOrNull(cmd, "code", o.code),
+		params: parseParamMap(cmd, "params", o.params)
+	};
+}
+function validateActionResultArray(cmd, raw) {
+	return expectArray(cmd, "(root)", raw).map((item, i) => validateActionResult(`${cmd}[${i}]`, item));
 }
 function validateClipOverlapArray(cmd, raw) {
 	return expectArray(cmd, "(root)", raw).map((item, i) => {
@@ -1681,6 +1990,84 @@ function validateLogFilterStatus(cmd, field, raw) {
 	};
 }
 var COMPARISON_EVIDENCE_KINDS = ["scene_match", "learned_alignment"];
+var PICTURE_MATCH_SOURCES = [
+	"phash",
+	"learned",
+	"both"
+];
+var AUDIO_MATCH_STATUSES = [
+	"confirmed",
+	"mismatch",
+	"unavailable"
+];
+var ALIGNMENT_CONTINUITIES = [
+	"continuous",
+	"fragmented",
+	"none"
+];
+var MAX_COMPARISON_SEGMENTS = 200;
+var MAX_DIFFERING_SCENES = 3;
+function expectNonNegativeSafeInt(cmd, field, v) {
+	const n = expectNumber(cmd, field, v);
+	if (!Number.isSafeInteger(n) || n < 0) throw new IpcValidationError(cmd, field, v);
+	return n;
+}
+function validateComparisonSegment(cmd, field, raw) {
+	const o = expectObject(cmd, field, raw);
+	const left_start_ms = expectTimestampMs(cmd, `${field}.left_start_ms`, o.left_start_ms);
+	const left_end_ms = expectTimestampMs(cmd, `${field}.left_end_ms`, o.left_end_ms);
+	const right_start_ms = expectTimestampMs(cmd, `${field}.right_start_ms`, o.right_start_ms);
+	const right_end_ms = expectTimestampMs(cmd, `${field}.right_end_ms`, o.right_end_ms);
+	const matched_scenes = expectNonNegativeSafeInt(cmd, `${field}.matched_scenes`, o.matched_scenes);
+	const total_scenes = expectNonNegativeSafeInt(cmd, `${field}.total_scenes`, o.total_scenes);
+	const intro_outro = o.intro_outro === void 0 ? false : expectBoolean(cmd, `${field}.intro_outro`, o.intro_outro);
+	if (left_end_ms < left_start_ms || right_end_ms < right_start_ms || total_scenes < matched_scenes) throw new IpcValidationError(cmd, field, o);
+	return {
+		left_start_ms,
+		left_end_ms,
+		right_start_ms,
+		right_end_ms,
+		matched_scenes,
+		total_scenes,
+		intro_outro
+	};
+}
+function validateComparisonSummary(cmd, raw) {
+	const o = expectObject(cmd, "summary", raw);
+	const picture_source = expectOneOf(cmd, "summary.picture_source", o.picture_source, PICTURE_MATCH_SOURCES);
+	const matched_scenes = expectNonNegativeSafeInt(cmd, "summary.matched_scenes", o.matched_scenes);
+	const total_scenes = expectNonNegativeSafeInt(cmd, "summary.total_scenes", o.total_scenes);
+	if (total_scenes < matched_scenes) throw new IpcValidationError(cmd, "summary.total_scenes", total_scenes);
+	const audio_status = expectOneOf(cmd, "summary.audio_status", o.audio_status, AUDIO_MATCH_STATUSES);
+	let audio_similarity_x1000;
+	if (o.audio_similarity_x1000 !== void 0 && o.audio_similarity_x1000 !== null) {
+		const sim = expectNonNegativeSafeInt(cmd, "summary.audio_similarity_x1000", o.audio_similarity_x1000);
+		if (sim > 1e3) throw new IpcValidationError(cmd, "summary.audio_similarity_x1000", sim);
+		audio_similarity_x1000 = sim;
+	} else if (o.audio_similarity_x1000 === null) audio_similarity_x1000 = null;
+	const continuity = expectOneOf(cmd, "summary.continuity", o.continuity, ALIGNMENT_CONTINUITIES);
+	const max_gap_ms = expectTimestampMs(cmd, "summary.max_gap_ms", o.max_gap_ms);
+	const static_background_caution = expectBoolean(cmd, "summary.static_background_caution", o.static_background_caution);
+	return {
+		picture_source,
+		matched_scenes,
+		total_scenes,
+		audio_status,
+		...audio_similarity_x1000 !== void 0 ? { audio_similarity_x1000 } : {},
+		continuity,
+		max_gap_ms,
+		static_background_caution
+	};
+}
+function validateComparisonSceneSample(cmd, field, raw) {
+	const o = expectObject(cmd, field, raw);
+	return {
+		left_timestamp_ms: expectTimestampMs(cmd, `${field}.left_timestamp_ms`, o.left_timestamp_ms),
+		right_timestamp_ms: expectTimestampMs(cmd, `${field}.right_timestamp_ms`, o.right_timestamp_ms),
+		left_thumbnail_revision: expectString(cmd, `${field}.left_thumbnail_revision`, o.left_thumbnail_revision),
+		right_thumbnail_revision: expectString(cmd, `${field}.right_thumbnail_revision`, o.right_thumbnail_revision)
+	};
+}
 function validateComparisonFrameSide(cmd, field, raw) {
 	const o = expectObject(cmd, field, raw);
 	const fileId = expectNumber(cmd, `${field}.file_id`, o.file_id);
@@ -1698,6 +2085,13 @@ function validateComparisonEvidence(cmd, raw, requested) {
 	const right = validateComparisonFrameSide(cmd, "right", o.right);
 	if (left.file_id === right.file_id || requested && (left.file_id !== requested[0] || right.file_id !== requested[1])) throw new IpcValidationError(cmd, "pair", [left.file_id, right.file_id]);
 	const kind = expectOneOf(cmd, "kind", o.kind, COMPARISON_EVIDENCE_KINDS);
+	const rawSegments = expectArray(cmd, "segments", o.segments);
+	if (rawSegments.length > MAX_COMPARISON_SEGMENTS) throw new IpcValidationError(cmd, "segments", rawSegments.length);
+	const segments = rawSegments.map((seg, i) => validateComparisonSegment(cmd, `segments[${i}]`, seg));
+	const summary = validateComparisonSummary(cmd, o.summary);
+	const rawDiffering = expectArray(cmd, "differing_scenes", o.differing_scenes);
+	if (rawDiffering.length > MAX_DIFFERING_SCENES) throw new IpcValidationError(cmd, "differing_scenes", rawDiffering.length);
+	const differing_scenes = rawDiffering.map((sample, i) => validateComparisonSceneSample(cmd, `differing_scenes[${i}]`, sample));
 	if (kind === "learned_alignment") {
 		const extent = expectObject(cmd, "alignment", o.alignment);
 		const left_end_ms = expectTimestampMs(cmd, "left_end_ms", extent.left_end_ms);
@@ -1714,14 +2108,20 @@ function validateComparisonEvidence(cmd, raw, requested) {
 				right_end_ms,
 				matched_scenes,
 				clip_scenes
-			}
+			},
+			segments,
+			summary,
+			differing_scenes
 		};
 	}
 	if (o.alignment != null) throw new IpcValidationError(cmd, "alignment", o.alignment);
 	return {
 		left,
 		right,
-		kind
+		kind,
+		segments,
+		summary,
+		differing_scenes
 	};
 }
 function validateHwaccelDevices(cmd, raw) {
@@ -2059,6 +2459,36 @@ function safeStorageRemove(key) {
 		storage.removeItem(key);
 	} catch {}
 }
+function resolveSessionStorage() {
+	try {
+		if (typeof window !== "undefined" && window.sessionStorage) return window.sessionStorage;
+		if (typeof sessionStorage !== "undefined") return sessionStorage;
+	} catch {}
+	return null;
+}
+function safeSessionStorageGet(key) {
+	const storage = resolveSessionStorage();
+	if (!storage) return null;
+	try {
+		return storage.getItem(key);
+	} catch {
+		return null;
+	}
+}
+function safeSessionStorageSet(key, value) {
+	const storage = resolveSessionStorage();
+	if (!storage) return;
+	try {
+		storage.setItem(key, value);
+	} catch {}
+}
+function safeSessionStorageRemove(key) {
+	const storage = resolveSessionStorage();
+	if (!storage) return;
+	try {
+		storage.removeItem(key);
+	} catch {}
+}
 // src/lib/i18n/i18n.svelte.ts
 function detectInitialLocale() {
 	const stored = safeStorageGet(LOCALE_STORAGE_KEY);
@@ -2186,6 +2616,6 @@ function translateCode(prefix, code, params) {
 function translateServerError(code, params) {
 	return translateCode("server_errors", code, params);
 }
-export { validateProgressSnapshot as $, validateBootstrapState as A, validateDeleteResult as B, splitFileName as C, IpcValidationError as D, trustShortLabel as E, validateClusterStats as F, validateHwaccelDevices as G, validateEngineStatus as H, validateClusterSummaryArray as I, validateMissingHolds as J, validateKept as K, validateClusterTabCounts as L, validateClipOverlapArray as M, validateClusterChanges as N, PRODUCT_ID as O, validateClusterPage as P, validatePingVersion as Q, validateComparisonEvidence as R, shortParentDir as S, trustLabel as T, validateFailedTaskArray as U, validateDeleteResultArray as V, validateFolderStatArray as W, validateOperationArtifactCleanupResult as X, validateOperationArtifactArray as Y, validateOperationArtifactPreview as Z, formatBytes as _, localeStore as a, parentDir as b, translateServerError as c, safeStorageSet as d, validateRedownloads as et, errorStore as f, formatByteMagnitude as g, formatBitrate as h, formatTime as i, validateWireSettings as it, validateBrowseDirectory as j, parseWireErrorBody as k, safeStorageGet as l, fileName as m, formatDate as n, validateStringResponse as nt, t as o, normalizeError as p, validateLearnedEmbeddingsCleared as q, formatNumber as r, validateUndoResult as rt, translateCode as s, ensureLocaleReady as t, validateReviewPairDecisionArray as tt, safeStorageRemove as u, formatDuration as v, trustClass as w, resolutionLabel as x, formatResolution as y, validateCrossGroupConflictArray as z };
+export { validateHwaccelDevices as $, IpcValidationError as A, validateClusterChanges as B, parentDir as C, trustClass as D, splitFileName as E, validateBackupList as F, validateClusterTabCounts as G, validateClusterPage as H, validateBootstrapState as I, validateDeleteResult as J, validateComparisonEvidence as K, validateBrowseDirectory as L, parseWireErrorBody as M, validateActionResult as N, trustLabel as O, validateActionResultArray as P, validateFolderStatArray as Q, validateCancelRestoreResult as R, formatResolution as S, shortParentDir as T, validateClusterStats as U, validateClusterLocation as V, validateClusterSummaryArray as W, validateEngineStatus as X, validateDeleteResultArray as Y, validateFailedTaskArray as Z, fileName as _, validateWireSettings as _t, localeStore as a, validateOperationArtifactPreview as at, formatBytes as b, translateServerError as c, validateRedownloadCount as ct, safeSessionStorageSet as d, validateRestorePreview as dt, validateKept as et, safeStorageGet as f, validateRestoreRequestResult as ft, normalizeError as g, validateUndoResultArray as gt, errorStore as h, validateUndoResult as ht, formatTime as i, validateOperationArtifactCleanupResult as it, PRODUCT_ID as j, trustShortLabel as k, safeSessionStorageGet as l, validateRedownloads as lt, safeStorageSet as m, validateStringResponse as mt, formatDate as n, validateMissingHolds as nt, t as o, validatePingVersion as ot, safeStorageRemove as p, validateReviewPairDecisionArray as pt, validateCrossGroupConflictArray as q, formatNumber as r, validateOperationArtifactArray as rt, translateCode as s, validateProgressSnapshot as st, ensureLocaleReady as t, validateLearnedEmbeddingsCleared as tt, safeSessionStorageRemove as u, validateRelocationSuggestion as ut, formatBitrate as v, resolutionLabel as w, formatDuration as x, formatByteMagnitude as y, validateClipOverlapArray as z };
 
 //# sourceMappingURL=i18n.js.map

@@ -52,9 +52,10 @@ where
 }
 
 pub use connection::{
-    BootstrapCompatibility, ConnectionRole, Database, ReadonlyConnection, inspect_compatibility,
-    map_err, open_in_memory, open_raw_readonly, open_runtime, prepare_file, quick_check_ok,
-    table_exists, validate_migration_history, with_savepoint,
+    BootstrapCompatibility, ConnectionRole, Database, ExitCheckpoint, ReadonlyConnection,
+    checkpoint_on_exit, inspect_compatibility, map_err, open_in_memory, open_raw_readonly,
+    open_runtime, prepare_file, quick_check_ok, table_exists, validate_migration_history,
+    with_savepoint,
 };
 
 pub use connection::prepare_file as open_file;

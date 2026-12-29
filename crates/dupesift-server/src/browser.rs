@@ -1,6 +1,6 @@
 pub fn spawn_browser(url: String) {
-    tokio::spawn(async move {
-        tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+
+    tokio::task::spawn_blocking(move || {
         if let Err(error) = open_url(&url) {
             tracing::warn!(error = %error, "failed to open the system browser");
         }

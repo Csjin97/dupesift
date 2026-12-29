@@ -201,6 +201,7 @@ pub struct PartialClipIndex {
     last_near_miss: NearMissCounts,
     last_rediscovered: usize,
     bootstrapped: bool,
+    preload_after: Option<i64>,
     audio_gate_decisions: crate::audio_gate::PhashGateDecisionCache,
 
     pending_persist: BTreeMap<FileId, usize>,
@@ -376,6 +377,7 @@ impl PartialClipIndex {
             last_near_miss: NearMissCounts::default(),
             last_rediscovered: 0,
             bootstrapped: false,
+            preload_after: None,
             audio_gate_decisions: crate::audio_gate::PhashGateDecisionCache::default(),
             pending_persist: BTreeMap::new(),
             pending_remove: BTreeSet::new(),
@@ -413,7 +415,7 @@ impl PartialClipIndex {
         )
     }
 
-    fn provenance_reconciled(&self, db: &Database) -> Result<bool> {
+    pub fn provenance_reconciled(&self, db: &Database) -> Result<bool> {
         let meta = SystemMetadataRepo::new(db.conn());
         if !meta.contains(RECONCILED_KEY)? {
             return Ok(false);
@@ -940,13 +942,56 @@ impl PartialClipIndex {
         matches.into_iter().map(|(_, matched)| matched).collect()
     }
 
+    pub fn preload_page(&mut self, db: &Database) -> Result<bool> {
+        if self.bootstrapped
+            || self.preload_after == Some(i64::MAX)
+            || self.matches.len() >= 400_000
+            || !self.provenance_reconciled(db)?
+            || !PartialMihRepo::new(db.conn()).results_current()?
+        {
+            return Ok(false);
+        }
+        self.restore_page(db, true)
+    }
+
+    fn restore_page(&mut self, db: &Database, warm: bool) -> Result<bool> {
+        let mut page = Vec::new();
+        let mut counts = BTreeMap::new();
+        let next = SimilarityEdgesRepo::new(db.conn()).partial_page(
+            self.preload_after.unwrap_or(i64::MIN),
+            1024,
+            |edge, a, b| {
+                counts.insert(edge.file_a, a);
+                counts.insert(edge.file_b, b);
+                page.push(super::reconstruct_prev_match(&edge, &counts));
+            },
+        )?;
+        if warm && !page.is_empty() {
+            self.cache_audio(db, &page)?;
+        }
+        for m in page {
+            self.matches.insert((m.clip, m.alignment.source), m);
+        }
+        self.preload_after = Some(next.unwrap_or(i64::MAX));
+        Ok(next.is_some())
+    }
+
     pub fn bootstrap_from_db(
         &mut self,
         db: &mut Database,
         changed: &BTreeSet<FileId>,
     ) -> Result<()> {
         let reconciled = self.provenance_reconciled(db)?;
-        if reconciled {
+        if reconciled && self.preload_after.is_some() {
+            while self.preload_after != Some(i64::MAX) {
+                self.restore_page(db, false)?;
+            }
+            let mut resume = changed.clone();
+            for (a, b) in PartialMihRepo::new(db.conn()).shared_credits()? {
+                resume.extend([a, b]);
+            }
+            self.apply_delta_db(db, &resume)?;
+        } else if reconciled {
             let start = std::time::Instant::now();
             let prior = SimilarityEdgesRepo::new(db.conn()).list_by_trust(TrustLevel::Possible)?;
             let edges_ms = ms(start.elapsed());
@@ -998,6 +1043,10 @@ impl PartialClipIndex {
                     "durable partial index provenance changed; cold-rebuilding",
                 );
             }
+            if self.preload_after.take().is_some() {
+                self.matches.clear();
+                self.audio_gate_decisions = crate::audio_gate::PhashGateDecisionCache::default();
+            }
             self.cold_build_paged(db, COLD_BUILD_PAGE)?;
         }
         self.bootstrapped = true;
@@ -1016,7 +1065,18 @@ impl PartialClipIndex {
 
         let stored = SystemMetadataRepo::new(db.conn()).get(COLD_CHECKPOINT_KEY)?;
         let resume_after_page = match stored.as_deref().and_then(parse_cold_checkpoint) {
-            Some((last_page, ck_count)) if ck_count == id_count => Some(last_page),
+            Some((last_page, ck_count))
+                if ck_count == id_count && last_page < id_count.div_ceil(page) =>
+            {
+
+                let done = (last_page + 1).saturating_mul(page).min(id_count);
+                PartialMihRepo::new(db.conn())
+                    .load_all_scene_counts()?
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .eq(ids[..done].iter().copied())
+                    .then_some(last_page)
+            }
             _ => None,
         };
 
@@ -1184,6 +1244,60 @@ impl PartialClipIndex {
         Ok((examined, present_changed.len(), near_miss))
     }
 
+    fn cache_audio(&mut self, db: &Database, matches: &[ClipMatch]) -> Result<()> {
+        let mut all_ids: Vec<FileId> = matches
+            .iter()
+            .flat_map(|m| [m.clip, m.alignment.source])
+            .collect();
+        all_ids.sort_unstable();
+        all_ids.dedup();
+        self.audio_gate_decisions
+            .refresh_audio_states(db, &all_ids)?;
+        let uncached: Vec<ClipMatch> = matches
+            .iter()
+            .copied()
+            .filter(|m| {
+                self.audio_gate_decisions
+                    .at_offset(m.clip, m.alignment.source, m.alignment.source_offset)
+                    .is_none()
+            })
+            .collect();
+        if !uncached.is_empty() {
+            let mut ids: Vec<FileId> = uncached
+                .iter()
+                .flat_map(|m| [m.clip, m.alignment.source])
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            let prefer_partial = matches!(self.blob_source, BlobSource::Partial);
+            let gate = crate::audio_gate::load_gate_inputs(db, &ids, prefer_partial, true)?;
+            let decisions: Vec<(FileId, FileId, i64, bool)> = uncached
+                .par_iter()
+                .map(|m| {
+                    (
+                        m.clip,
+                        m.alignment.source,
+                        m.alignment.source_offset,
+                        gate.as_ref().is_some_and(|inputs| {
+                            inputs.opening_only(m)
+                                || inputs.scattered_silent(m)
+                                || inputs.rejects_at_offset(
+                                    m.clip,
+                                    m.alignment.source,
+                                    m.alignment.source_offset,
+                                )
+                        }),
+                    )
+                })
+                .collect();
+            for (clip, source, offset_ms, rejects) in decisions {
+                self.audio_gate_decisions
+                    .insert_at_offset(clip, source, offset_ms, rejects);
+            }
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_lines)]
     pub fn write_to_db(
         &mut self,
@@ -1199,56 +1313,7 @@ impl PartialClipIndex {
             tracing::info!(pairs = matches.len(), "partial audio gate start");
         }
         if !matches.is_empty() {
-            let mut all_ids: Vec<FileId> = matches
-                .iter()
-                .flat_map(|m| [m.clip, m.alignment.source])
-                .collect();
-            all_ids.sort_unstable();
-            all_ids.dedup();
-            self.audio_gate_decisions
-                .refresh_audio_states(db, &all_ids)?;
-            let uncached: Vec<ClipMatch> = matches
-                .iter()
-                .copied()
-                .filter(|m| {
-                    self.audio_gate_decisions
-                        .at_offset(m.clip, m.alignment.source, m.alignment.source_offset)
-                        .is_none()
-                })
-                .collect();
-            if !uncached.is_empty() {
-                let mut ids: Vec<FileId> = uncached
-                    .iter()
-                    .flat_map(|m| [m.clip, m.alignment.source])
-                    .collect();
-                ids.sort_unstable();
-                ids.dedup();
-                let prefer_partial = matches!(self.blob_source, BlobSource::Partial);
-                let gate = crate::audio_gate::load_gate_inputs(db, &ids, prefer_partial, true)?;
-                let decisions: Vec<(FileId, FileId, i64, bool)> = uncached
-                    .par_iter()
-                    .map(|m| {
-                        (
-                            m.clip,
-                            m.alignment.source,
-                            m.alignment.source_offset,
-                            gate.as_ref().is_some_and(|inputs| {
-                                inputs.opening_only(m)
-                                    || inputs.scattered_silent(m)
-                                    || inputs.rejects_at_offset(
-                                        m.clip,
-                                        m.alignment.source,
-                                        m.alignment.source_offset,
-                                    )
-                            }),
-                        )
-                    })
-                    .collect();
-                for (clip, source, offset_ms, rejects) in decisions {
-                    self.audio_gate_decisions
-                        .insert_at_offset(clip, source, offset_ms, rejects);
-                }
-            }
+            self.cache_audio(db, &matches)?;
             let before = matches.len();
             matches.retain(|m| {
                 !self
@@ -2478,6 +2543,39 @@ mod tests {
     }
 
     #[test]
+    fn resumed_membership_swap_preserves_pairs_on_next_addition() {
+        let params = AnchorParams::default();
+        let (mut db, corpus) = seed_db(&planted_corpus(2));
+        let [first, _, replacement, clip] = std::array::from_fn(|i| corpus[i].0);
+        let hide = |db: &Database, id: FileId, value: Option<i64>| {
+            db.conn()
+                .execute("UPDATE files SET deleted_at=?1 WHERE id=?2", (value, id.0))
+                .unwrap();
+        };
+        hide(&db, replacement, Some(1));
+        hide(&db, clip, Some(1));
+        PartialClipIndex::new(params)
+            .cold_build_paged(&mut db, 1)
+            .unwrap();
+        hide(&db, first, Some(1));
+        hide(&db, replacement, None);
+        let mut resumed = PartialClipIndex::new(params);
+        resumed.cold_build_paged(&mut db, 1).unwrap();
+        resumed.write_to_db(&mut db, 2).unwrap();
+        hide(&db, clip, None);
+        resumed
+            .apply_change_from_db(&db, &BTreeSet::from([clip]))
+            .unwrap();
+        let full = plan_partial_clips(corpus.into_iter().filter(|(id, _)| *id != first), params);
+        assert!(
+            full.matches
+                .iter()
+                .any(|m| m.clip == clip && m.alignment.source == replacement)
+        );
+        assert_eq!(resumed.matches(), full.matches);
+    }
+
+    #[test]
     fn cold_build_resume_after_pass1_equals_uninterrupted() {
         use dupesift_db::repo::SystemMetadataRepo;
         let params = AnchorParams::default();
@@ -2624,6 +2722,66 @@ mod tests {
             remapped.push((id, fp.clone()));
         }
         (db, remapped)
+    }
+
+    #[test]
+    fn change_after_preload_continues_the_same_index() {
+        let params = partial_clip_params();
+        let (mut db, _) = seed_db_partial(&planted_corpus(6));
+        let new_index = || PartialClipIndex::new_with_source(params, BlobSource::Partial);
+        let mut cold = new_index();
+        rebuild_partial_clip_groups_durable(&mut cold, &mut db, 1, &BTreeSet::new()).unwrap();
+        PartialMihRepo::new(db.conn())
+            .mark_results_current()
+            .unwrap();
+        let mut warm = new_index();
+        assert!(warm.preload_page(&db).unwrap());
+        let loaded = warm.matches();
+        assert!(!loaded.is_empty());
+        let changed = BTreeSet::from([loaded[0].clip]);
+        let mut expected = new_index();
+        expected.bootstrap_from_db(&mut db, &changed).unwrap();
+        warm.bootstrap_from_db(&mut db, &changed).unwrap();
+        assert_eq!(warm.matches(), expected.matches());
+        assert!(!warm.preload_page(&db).unwrap());
+    }
+
+    #[test]
+    fn delete_after_preload_matches_a_fresh_bootstrap() {
+        use dupesift_db::repo::{DuplicateGroupsRepo, FilesRepo};
+        let params = partial_clip_params();
+        let (mut db, _) = seed_db_partial(&planted_corpus(6));
+        let new_index = || PartialClipIndex::new_with_source(params, BlobSource::Partial);
+        let mut cold = new_index();
+        rebuild_partial_clip_groups_durable(&mut cold, &mut db, 1, &BTreeSet::new()).unwrap();
+        PartialMihRepo::new(db.conn())
+            .mark_results_current()
+            .unwrap();
+        let mut warm = new_index();
+        while warm.preload_page(&db).unwrap() {}
+        let victim = warm.matches()[0].alignment.source;
+        db.transaction(|conn| {
+            FilesRepo::new(conn).mark_deleted(victim, 2)?;
+            let groups = DuplicateGroupsRepo::new(conn);
+            for group in groups.find_groups_containing(victim)? {
+                groups.remove_member(group.id, victim)?;
+                if !groups.has_at_least_two_members(group.id)? {
+                    groups.delete(group.id)?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+        let changed = BTreeSet::from([victim]);
+        let mut expected = new_index();
+        expected.bootstrap_from_db(&mut db, &changed).unwrap();
+        warm.bootstrap_from_db(&mut db, &changed).unwrap();
+        assert_eq!(warm.matches(), expected.matches());
+        assert!(
+            warm.matches()
+                .iter()
+                .all(|m| m.clip != victim && m.alignment.source != victim)
+        );
     }
 
     #[test]

@@ -500,6 +500,16 @@ fn protocol_v65_review_undo_and_cluster_search_round_trip() {
         groups: vec![vec![1, 2]],
         decisions: vec![pair],
     }));
+    for apply in [false, true] {
+        round_trip_request(&Request::Action(Action::RelocateFolder {
+            old: "/synthetic/old".into(),
+            new: "/synthetic/new".into(),
+            apply,
+        }));
+    }
+    round_trip_request(&Request::Action(Action::SuggestRelocation {
+        new: "/synthetic/new".into(),
+    }));
     round_trip_response(&Response::ReviewPairDecisions(vec![pair]));
     round_trip_request(&Request::ClusterSearch {
         trust: None,
@@ -589,7 +599,7 @@ fn protocol_v69_match_rate_sort_and_extra_similar_count_round_trip() {
 
 #[test]
 fn cluster_changes_round_trip() {
-    use dupesift_ipc::protocol::{ClusterChanges, ClusterPage, ClusterQuery};
+    use dupesift_ipc::protocol::{ClusterChanges, ClusterLocation, ClusterPage, ClusterQuery};
     let query = ClusterQuery {
         trust: None,
         review: ReviewStatus::Unreviewed,
@@ -602,9 +612,29 @@ fn cluster_changes_round_trip() {
         offset: 0,
     });
     round_trip_request(&Request::ClusterChanges {
+        query: query.clone(),
+        base_token: "v1".into(),
+        limit: None,
+    });
+    round_trip_request(&Request::ClusterChanges {
         query,
         base_token: "v1".into(),
+        limit: Some(300),
     });
+    round_trip_request(&Request::ClusterLocate {
+        group_id: 7,
+        reviews: vec![ReviewStatus::Unreviewed, ReviewStatus::Done],
+    });
+    round_trip_request(&Request::CountRedownloads);
+    round_trip_response(&Response::RedownloadCount(3));
+    round_trip_response(&Response::ClusterLocation(None));
+    round_trip_response(&Response::ClusterLocation(Some(ClusterLocation {
+        review: ReviewStatus::Hold,
+        index: 12,
+        total: 40,
+        view_token: "v1".into(),
+        revision: 2,
+    })));
     round_trip_response(&Response::ClusterPage(ClusterPage {
         view_token: "v1".into(),
         revision: 1,
@@ -633,11 +663,13 @@ fn cluster_changes_round_trip() {
 #[test]
 fn protocol_v58_version_and_comparison_evidence_contract() {
     use dupesift_ipc::protocol::{
-        ComparisonEvidenceKind, ComparisonFramePair, ComparisonFrameSide, LogFilterStatus,
-        LogLevel, MAX_SAFE_TIMESTAMP_MS, PROTOCOL_VERSION, is_valid_timestamp_ms,
+        AlignmentContinuity, AudioMatchStatus, ComparisonEvidenceKind, ComparisonEvidenceSummary,
+        ComparisonFramePair, ComparisonFrameSide, ComparisonSceneSample, ComparisonSegment,
+        LogFilterStatus, LogLevel, MAX_SAFE_TIMESTAMP_MS, PROTOCOL_VERSION, PictureMatchSource,
+        is_valid_timestamp_ms,
     };
 
-    assert_eq!(PROTOCOL_VERSION, 73);
+    assert_eq!(PROTOCOL_VERSION, 76);
     round_trip_request(&Request::ClusterTabCounts {
         trust: None,
         review: dupesift_ipc::protocol::ReviewStatus::Unreviewed,
@@ -695,6 +727,31 @@ fn protocol_v58_version_and_comparison_evidence_contract() {
         },
         kind: ComparisonEvidenceKind::SceneMatch,
         alignment: None,
+        segments: vec![ComparisonSegment {
+            left_start_ms: 2_000,
+            left_end_ms: 12_000,
+            right_start_ms: 7_000,
+            right_end_ms: 17_000,
+            matched_scenes: 5,
+            total_scenes: 6,
+            intro_outro: false,
+        }],
+        summary: ComparisonEvidenceSummary {
+            picture_source: PictureMatchSource::Phash,
+            matched_scenes: 5,
+            total_scenes: 6,
+            audio_status: AudioMatchStatus::Confirmed,
+            audio_similarity_x1000: Some(912),
+            continuity: AlignmentContinuity::Continuous,
+            max_gap_ms: 2_000,
+            static_background_caution: true,
+        },
+        differing_scenes: vec![ComparisonSceneSample {
+            left_timestamp_ms: 24_000,
+            right_timestamp_ms: 29_000,
+            left_thumbnail_revision: "rev-left-24000".to_owned(),
+            right_thumbnail_revision: "rev-right-29000".to_owned(),
+        }],
     })));
     round_trip_response(&Response::Settings {
         settings: DaemonSettings {

@@ -1,6 +1,6 @@
 import "./server2.js";
-import { A as listDirectories, P as registerWebFolderPicker } from "./progress.js";
-import { o as t, p as normalizeError, s as translateCode } from "./i18n.js";
+import { P as listDirectories, R as registerWebFolderPicker } from "./progress.js";
+import { g as normalizeError, o as t, s as translateCode } from "./i18n.js";
 // src/lib/stores/folderPickerStore.svelte.ts
 var isOpen = false;
 var currentPath = "";

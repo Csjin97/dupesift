@@ -74,6 +74,30 @@ impl<'a> FingerprintSignalsRepo<'a> {
         Ok(())
     }
 
+    pub fn upsert_visual(
+        &self,
+        file_id: FileId,
+        edge_hash: u64,
+        center_crop_phash: u64,
+    ) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "INSERT INTO fingerprint_signals (file_id, edge_hash, center_crop_phash, audio_fingerprint) \
+                 VALUES (?1, ?2, ?3, NULL) \
+                 ON CONFLICT(file_id) DO UPDATE SET \
+                    edge_hash = excluded.edge_hash, \
+                    center_crop_phash = excluded.center_crop_phash",
+            )
+            .map_err(map_err)?
+            .execute(params![
+                file_id.0,
+                u64_sql::to_i64(edge_hash),
+                u64_sql::to_i64(center_crop_phash),
+            ])
+            .map_err(map_err)?;
+        Ok(())
+    }
+
     pub fn delete(&self, file_id: FileId) -> Result<()> {
         self.conn
             .execute(
@@ -138,18 +162,6 @@ impl<'a> FingerprintSignalsRepo<'a> {
             .execute(
                 "UPDATE fingerprint_signals SET audio_fingerprint = NULL \
                  WHERE audio_fingerprint IS NOT NULL",
-                [],
-            )
-            .map_err(map_err)
-    }
-
-    pub fn clear_legacy_audio(&self) -> Result<usize> {
-        self.conn
-            .execute(
-                "UPDATE fingerprint_signals SET audio_fingerprint = NULL \
-                 WHERE audio_fingerprint IS NOT NULL \
-                   AND (length(audio_fingerprint) < 4 \
-                        OR substr(audio_fingerprint, 1, 4) <> x'41554432')",
                 [],
             )
             .map_err(map_err)
@@ -338,12 +350,5 @@ mod tests {
                 .as_deref(),
             Some(&b"AUD2"[..])
         );
-        assert_eq!(repo.clear_legacy_audio().unwrap(), 0);
-        conn.execute(
-            "UPDATE fingerprint_signals SET audio_fingerprint = x'01020304' WHERE file_id = ?1",
-            [file_id.0],
-        )
-        .unwrap();
-        assert_eq!(repo.clear_legacy_audio().unwrap(), 1);
     }
 }

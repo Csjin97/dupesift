@@ -61,6 +61,7 @@ pub mod priority;
 mod rebuild_history;
 mod reconcile;
 pub mod redact;
+pub mod restore;
 mod review;
 mod run_controller;
 mod scan_exec;
@@ -90,7 +91,7 @@ use dupesift_core::{BusyKind, Error, Result};
 use dupesift_db::Database;
 use dupesift_db::repo::{Task, TaskQueueRepo, TaskState};
 use dupesift_ipc::DaemonSettings;
-use dupesift_matcher::ranking::assign_best_copies;
+use dupesift_matcher::ranking::assign_best_copies_with_mode;
 
 pub use autostart::Autostart;
 pub use bridge::{DaemonRequestHandler, ReadPool, ThumbnailBinaryOutcome};
@@ -178,6 +179,9 @@ pub struct ParallelWorkerConfig {
 }
 
 pub trait TaskHandler {
+    fn preload_partial_page(&mut self) -> Result<bool> {
+        Ok(false)
+    }
     fn record_indexed_completion(&mut self, _at: std::time::Instant) {}
     fn matching_cadence(&self) -> Option<indexing::RebuildCadence> {
         None
@@ -210,9 +214,12 @@ pub trait TaskHandler {
 
     fn set_partial_max_distance_live(&mut self, _max_distance: u32) {}
 
+    fn set_best_copy_mode_live(&mut self, _mode: dupesift_core::types::BestCopyMode) {}
+
     fn apply_matching_settings(&mut self, settings: MatchingSettings) {
         self.set_partial_max_distance_live(settings.partial_max_distance);
         self.set_partial_clips_live(settings.partial);
+        self.set_best_copy_mode_live(settings.best_copy_mode);
     }
 
     fn set_matching_exclusive(&mut self, _exclusive: bool) {}
@@ -355,14 +362,17 @@ fn apply_runtime_settings_snapshot<H: TaskHandler>(
     _task_kind: &str,
     now: i64,
     active: &mut DaemonSettings,
-    (generation, settings): (u64, DaemonSettings),
+    (generation, mut settings): (u64, DaemonSettings),
 ) {
 
     if settings.best_copy_mode != active.best_copy_mode
-        && let Err(error) = assign_best_copies(db, now)
+        && let Err(error) = assign_best_copies_with_mode(db, now, settings.best_copy_mode)
     {
-        tracing::warn!(error = %error, "could not re-pick best copies after best-copy-mode change");
+        tracing::warn!(error = %error, "could not re-pick best copies after best-copy-mode change; retrying at the next task boundary");
+        control.retry_settings(generation, settings.clone());
+        settings.best_copy_mode = active.best_copy_mode;
     }
+    control.set_best_copy_mode(settings.best_copy_mode);
 
     control.set_level(settings.cpu_throttle);
     control.set_idle_workers(crate::settings::clamp_idle_workers(
@@ -458,6 +468,7 @@ struct Shared {
     notify: tokio::sync::Notify,
     flag: Arc<std::sync::atomic::AtomicBool>,
     coordinator: Mutex<Option<Arc<coordinator_wake::CoordinatorWake>>>,
+    watch_wake: watch_inbox::WatchWake,
 }
 
 impl ShutdownToken {
@@ -470,6 +481,7 @@ impl ShutdownToken {
                 notify: tokio::sync::Notify::new(),
                 flag: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 coordinator: Mutex::new(None),
+                watch_wake: watch_inbox::WatchWake::default(),
             }),
         }
     }
@@ -488,6 +500,7 @@ impl ShutdownToken {
         }
         self.inner.condvar.notify_all();
         self.inner.notify.notify_waiters();
+        self.inner.watch_wake.notify();
         self.wake_coordinator();
     }
 
@@ -941,6 +954,9 @@ impl Daemon {
         let mut active_settings = crate::settings::load(db);
         self.config
             .throttle_control
+            .set_best_copy_mode(active_settings.best_copy_mode);
+        self.config
+            .throttle_control
             .apply_acceleration_settings(&active_settings);
         handler.set_scan_roots(&active_settings.scan_folders);
         self.config
@@ -1286,7 +1302,6 @@ impl Daemon {
                 continue;
             }
             handler.apply_matching_settings(self.config.throttle_control.matching_settings());
-            let is_full = self.config.throttle_control.is_max_performance();
             let current_activity = activity();
             let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
             let budget = cpu_throttle_worker_budget(
@@ -1311,7 +1326,7 @@ impl Daemon {
 
             if let Some(pool) = &mut pipeline {
                 let budget = budget.max(hdd_decode_slots);
-                let budget = if should_spawn_parallel_workers(is_full, current_activity, budget) {
+                let budget = if should_spawn_parallel_workers(budget) {
                     budget
                 } else {
                     1
@@ -1629,12 +1644,8 @@ impl ForegroundDrain {
     }
 }
 
-fn should_spawn_parallel_workers(is_full: bool, activity: Activity, budget: usize) -> bool {
-    if budget <= 1 {
-        return false;
-    }
-
-    is_full || activity == Activity::Idle
+fn should_spawn_parallel_workers(budget: usize) -> bool {
+    budget > 1
 }
 
 #[cfg(test)]
@@ -2137,6 +2148,80 @@ mod tests {
     }
 
     #[test]
+    fn failed_best_copy_repick_keeps_the_old_mode_and_retries() {
+        use dupesift_core::types::NormalizedPath;
+        use dupesift_db::repo::{DuplicateGroupsRepo, FilesRepo, NewFile, TrustLevel};
+        use dupesift_ipc::BestCopyMode;
+
+        let mut db = dupesift_db::open_in_memory().expect("open db");
+        let files = FilesRepo::new(db.conn());
+        let insert = |name: &str, size_bytes| {
+            files
+                .insert(&NewFile {
+                    path: NormalizedPath::new(format!("/lib/{name}.mp4")),
+                    size_bytes,
+                    ..NewFile::default()
+                })
+                .expect("insert")
+        };
+        let big = insert("big", 100_000_000);
+        let small = insert("small", 10_000_000);
+        let groups = DuplicateGroupsRepo::new(db.conn());
+        let group = groups.create(TrustLevel::Exact, 0).expect("create group");
+        groups.add_member(group, big).expect("add big");
+        groups.add_member(group, small).expect("add small");
+        groups.set_best(group, Some(big), 1).expect("seed best");
+        let best = |db: &dupesift_db::Database| {
+            DuplicateGroupsRepo::new(db.conn())
+                .list_all()
+                .expect("groups")[0]
+                .best_file_id
+        };
+
+        let control = ThrottleControl::default();
+        let mut active = DaemonSettings::default();
+        let old_mode = active.best_copy_mode;
+        let desired = DaemonSettings {
+            best_copy_mode: BestCopyMode::MinSize,
+            ..active.clone()
+        };
+        crate::settings::save(&db, &desired).expect("persist settings");
+        control.queue_settings(desired.clone());
+        db.conn()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_repick BEFORE UPDATE ON duplicate_groups \
+                 BEGIN SELECT RAISE(ABORT, 'synthetic repick failure'); END;",
+            )
+            .expect("install failure");
+
+        let mut handler = SettingsBoundaryHandler::default();
+        apply_pending_runtime_settings(&mut db, &mut handler, &control, "scan", 2, &mut active);
+        assert_eq!(
+            active.best_copy_mode, old_mode,
+            "failed re-pick keeps the old mode"
+        );
+        assert_eq!(control.matching_settings().best_copy_mode, old_mode);
+        assert!(control.settings_pending(), "the change waits for a retry");
+        assert_eq!(best(&db), Some(big));
+
+        db.conn()
+            .execute_batch("DROP TRIGGER fail_repick")
+            .expect("remove failure");
+        apply_pending_runtime_settings(&mut db, &mut handler, &control, "scan", 3, &mut active);
+        assert_eq!(active, desired);
+        assert_eq!(
+            control.matching_settings().best_copy_mode,
+            BestCopyMode::MinSize
+        );
+        assert!(!control.settings_pending());
+        assert_eq!(
+            best(&db),
+            Some(small),
+            "the retry re-picks with the saved mode"
+        );
+    }
+
+    #[test]
     fn db_lock_backoff_is_short_not_the_locked_file_fallback() {
         assert_eq!(busy_backoff_secs(&BusyKind::DatabaseLocked), 2);
         assert_eq!(
@@ -2224,15 +2309,26 @@ mod tests {
     }
 
     #[test]
-    fn parallel_worker_gate_holds_89_invariants() {
-        use super::Activity::{Idle, UserActive};
+    fn parallel_workers_follow_the_activity_aware_budget() {
+        use crate::throttle::{Activity::UserActive, cpu_throttle_worker_budget};
+        use dupesift_ipc::protocol::CpuThrottle;
         let spawn = super::should_spawn_parallel_workers;
-        assert!(!spawn(false, UserActive, 8));
-        assert!(spawn(false, Idle, 4));
-        assert!(!spawn(false, Idle, 1));
-        assert!(spawn(true, UserActive, 2));
-        assert!(spawn(true, Idle, 2));
-        assert!(!spawn(true, Idle, 1));
+
+        assert!(spawn(cpu_throttle_worker_budget(
+            CpuThrottle::Balanced,
+            None,
+            8,
+            UserActive
+        )));
+
+        assert!(!spawn(cpu_throttle_worker_budget(
+            CpuThrottle::Eco,
+            None,
+            8,
+            UserActive
+        )));
+        assert!(spawn(4));
+        assert!(!spawn(1));
     }
 
     #[test]

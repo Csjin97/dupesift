@@ -1,5 +1,5 @@
 import "./server2.js";
-import { d as safeStorageSet, l as safeStorageGet } from "./i18n.js";
+import { f as safeStorageGet, m as safeStorageSet } from "./i18n.js";
 // src/lib/stores/lockStore.svelte.ts
 var LS_KEY = "dupesift.screenLock";
 var PBKDF2_ITERATIONS = 1e5;

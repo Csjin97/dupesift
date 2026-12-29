@@ -193,6 +193,28 @@ async function mockResponsiveRpc(page: Page): Promise<void> {
           right: { file_id: 2, timestamp_ms: 7000, thumbnail_revision: "syn-right" },
           kind: "learned_alignment",
           alignment: { left_end_ms: 5000, right_end_ms: 10000, matched_scenes: 3, clip_scenes: 4 },
+          segments: [
+            {
+              left_start_ms: 2000,
+              left_end_ms: 5000,
+              right_start_ms: 7000,
+              right_end_ms: 10000,
+              matched_scenes: 3,
+              total_scenes: 4,
+              intro_outro: false,
+            },
+          ],
+          summary: {
+            picture_source: "learned",
+            matched_scenes: 3,
+            total_scenes: 4,
+            audio_status: "confirmed",
+            audio_similarity_x1000: 890,
+            continuity: "continuous",
+            max_gap_ms: 0,
+            static_background_caution: false,
+          },
+          differing_scenes: [],
         };
         break;
       case "folder_stats": body = folders; break;
@@ -230,6 +252,7 @@ async function mockResponsiveRpc(page: Page): Promise<void> {
           },
         ];
         break;
+      case "count_redownloads": body = 1; break;
       case "list_directories":
         body = {
           base_path: "/synthetic",
@@ -388,19 +411,30 @@ test.describe("responsive regressions (2026-12-11 consensus)", () => {
 
     for (const width of [900, 861, 860]) {
       await page.setViewportSize({ width, height: 800 });
-      await page.waitForTimeout(100);
-      const metrics = await page.evaluate(() => {
-        const main = document.querySelector(".shell__main") as HTMLElement;
-        const closeBtn = document.querySelector(".compare__close") as HTMLElement;
-        return {
-          vw: window.innerWidth,
-          mainScrollW: main.scrollWidth,
-          mainClientW: main.clientWidth,
-          closeRight: closeBtn.getBoundingClientRect().right,
-        };
+      await expect.poll(
+        async () => {
+          const metrics = await page.evaluate(() => {
+            const main = document.querySelector(".shell__main") as HTMLElement;
+            const closeBtn = document.querySelector(".compare__close") as HTMLElement;
+            return {
+              vw: window.innerWidth,
+              mainScrollW: main.scrollWidth,
+              mainClientW: main.clientWidth,
+              closeRight: closeBtn.getBoundingClientRect().right,
+            };
+          });
+          return {
+            vwMatches: metrics.vw === width,
+            mainOverflow: Math.max(0, metrics.mainScrollW - (metrics.mainClientW + 1)),
+            closeOverflow: Math.max(0, metrics.closeRight - (metrics.vw + 1)),
+          };
+        },
+        { message: `width ${width}: splitter did not re-clamp without overflow` },
+      ).toEqual({
+        vwMatches: true,
+        mainOverflow: 0,
+        closeOverflow: 0,
       });
-      expect(metrics.mainScrollW, `width ${width}: .shell__main overflow`).toBeLessThanOrEqual(metrics.mainClientW + 1);
-      expect(metrics.closeRight, `width ${width}: .compare__close past viewport`).toBeLessThanOrEqual(metrics.vw + 1);
     }
   });
 
@@ -561,26 +595,34 @@ test.describe("responsive regressions (2026-12-11 consensus)", () => {
       await page.goto("/");
       await expect(page.locator(".card")).toHaveCount(2);
       await page.addStyleTag({ content: "html { font-size: 200% !important; }" });
-      await page.waitForTimeout(150);
+      const readZoomMetrics = () =>
+        page.evaluate(() => {
+          const bodyFontPx = parseFloat(getComputedStyle(document.body).fontSize);
+          const cards = Array.from(document.querySelectorAll<HTMLElement>(".card"));
+          const card0 = cards[0].getBoundingClientRect();
+          const card1 = cards[1].getBoundingClientRect();
+          const meta0 = (cards[0].querySelector(".card__meta") as HTMLElement).getBoundingClientRect();
+          const brand = document.querySelector(".sidebar__brand") as HTMLElement | null;
+          return {
+            bodyFontPx,
+            docScrollW: document.documentElement.scrollWidth,
+            vw: window.innerWidth,
+            card0H: card0.height,
+            rowGap: card1.top - card0.bottom,
+            metaTopOverflow: card0.top - meta0.top,
+            metaBottomOverflow: meta0.bottom - card0.bottom,
+            brandClip: brand ? brand.scrollWidth - brand.clientWidth : 0,
+          };
+        });
+      await expect.poll(
+        async () => {
+          const m = await readZoomMetrics();
+          return m.bodyFontPx >= 26 && m.card0H >= 240 && m.rowGap >= 0;
+        },
+        { message: `${vp.width}px 200% zoom did not scale card rows without overlap` },
+      ).toBe(true);
 
-      const metrics = await page.evaluate(() => {
-        const bodyFontPx = parseFloat(getComputedStyle(document.body).fontSize);
-        const cards = Array.from(document.querySelectorAll<HTMLElement>(".card"));
-        const card0 = cards[0].getBoundingClientRect();
-        const card1 = cards[1].getBoundingClientRect();
-        const meta0 = (cards[0].querySelector(".card__meta") as HTMLElement).getBoundingClientRect();
-        const brand = document.querySelector(".sidebar__brand") as HTMLElement | null;
-        return {
-          bodyFontPx,
-          docScrollW: document.documentElement.scrollWidth,
-          vw: window.innerWidth,
-          card0H: card0.height,
-          rowGap: card1.top - card0.bottom,
-          metaTopOverflow: card0.top - meta0.top,
-          metaBottomOverflow: meta0.bottom - card0.bottom,
-          brandClip: brand ? brand.scrollWidth - brand.clientWidth : 0,
-        };
-      });
+      const metrics = await readZoomMetrics();
       expect(metrics.bodyFontPx, `${vp.width}px 200% body font-size`).toBeCloseTo(28, 0);
       expect(metrics.docScrollW, `${vp.width}px 200% doc overflow`).toBeLessThanOrEqual(metrics.vw);
       expect(metrics.card0H, `${vp.width}px 200% scaled card height`).toBeGreaterThanOrEqual(240);
@@ -860,5 +902,88 @@ test.describe("mobile bottom navigation bar (<= 720px)", () => {
       return { toastBottom: toastRect.bottom, navTop: navRect.top };
     });
     expect(toastCheck.toastBottom, "toast must stay above the mobile bottom bar").toBeLessThanOrEqual(toastCheck.navTop + 1);
+  });
+
+  test("AG-3, AG-5, AG-6, AG-11: phone touch targets >=44px, CommandPalette input >=16px, cross-route policy cleanup, and toast re-promotion above modal", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mockResponsiveRpc(page);
+    await page.goto("/dashboard");
+    await expect(page.locator("h1.page-title")).toBeVisible();
+
+    await page.getByTestId("command-palette-trigger").click();
+    const palette = page.getByTestId("command-palette");
+    await expect(palette).toBeVisible();
+
+    const paletteMetrics = await page.evaluate(() => {
+      const input = document.querySelector('[data-testid="command-palette-input"]') as HTMLElement;
+      const item = document.querySelector('[data-testid="cmd-item-action-policy-cleanup"]') as HTMLElement;
+      const navLink = document.querySelector('nav.sidebar__nav a') as HTMLElement;
+      return {
+        inputFontSize: parseFloat(getComputedStyle(input).fontSize),
+        itemHeight: item.getBoundingClientRect().height,
+        navHeight: navLink.getBoundingClientRect().height,
+      };
+    });
+    expect(paletteMetrics.inputFontSize, "CommandPalette input font-size must be >= 16px on phone").toBeGreaterThanOrEqual(16);
+    expect(paletteMetrics.itemHeight, "CommandPalette item must be >= 44px on phone").toBeGreaterThanOrEqual(44);
+    expect(paletteMetrics.navHeight, "Bottom nav link must be >= 44px on phone").toBeGreaterThanOrEqual(44);
+
+    await page.getByTestId("cmd-item-action-policy-cleanup").click();
+    await expect(page).toHaveURL(/\/$/);
+    const bulkDialog = page.locator("dialog.dlg__content[open]");
+    await expect(bulkDialog).toBeVisible();
+    await expect(bulkDialog.getByTestId("bulk-policy-select")).toBeVisible();
+
+    const policySelectHeight = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="bulk-policy-select"]') as HTMLElement;
+      return el.getBoundingClientRect().height;
+    });
+    expect(policySelectHeight, "Policy select must be >= 44px on phone").toBeGreaterThanOrEqual(44);
+
+    await page.keyboard.press("Escape");
+    await expect(bulkDialog).toHaveCount(0);
+
+    await page.evaluate(() => {
+      window.dispatchEvent(new ErrorEvent("error", { message: "first synthetic error" }));
+    });
+    await expect(page.getByTestId("error-toast").first()).toBeVisible();
+
+    await page.getByTestId("open-policy-bulk-cleanup").click();
+    await expect(bulkDialog).toBeVisible();
+
+    await page.evaluate(() => {
+      const stack = document.querySelector(".toast-stack") as HTMLElement | null;
+      (window as unknown as { __toastRePromoted?: string[] }).__toastRePromoted = [];
+      stack?.addEventListener("beforetoggle", (ev) => {
+        const te = ev as ToggleEvent;
+        (window as unknown as { __toastRePromoted?: string[] }).__toastRePromoted?.push(
+          `${te.oldState}->${te.newState}`,
+        );
+      });
+      window.dispatchEvent(new ErrorEvent("error", { message: "second synthetic error above modal" }));
+    });
+    const secondToast = page.getByTestId("error-toast").filter({ hasText: "second synthetic error above modal" });
+    await expect(secondToast).toBeVisible();
+
+    const toastState = await page.evaluate(() => {
+      const stack = document.querySelector(".toast-stack") as HTMLElement | null;
+      const toasts = document.querySelectorAll<HTMLElement>('[data-testid="error-toast"]');
+      const last = toasts[toasts.length - 1];
+      const r = last.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return {
+        popoverOpen: stack?.matches(":popover-open") ?? false,
+        transitions: (window as unknown as { __toastRePromoted?: string[] }).__toastRePromoted ?? [],
+        hitTag: hit?.tagName ?? null,
+        hitClass: hit?.className ?? null,
+        inStack: hit !== null && stack !== null && stack.contains(hit),
+        rect: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+      };
+    });
+    expect(toastState.popoverOpen, `toast popover must remain open: ${JSON.stringify(toastState)}`).toBe(true);
+    expect(
+      toastState.transitions,
+      `toast stack must hide and re-show popover to re-promote above modal: ${JSON.stringify(toastState)}`,
+    ).toEqual(["open->closed", "closed->open"]);
   });
 });

@@ -8,6 +8,8 @@ import {
   validateClusterMemberDetailArray,
   validateDeleteResult,
   validateUndoResult,
+  validateUndoResultArray,
+  validateActionResultArray,
   validateBrowseDirectory,
   validateClipOverlapArray,
   validateFailedTaskArray,
@@ -27,7 +29,17 @@ import {
   parseWireErrorBody,
   validateBootstrapState,
   validateDbLocationResult,
+  validateBackupList,
+  validateRestorePreview,
+  validateRestoreRequestResult,
+  validateCancelRestoreResult,
+  validateRelocationSuggestion,
+  WIRE_BACKUP_KINDS,
+  WIRE_RESTORE_REFUSAL_CODES,
+  WIRE_RESTORE_OUTCOME_CODES,
   validateRedownloads,
+  validateRedownloadCount,
+  validateClusterLocation,
   validateMissingHolds,
   validateComparisonEvidence,
 } from "./validate";
@@ -65,6 +77,75 @@ describe("IpcValidationError", () => {
 describe("validateRedownloads", () => {
   it("rejects rows missing deleted-file evidence", () => {
     expect(() => validateRedownloads("list_redownloads", [{ file_id: 2, path: "/x.mp4", size_bytes: 1 }])).toThrow(/deleted_at/);
+  });
+});
+
+describe("validateRedownloadCount", () => {
+  it("accepts non-negative safe integers", () => {
+    expect(validateRedownloadCount("count_redownloads", 0)).toBe(0);
+    expect(validateRedownloadCount("count_redownloads", 42)).toBe(42);
+    expect(validateRedownloadCount("count_redownloads", Number.MAX_SAFE_INTEGER)).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
+  it("rejects negative, non-integer, unsafe, or non-number values", () => {
+    for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, "3", null, undefined, [], {}]) {
+      expect(() => validateRedownloadCount("count_redownloads", bad)).toThrow(IpcValidationError);
+    }
+  });
+});
+
+describe("validateClusterLocation", () => {
+  const tok = "a".repeat(64);
+  const valid = {
+    review: "hold",
+    index: 0,
+    total: 5,
+    view_token: tok,
+    revision: 12,
+  };
+
+  it("accepts null and valid found locations for all review tabs", () => {
+    expect(validateClusterLocation(null)).toBeNull();
+    for (const review of ["unreviewed", "hold", "done"] as const) {
+      expect(validateClusterLocation({ ...valid, review, index: 4, total: 5 })).toEqual({
+        review,
+        index: 4,
+        total: 5,
+        token: tok,
+        revision: 12,
+      });
+    }
+  });
+
+  it("rejects unknown review strings, non-integers, negative index, index >= total, and bad tokens", () => {
+    for (const bad of [
+      undefined,
+      "hold",
+      123,
+      [],
+      { ...valid, review: "Hold" },
+      { ...valid, review: "HOLD" },
+      { ...valid, review: "all" },
+      { ...valid, review: "unknown" },
+      { ...valid, review: 1 },
+      { ...valid, index: -1 },
+      { ...valid, index: 1.5 },
+      { ...valid, index: "0" },
+      { ...valid, index: Number.NaN },
+      { ...valid, index: Number.POSITIVE_INFINITY },
+      { ...valid, index: 5, total: 5 },
+      { ...valid, index: 6, total: 5 },
+      { ...valid, index: 0, total: 0 },
+      { ...valid, total: -1 },
+      { ...valid, total: 2.5 },
+      { ...valid, total: "5" },
+      { ...valid, view_token: "short" },
+      { ...valid, view_token: "G".repeat(64) },
+      { ...valid, revision: -1 },
+      { ...valid, revision: 1.2 },
+    ]) {
+      expect(() => validateClusterLocation(bad)).toThrow(IpcValidationError);
+    }
   });
 });
 
@@ -396,7 +477,7 @@ describe("validateClusterMemberDetailArray", () => {
 describe("validateDeleteResult", () => {
   it("accepts a valid result without reject_code (pre-v12 daemon)", () => {
     expect(
-      validateDeleteResult("delete_files", {
+      validateDeleteResult("delete_redownloaded", {
         ok: true,
         removed_file_ids: [1, 2],
         reclaimed_bytes: 500,
@@ -416,13 +497,13 @@ describe("validateDeleteResult", () => {
 
   it("carries the journal batch_id and rejects non-safe-integer values (v68)", () => {
     const base = { ok: true, removed_file_ids: [1], reclaimed_bytes: 1, detail: "" };
-    expect(validateDeleteResult("delete_files", { ...base, batch_id: 41 }).batch_id).toBe(41);
-    expect(validateDeleteResult("delete_files", { ...base, batch_id: 0 }).batch_id).toBe(0);
+    expect(validateDeleteResult("delete_redownloaded", { ...base, batch_id: 41 }).batch_id).toBe(41);
+    expect(validateDeleteResult("delete_redownloaded", { ...base, batch_id: 0 }).batch_id).toBe(0);
     expect(
-      validateDeleteResult("delete_files", { ...base, batch_id: Number.MAX_SAFE_INTEGER }).batch_id,
+      validateDeleteResult("delete_redownloaded", { ...base, batch_id: Number.MAX_SAFE_INTEGER }).batch_id,
     ).toBe(Number.MAX_SAFE_INTEGER);
-    expect(validateDeleteResult("delete_files", { ...base, batch_id: null }).batch_id).toBeNull();
-    expect(validateDeleteResult("delete_files", base).batch_id).toBeNull();
+    expect(validateDeleteResult("delete_redownloaded", { ...base, batch_id: null }).batch_id).toBeNull();
+    expect(validateDeleteResult("delete_redownloaded", base).batch_id).toBeNull();
 
     for (const bad of [
       "41",
@@ -433,11 +514,11 @@ describe("validateDeleteResult", () => {
       Number.MAX_SAFE_INTEGER + 1,
       -(Number.MAX_SAFE_INTEGER + 1),
     ]) {
-      expect(() => validateDeleteResult("delete_files", { ...base, batch_id: bad })).toThrow(
+      expect(() => validateDeleteResult("delete_redownloaded", { ...base, batch_id: bad })).toThrow(
         IpcValidationError,
       );
       try {
-        validateDeleteResult("delete_files", { ...base, batch_id: bad });
+        validateDeleteResult("delete_redownloaded", { ...base, batch_id: bad });
       } catch (error) {
         expect((error as IpcValidationError).field).toBe("batch_id");
       }
@@ -446,7 +527,7 @@ describe("validateDeleteResult", () => {
 
   it("accepts a guard rejection with reject_code (v12+ daemon)", () => {
     expect(
-      validateDeleteResult("delete_files", {
+      validateDeleteResult("delete_redownloaded", {
         ok: false,
         removed_file_ids: [],
         reclaimed_bytes: 0,
@@ -469,7 +550,7 @@ describe("validateDeleteResult", () => {
 
   it("throws when ok is not a boolean", () => {
     expect(() =>
-      validateDeleteResult("delete_files", {
+      validateDeleteResult("delete_redownloaded", {
         ok: "yes",
         removed_file_ids: [],
         reclaimed_bytes: 0,
@@ -557,6 +638,153 @@ describe("validateUndoResult", () => {
         detail: "",
       }),
     ).toThrow(IpcValidationError);
+  });
+});
+
+describe("validateUndoResultArray", () => {
+  it("accepts an empty array and valid UndoResult items in order", () => {
+    expect(validateUndoResultArray("undo_delete_batches", [])).toEqual([]);
+    expect(
+      validateUndoResultArray("undo_delete_batches", [
+        {
+          ok: true,
+          group_id: 7,
+          restored_file_ids: [2, 3],
+          missing_paths: [],
+          code: "UNDO_RESTORED_ALL",
+          params: { count: "2" },
+          detail: "restored",
+        },
+        {
+          ok: false,
+          group_id: null,
+          restored_file_ids: [],
+          missing_paths: ["/synthetic/missing.mp4"],
+          code: "UNDO_FILES_MISSING",
+          detail: "missing",
+        },
+      ]),
+    ).toEqual([
+      {
+        ok: true,
+        group_id: 7,
+        restored_file_ids: [2, 3],
+        missing_paths: [],
+        code: "UNDO_RESTORED_ALL",
+        params: { count: "2" },
+        detail: "restored",
+      },
+      {
+        ok: false,
+        group_id: null,
+        restored_file_ids: [],
+        missing_paths: ["/synthetic/missing.mp4"],
+        code: "UNDO_FILES_MISSING",
+        params: {},
+        detail: "missing",
+      },
+    ]);
+  });
+
+  it("rejects non-array responses", () => {
+    for (const bad of [
+      null,
+      undefined,
+      "ok",
+      42,
+      { ok: true, group_id: null, restored_file_ids: [], missing_paths: [], detail: "" },
+    ]) {
+      expect(() => validateUndoResultArray("undo_delete_batches", bad)).toThrow(
+        IpcValidationError,
+      );
+    }
+  });
+
+  it("rejects unknown or malformed item shapes with indexed command name", () => {
+    const valid = {
+      ok: true,
+      group_id: 1,
+      restored_file_ids: [10],
+      missing_paths: [],
+      detail: "",
+    };
+    for (const badItem of [
+      null,
+      "not-an-object",
+      {},
+      { ...valid, ok: "yes" },
+      { ...valid, restored_file_ids: ["10"] },
+      { ...valid, missing_paths: "nope" },
+    ]) {
+      try {
+        validateUndoResultArray("undo_delete_batches", [valid, badItem]);
+        expect.unreachable("should have thrown IpcValidationError");
+      } catch (err) {
+        expect(err).toBeInstanceOf(IpcValidationError);
+        expect((err as IpcValidationError).command).toBe("undo_delete_batches[1]");
+      }
+    }
+  });
+});
+
+describe("validateActionResultArray", () => {
+  it("accepts an empty array and valid ActionResult items in order", () => {
+    expect(validateActionResultArray("force_rescan_paths", [])).toEqual([]);
+    expect(
+      validateActionResultArray("force_rescan_paths", [
+        { accepted: true, detail: "queued", code: null, params: {} },
+        {
+          accepted: false,
+          detail: "raw fallback",
+          code: "busy.database_locked",
+          params: { path: "/synthetic/a.mp4" },
+        },
+        { accepted: true, detail: "minimal" },
+      ]),
+    ).toEqual([
+      { accepted: true, detail: "queued", code: null, params: {} },
+      {
+        accepted: false,
+        detail: "raw fallback",
+        code: "busy.database_locked",
+        params: { path: "/synthetic/a.mp4" },
+      },
+      { accepted: true, detail: "minimal", code: null, params: {} },
+    ]);
+  });
+
+  it("rejects non-array responses and malformed ActionResult entries", () => {
+    for (const bad of [
+      null,
+      undefined,
+      "ok",
+      123,
+      { accepted: true, detail: "not an array", code: null, params: {} },
+    ]) {
+      expect(() => validateActionResultArray("force_rescan_paths", bad)).toThrow(
+        IpcValidationError,
+      );
+    }
+
+    const valid = { accepted: true, detail: "ok", code: null, params: {} };
+    for (const badItem of [
+      null,
+      "str",
+      {},
+      { ...valid, accepted: "yes" },
+      { ...valid, detail: 42 },
+      { ...valid, code: 123 },
+      { ...valid, params: ["bad"] },
+      { ...valid, params: { count: 1 } },
+    ]) {
+      try {
+        validateActionResultArray("force_rescan_paths", [valid, badItem]);
+        expect.unreachable("should have thrown IpcValidationError");
+      } catch (err) {
+        expect(err).toBeInstanceOf(IpcValidationError);
+        expect((err as IpcValidationError).command).toBe("force_rescan_paths[1]");
+      }
+    }
   });
 });
 
@@ -925,6 +1153,28 @@ describe("validateComparisonEvidence", () => {
     left: { file_id: 10, timestamp_ms: 2000, thumbnail_revision: "rev-l" },
     right: { file_id: 20, timestamp_ms: 7000, thumbnail_revision: "rev-r" },
     kind: "scene_match",
+    segments: [
+      {
+        left_start_ms: 2000,
+        left_end_ms: 12000,
+        right_start_ms: 7000,
+        right_end_ms: 17000,
+        matched_scenes: 5,
+        total_scenes: 6,
+        intro_outro: false,
+      },
+    ],
+    summary: {
+      picture_source: "phash",
+      matched_scenes: 5,
+      total_scenes: 6,
+      audio_status: "confirmed",
+      audio_similarity_x1000: 880,
+      continuity: "continuous",
+      max_gap_ms: 1000,
+      static_background_caution: false,
+    },
+    differing_scenes: [],
   };
 
   it("requires ordered ranges and scene counts on learned evidence", () => {
@@ -945,6 +1195,61 @@ describe("validateComparisonEvidence", () => {
         right: { ...validPair.right, timestamp_ms: Number.MAX_SAFE_INTEGER },
       }),
     ).toBeTruthy();
+  });
+
+  it("validates v74 segments, summary enums, and differing_scenes bounds", () => {
+    const withDiff = {
+      ...validPair,
+      summary: { ...validPair.summary, static_background_caution: true },
+      differing_scenes: [
+        {
+          left_timestamp_ms: 15000,
+          right_timestamp_ms: 20000,
+          left_thumbnail_revision: "diff-l",
+          right_thumbnail_revision: "diff-r",
+        },
+      ],
+    };
+    expect(validateComparisonEvidence("comparison_evidence", withDiff)).toEqual(withDiff);
+
+    expect(() =>
+      validateComparisonEvidence("comparison_evidence", {
+        ...validPair,
+        segments: [{ ...validPair.segments[0], left_end_ms: 1000 }],
+      }),
+    ).toThrow(IpcValidationError);
+
+    expect(() =>
+      validateComparisonEvidence("comparison_evidence", {
+        ...validPair,
+        segments: [{ ...validPair.segments[0], matched_scenes: 7, total_scenes: 6 }],
+      }),
+    ).toThrow(IpcValidationError);
+
+    expect(() =>
+      validateComparisonEvidence("comparison_evidence", {
+        ...validPair,
+        summary: { ...validPair.summary, audio_status: "maybe" },
+      }),
+    ).toThrow(IpcValidationError);
+    expect(() =>
+      validateComparisonEvidence("comparison_evidence", {
+        ...validPair,
+        summary: { ...validPair.summary, audio_similarity_x1000: 1001 },
+      }),
+    ).toThrow(IpcValidationError);
+
+    expect(() =>
+      validateComparisonEvidence("comparison_evidence", {
+        ...validPair,
+        differing_scenes: Array.from({ length: 4 }, (_, i) => ({
+          left_timestamp_ms: i * 5000,
+          right_timestamp_ms: i * 5000,
+          left_thumbnail_revision: `l${i}`,
+          right_thumbnail_revision: `r${i}`,
+        })),
+      }),
+    ).toThrow(IpcValidationError);
   });
 
   it("rejects unknown kind, missing fields, and unsafe/negative/non-integer timestamps", () => {
@@ -1252,6 +1557,196 @@ describe("validateDbLocationResult", () => {
       { ...result, restart_required: 1 },
     ]) {
       expect(() => validateDbLocationResult("db-location/inspect", bad)).toThrow(IpcValidationError);
+    }
+  });
+});
+
+describe("validateBackupList", () => {
+  const validEntry = {
+    name: "index-1700000000.db",
+    kind: "after_delete" as const,
+    created_at: 1700000000,
+    size_bytes: 4096,
+    schema_version: 5,
+    restorable: true,
+  };
+
+  it("accepts all backup kinds, pending_restore, and last_restore (with null or omitted optionals)", () => {
+    const raw = {
+      backups: WIRE_BACKUP_KINDS.map((kind, i) => ({
+        ...validEntry,
+        name: `backup-${i}.db`,
+        kind,
+        schema_version: i === 3 ? null : 5,
+      })),
+      pending_restore: { name: "backup-0.db", requested_at: 1700000100 },
+      last_restore: {
+        name: "backup-1.db",
+        ok: true,
+        finished_at: 1700000050,
+        before_restore: "before-restore-1700000050.db",
+      },
+    };
+    const parsed = validateBackupList("bootstrap/backups", raw);
+    expect(parsed.backups).toHaveLength(4);
+    expect(parsed.backups[3].schema_version).toBeNull();
+    expect(parsed.pending_restore).toEqual({ name: "backup-0.db", requested_at: 1700000100 });
+    expect(parsed.last_restore).toEqual({
+      name: "backup-1.db",
+      ok: true,
+      code: null,
+      reason: null,
+      finished_at: 1700000050,
+      before_restore: "before-restore-1700000050.db",
+    });
+
+    for (const code of WIRE_RESTORE_OUTCOME_CODES) {
+      const failed = validateBackupList("bootstrap/backups", {
+        backups: [],
+        pending_restore: null,
+        last_restore: {
+          name: "",
+          ok: false,
+          code,
+          reason: "detail",
+          finished_at: 1700000200,
+        },
+      });
+      expect(failed.last_restore?.code).toBe(code);
+    }
+  });
+
+  it("rejects unknown backup kind, unknown last_restore code, empty backup name, or bad numbers", () => {
+    for (const bad of [
+      { backups: [{ ...validEntry, kind: "manual_snapshot" }], pending_restore: null, last_restore: null },
+      { backups: [{ ...validEntry, name: "" }], pending_restore: null, last_restore: null },
+      { backups: [{ ...validEntry, created_at: -1 }], pending_restore: null, last_restore: null },
+      { backups: [{ ...validEntry, size_bytes: 1.5 }], pending_restore: null, last_restore: null },
+      { backups: [], pending_restore: { name: "", requested_at: 1 }, last_restore: null },
+      {
+        backups: [],
+        pending_restore: null,
+        last_restore: { name: "x.db", ok: false, code: "restore.bogus", finished_at: 1 },
+      },
+    ]) {
+      expect(() => validateBackupList("bootstrap/backups", bad)).toThrow(IpcValidationError);
+    }
+  });
+});
+
+describe("validateRestorePreview & validateRestoreRequestResult & validateCancelRestoreResult", () => {
+  const summary = {
+    schema_version: 5,
+    files: 120,
+    decisions: 14,
+    folders: ["/synthetic/a", "/synthetic/b"],
+  };
+  const basePreview = {
+    name: "index-1700000000.db",
+    backup: summary,
+    current: { ...summary, files: 100, folders: ["/synthetic/a"] },
+    folders_added: ["/synthetic/b"],
+    folders_removed: [],
+    needs_update: false,
+    undoable_deletes: 2,
+    refusal: null,
+  };
+
+  it("accepts valid preview (with current or null current) and known refusal codes", () => {
+    expect(validateRestorePreview("bootstrap/backups/preview", basePreview)).toEqual(basePreview);
+    expect(
+      validateRestorePreview("bootstrap/backups/preview", { ...basePreview, current: null }).current,
+    ).toBeNull();
+
+    for (const code of WIRE_RESTORE_REFUSAL_CODES) {
+      const p = validateRestorePreview("bootstrap/backups/preview", {
+        ...basePreview,
+        refusal: { code, params: { count: "3" } },
+      });
+      expect(p.refusal?.code).toBe(code);
+    }
+  });
+
+  it("rejects unknown refusal code or malformed fields", () => {
+    for (const bad of [
+      { ...basePreview, refusal: { code: "restore.unknown_future", params: {} } },
+      { ...basePreview, undoable_deletes: -1 },
+      { ...basePreview, backup: { ...summary, files: "120" } },
+      { ...basePreview, folders_added: [123] },
+    ]) {
+      expect(() => validateRestorePreview("bootstrap/backups/preview", bad)).toThrow(
+        IpcValidationError,
+      );
+    }
+  });
+
+  it("requires restart_required: true in validateRestoreRequestResult", () => {
+    expect(
+      validateRestoreRequestResult("bootstrap/backups/restore", {
+        ...basePreview,
+        restart_required: true,
+      }).restart_required,
+    ).toBe(true);
+    for (const bad of [basePreview, { ...basePreview, restart_required: false }, { ...basePreview, restart_required: "true" }]) {
+      expect(() => validateRestoreRequestResult("bootstrap/backups/restore", bad)).toThrow(
+        IpcValidationError,
+      );
+    }
+  });
+
+  it("validates cancel restore response", () => {
+    expect(validateCancelRestoreResult("bootstrap/backups/cancel", { cancelled: true })).toEqual({
+      cancelled: true,
+    });
+    expect(validateCancelRestoreResult("bootstrap/backups/cancel", { cancelled: false })).toEqual({
+      cancelled: false,
+    });
+    expect(() =>
+      validateCancelRestoreResult("bootstrap/backups/cancel", { cancelled: "yes" }),
+    ).toThrow(IpcValidationError);
+  });
+});
+
+describe("validateRelocationSuggestion", () => {
+  it("accepts RELOCATE_SUGGESTED and RELOCATE_NO_SUGGESTION", () => {
+    expect(
+      validateRelocationSuggestion("suggest_relocation", {
+        accepted: true,
+        detail: "",
+        code: "RELOCATE_SUGGESTED",
+        params: { old: "/synthetic/old", matched: "8", sampled: "10" },
+      }),
+    ).toEqual({
+      code: "RELOCATE_SUGGESTED",
+      old: "/synthetic/old",
+      matched: 8,
+      sampled: 10,
+    });
+
+    expect(
+      validateRelocationSuggestion("suggest_relocation", {
+        accepted: true,
+        detail: "",
+        code: "RELOCATE_NO_SUGGESTION",
+        params: {},
+      }),
+    ).toEqual({ code: "RELOCATE_NO_SUGGESTION" });
+  });
+
+  it("rejects unknown codes, unaccepted actions, and invalid suggestion params", () => {
+    for (const bad of [
+      { accepted: false, detail: "", code: "RELOCATE_NO_SUGGESTION", params: {} },
+      { accepted: true, detail: "", code: "RELOCATE_UNKNOWN", params: {} },
+      { accepted: true, detail: "", code: null, params: {} },
+      { accepted: true, detail: "", code: "RELOCATE_SUGGESTED", params: { old: "", matched: "1", sampled: "1" } },
+      { accepted: true, detail: "", code: "RELOCATE_SUGGESTED", params: { old: "/a", matched: "2", sampled: "1" } },
+      { accepted: true, detail: "", code: "RELOCATE_SUGGESTED", params: { old: "/a", matched: "0", sampled: "0" } },
+      { accepted: true, detail: "", code: "RELOCATE_SUGGESTED", params: { old: "/a", matched: "-1", sampled: "5" } },
+      { accepted: true, detail: "", code: "RELOCATE_SUGGESTED", params: { old: "/a", matched: "1" } },
+    ]) {
+      expect(() => validateRelocationSuggestion("suggest_relocation", bad)).toThrow(
+        IpcValidationError,
+      );
     }
   });
 });

@@ -58,8 +58,9 @@ impl DaemonRequestHandler {
             .map(|file| (file.id, file.path.as_str().to_owned()))
             .collect();
         let now = unix_now();
+
         let batch_id = match self.with_db_mut(|db| {
-            db.transaction(|conn| {
+            db.durable_transaction(|conn| {
                 DeleteJournalRepo::new(conn).record_redownload_pending(
                     journal_mode(mode),
                     &pending,
@@ -117,6 +118,7 @@ impl DaemonRequestHandler {
             };
             match removal {
                 Ok(outcome) => {
+                    self.mark_disposed(batch_id, file.id);
                     if let Some(staged) = staged.as_ref() {
                         crate::delete::cleanup_delete_stage(staged);
                     }
@@ -149,7 +151,8 @@ impl DaemonRequestHandler {
                 }
             }
         }
-        if recovery_pending {
+
+        if recovery_pending && removed.is_empty() {
             return delete_failed_with_code(
                 format!(
                     "삭제 중 복구할 수 없는 오류가 발생했습니다. 저널을 보존했습니다: {}",
@@ -185,13 +188,21 @@ impl DaemonRequestHandler {
                         entries.push((*id, file.path.as_str().to_owned(), BatchFileRole::Deleted));
                     }
                 }
-                DeleteJournalRepo::new(conn)
-                    .finalize_committed(batch_id, true, &entries)
-                    .map(|()| affected)
+                let journal = DeleteJournalRepo::new(conn);
+                let commit_batch_id = if recovery_pending {
+                    let id = journal.record_redownload_pending(journal_mode(mode), &[], now)?;
+                    journal.retain_unrestored(batch_id, &removed)?;
+                    id
+                } else {
+                    batch_id
+                };
+                journal
+                    .finalize_committed(commit_batch_id, true, &entries)
+                    .map(|()| (commit_batch_id, affected))
             })
         });
-        let affected = match finalized {
-            Ok(affected) => affected,
+        let (batch_id, affected) = match finalized {
+            Ok(finalized) => finalized,
             Err(err) => return internal(&err),
         };
         self.refresh_best_copies_after_commit(now, &affected, batch_id);
@@ -241,6 +252,7 @@ impl DaemonRequestHandler {
     ) -> Reply {
         let group_id = req.group_id;
         let selected: Vec<FileId> = req.file_ids.iter().map(|&id| FileId(id)).collect();
+        let started = std::time::Instant::now();
 
         let prepared = self.with_db(|db| {
             let groups = DuplicateGroupsRepo::new(db.conn());
@@ -271,6 +283,23 @@ impl DaemonRequestHandler {
             for id in &to_delete {
                 if let Some(record) = files.get(*id)? {
                     targets.push((*id, record.path.clone(), record.size_bytes, record.mtime_ns));
+                }
+            }
+
+            if link_kind.is_none() {
+                let mut kept_on_disk = false;
+                for id in members.iter().filter(|id| !to_delete.contains(id)) {
+                    if let Some(record) = files.get(*id)?
+                        && self
+                            .remover
+                            .kept_copy_present(&record.path.to_native_path(), record.size_bytes)
+                    {
+                        kept_on_disk = true;
+                        break;
+                    }
+                }
+                if !kept_on_disk {
+                    return Ok(Err(DeleteReject::DeleteAll));
                 }
             }
             let keeper = if link_kind.is_some() {
@@ -341,14 +370,16 @@ impl DaemonRequestHandler {
             None
         };
         let file_ops: &dyn FileRemover = batch_remover.as_deref().unwrap_or(self.remover.as_ref());
+        let prepared_at = started.elapsed();
 
         let now = unix_now();
         let pending_targets: Vec<(FileId, String)> = targets
             .iter()
             .map(|(id, path, _, _)| (*id, path.as_str().to_owned()))
             .collect();
+
         let pending = self.with_db_mut(|db| {
-            db.transaction(|conn| {
+            db.durable_transaction(|conn| {
                 let journal = DeleteJournalRepo::new(conn);
                 let id = journal.record_pending(
                     group_id,
@@ -369,6 +400,7 @@ impl DaemonRequestHandler {
             Ok(id) => id,
             Err(err) => return internal(&err),
         };
+        let journaled_at = started.elapsed();
 
         let mut removed: Vec<FileId> = Vec::new();
         let mut removed_at = HashMap::new();
@@ -421,6 +453,7 @@ impl DaemonRequestHandler {
             };
             match removal {
                 Ok(outcome) => {
+                    self.mark_disposed(pending_batch_id, *id);
                     if let Some(staged) = staged.as_ref() {
                         crate::delete::cleanup_delete_stage(staged);
                     }
@@ -508,7 +541,8 @@ impl DaemonRequestHandler {
                 }
             }
         }
-        if recovery_pending {
+
+        if recovery_pending && removed.is_empty() {
             return delete_failed_with_code(
                 format!(
                     "삭제 중 복구할 수 없는 오류가 발생했습니다. 저널을 보존했습니다: {}",
@@ -549,6 +583,7 @@ impl DaemonRequestHandler {
             );
         }
 
+        let removed_at_fs = started.elapsed();
         let removed_set: std::collections::BTreeSet<FileId> = removed.iter().copied().collect();
         let journaled = self.with_db_mut(|db| {
             db.transaction(|conn| {
@@ -582,18 +617,56 @@ impl DaemonRequestHandler {
                     }
                 }
                 affected.insert(group_id);
-                DeleteJournalRepo::new(conn)
-                    .finalize_committed(pending_batch_id, !survives, &journal_files)
-                    .map(|()| (pending_batch_id, affected))
+                let journal = DeleteJournalRepo::new(conn);
+
+                let commit_batch_id = if recovery_pending {
+                    let id = journal.record_pending(
+                        group_id,
+                        trust,
+                        non_transitive,
+                        keeper.as_ref().map(|(id, _, _, _)| *id).or(best),
+                        journal_mode(mode),
+                        &[],
+                        now,
+                    )?;
+                    if let Some(kind) = link_kind {
+                        journal.set_link_kind(id, journal_link_kind(kind))?;
+                    }
+                    journal.retain_unrestored(pending_batch_id, &removed)?;
+                    id
+                } else {
+                    pending_batch_id
+                };
+                journal
+                    .finalize_committed(commit_batch_id, !survives, &journal_files)
+                    .map(|()| (commit_batch_id, affected))
             })
         });
         let (batch_id, affected) = match journaled {
             Ok(journaled) => journaled,
             Err(err) => return internal(&err),
         };
+        let committed_at = started.elapsed();
 
         self.refresh_best_copies_after_commit(now, &affected, batch_id);
+        let best_at = started.elapsed();
         self.maybe_snapshot(batch_id);
+        let span = |from: std::time::Duration, to: std::time::Duration| {
+            to.saturating_sub(from).as_secs_f64() * 1e3
+        };
+        tracing::info!(
+            stage = "delete_timing",
+            group_id,
+            files = targets.len(),
+            affected_groups = affected.len(),
+            prepare_ms = span(std::time::Duration::ZERO, prepared_at),
+            journal_ms = span(prepared_at, journaled_at),
+            fs_ms = span(journaled_at, removed_at_fs),
+            commit_ms = span(removed_at_fs, committed_at),
+            best_ms = span(committed_at, best_at),
+            snapshot_ms = span(best_at, started.elapsed()),
+            "delete timing"
+        );
 
         let mut parts: Vec<String> = Vec::new();
         if trashed_count > 0 {
@@ -672,11 +745,57 @@ impl DaemonRequestHandler {
         }
     }
 
+    fn mark_disposed(&self, batch_id: i64, file_id: FileId) {
+        if let Err(error) = self.with_db_mut(|db| {
+            db.transaction(|conn| {
+                DeleteJournalRepo::new(conn).mark_disposed(batch_id, file_id, unix_now())
+            })
+        }) {
+            tracing::warn!(%error, batch_id, file_id = file_id.0, "could not record a disposed delete target");
+        }
+    }
+
+    pub fn wait_post_delete_snapshots(&self, timeout: std::time::Duration) -> bool {
+        self.snapshots.wait_idle(timeout)
+    }
+
     pub(super) fn maybe_snapshot(&self, batch_id: i64) {
         let Some(dir) = &self.backup_dir else {
             return;
         };
-        if batch_id % SNAPSHOT_EVERY_BATCHES != 0 {
+        let due_now = batch_id % SNAPSHOT_EVERY_BATCHES == 0;
+        let begun = self.snapshots.try_begin(due_now);
+        if !begun && !due_now {
+            return;
+        }
+        let source = self.with_db(|db| {
+            Ok(db
+                .path()
+                .map(std::path::Path::to_path_buf)
+                .map(|path| (path, db.schema_version())))
+        });
+        if let Ok(Some((db_path, Ok(version)))) = source {
+            if !begun {
+                return;
+            }
+            let Some(lease) = self.throttle_control.work_barrier.enter() else {
+                self.snapshots.finish_without_run();
+                return;
+            };
+            BackgroundSnapshot::run(
+                &self.snapshots,
+                db_path,
+                version,
+                dir.clone(),
+                lease,
+                batch_id,
+            );
+            return;
+        }
+        if begun {
+            self.snapshots.finish_without_run();
+        }
+        if !due_now {
             return;
         }
         let result = self.with_db(|db| crate::backup::snapshot_into(db, dir, unix_now()));
@@ -690,8 +809,41 @@ impl DaemonRequestHandler {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     pub(super) fn undo_last_delete(&self, expected_batch_id: Option<i64>) -> Reply {
+        self.undo_last_delete_with(expected_batch_id, &mut SharedRestore::default())
+    }
+
+    pub(super) fn undo_batches(&self, batch_ids: &[i64]) -> Vec<Reply> {
+        let mut shared = SharedRestore::default();
+        let mut replies = Vec::new();
+        for &batch_id in batch_ids.iter().rev() {
+            let reply = {
+                let Some(_work) = self.throttle_control.work_barrier.enter() else {
+                    replies.push(super::reset_in_progress_reply());
+                    break;
+                };
+                let mut journal = self
+                    .journal_ops
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                *journal = None;
+                self.undo_last_delete_with(Some(batch_id), &mut shared)
+            };
+            let restored = matches!(&reply.0, Response::Undo(result) if result.ok);
+            replies.push(reply);
+            if !restored {
+                break;
+            }
+        }
+        replies
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn undo_last_delete_with<'a>(
+        &'a self,
+        expected_batch_id: Option<i64>,
+        shared: &mut SharedRestore<'a>,
+    ) -> Reply {
         let now = unix_now();
         let batch = match self.with_db(|db| DeleteJournalRepo::new(db.conn()).last()) {
 
@@ -735,15 +887,26 @@ impl DaemonRequestHandler {
             }));
         }
 
+        let list_started = std::time::Instant::now();
         let restore_batch = if batch.mode == DeleteBatchMode::Trash {
-            match self.remover.begin_restore_batch() {
-                Ok(remover) => remover,
-                Err(error) => return internal(&error.into()),
+            if !shared.opened {
+                match self.remover.begin_restore_batch() {
+                    Ok(remover) => shared.batch = remover,
+                    Err(error) => return internal(&error.into()),
+                }
+                shared.opened = true;
             }
+            shared.batch.as_deref()
         } else {
             None
         };
-        let file_ops: &dyn FileRemover = restore_batch.as_deref().unwrap_or(self.remover.as_ref());
+        let timing = UndoTiming {
+            batch_id: batch.id,
+            started: list_started,
+            list_ms: list_started.elapsed().as_secs_f64() * 1e3,
+            files_done_ms: std::cell::Cell::new(0.0),
+        };
+        let file_ops: &dyn FileRemover = restore_batch.unwrap_or(self.remover.as_ref());
         let restore_group = match self.with_db(|db| {
             Ok(batch.kind == dupesift_db::repo::DeleteBatchKind::Group
                 && !crate::rebuild_history::is_historic_group(db.conn(), batch.group_id)?)
@@ -866,6 +1029,9 @@ impl DaemonRequestHandler {
             }
         }
 
+        timing
+            .files_done_ms
+            .set(list_started.elapsed().as_secs_f64() * 1e3);
         let undone = if restorable.is_empty() {
             Ok(Some((batch, Vec::new(), missing, restore_group)))
         } else {
@@ -1010,10 +1176,34 @@ pub(super) fn journal_mode(mode: DeleteMode) -> DeleteBatchMode {
 }
 
 fn file_matches_record(path: &std::path::Path, record: &dupesift_db::repo::FileRecord) -> bool {
-    std::fs::metadata(path).is_ok_and(|meta| {
-        meta.is_file()
-            && i64::try_from(meta.len()).is_ok_and(|len| len == record.size_bytes)
-            && fs_mtime_ns(&meta) == Some(record.mtime_ns)
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    let Ok(size) = u64::try_from(record.size_bytes) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() != size || fs_mtime_ns(&meta) != Some(record.mtime_ns) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if record
+            .inode
+            .is_some_and(|inode| u64::try_from(inode).ok() != Some(meta.ino()))
+        {
+            return false;
+        }
+    }
+    let quick = record
+        .quick_hash
+        .filter(|_| record.quick_hash_version == Some(dupesift_fingerprint::QUICK_HASH_VERSION));
+    if let Some(expected) = quick {
+        return dupesift_fingerprint::content_hash::quick_hash_file(path, size, || false, |_| {})
+            .is_ok_and(|actual| actual == expected);
+    }
+    record.content_hash.is_some_and(|expected| {
+        dupesift_fingerprint::content_hash::hash_file(path).is_ok_and(|actual| actual == expected)
     })
 }
 
@@ -1031,137 +1221,233 @@ fn ipc_link_kind(kind: dupesift_db::repo::DeleteBatchLinkKind) -> dupesift_ipc::
     }
 }
 
-#[allow(clippy::too_many_lines)]
 pub fn reconcile_pending_deletes(db: &mut Database, now: i64) -> Result<usize> {
     let pending = DeleteJournalRepo::new(db.conn()).list_pending()?;
     let mut finalized = 0usize;
     let mut affected_groups = BTreeSet::new();
+    let mut first_error = None;
     for batch in pending {
-        let keeper = if batch.link_kind.is_some() {
-            let members = DuplicateGroupsRepo::new(db.conn()).list_members(batch.group_id)?;
-            let selected: BTreeSet<_> = batch.files.iter().map(|file| file.file_id).collect();
-            let keeper = batch
-                .best_file_id
-                .filter(|id| !selected.contains(id))
-                .or_else(|| members.into_iter().find(|id| !selected.contains(id)));
-            keeper
-                .map(|id| FilesRepo::new(db.conn()).get(id))
-                .transpose()?
-                .flatten()
-                .map(|file| file.path.to_native_path())
-        } else {
-            None
-        };
-        let mut absent = Vec::new();
-        for file in batch
-            .files
-            .iter()
-            .filter(|file| file.role == BatchFileRole::Deleted)
-        {
-            let Some(record) = FilesRepo::new(db.conn()).get(file.file_id)? else {
-                continue;
-            };
-            let original = record.path.to_native_path();
-            let recovery = crate::delete::delete_stage_path(&original, batch.id)?;
-            let original_present = original.try_exists()?;
-            if recovery != original && recovery.try_exists()? {
-                if original_present {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::AlreadyExists,
-                        "delete recovery target is occupied; preserving pending journal",
-                    )
-                    .into());
-                }
-                crate::delete::restore_staged_without_overwrite(&recovery, &original)?;
-                crate::delete::cleanup_delete_stage(&recovery);
-                continue;
+        match reconcile_pending_batch(db, &batch, now) {
+            Ok(Some(batch_affected)) => {
+                affected_groups.extend(batch_affected);
+                finalized += 1;
             }
-            let replacement_present =
-                batch
-                    .link_kind
-                    .zip(keeper.as_ref())
-                    .is_some_and(|(kind, keeper)| {
-                        crate::delete::link_targets(&original, keeper, ipc_link_kind(kind))
-                            .unwrap_or(false)
-                    });
-            if !original_present {
-
-                let parent = original.parent().ok_or_else(|| {
-                    std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing delete parent")
-                })?;
-                if !std::fs::metadata(parent)?.is_dir() {
-                    return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory).into());
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(batch_id = batch.id, %error, "pending delete batch left for a later reconcile");
+                if first_error.is_none() {
+                    first_error = Some(error);
                 }
-            }
-            if !original_present || replacement_present {
-                absent.push((file.file_id, file.path.clone()));
             }
         }
-        if absent.is_empty() {
-            db.transaction(|conn| DeleteJournalRepo::new(conn).remove(batch.id))?;
-            continue;
-        }
-        let deleted: Vec<_> = absent.iter().map(|(id, _)| *id).collect();
-        let batch_affected = db.transaction(|conn| {
-            let files = FilesRepo::new(conn);
-            if batch.kind == dupesift_db::repo::DeleteBatchKind::Redownload {
-                let affected = remove_deleted_from_groups(conn, &deleted, now)?;
-                bump_revision_for_redownload_list(conn, &affected)?;
-                for &id in &deleted {
-                    files.mark_deleted(id, now)?;
-                }
-                let entries: Vec<_> = absent
-                    .iter()
-                    .map(|(id, path)| (*id, path.clone(), BatchFileRole::Deleted))
-                    .collect();
-                return DeleteJournalRepo::new(conn)
-                    .finalize_committed(batch.id, true, &entries)
-                    .map(|()| affected);
-            }
-            let groups = DuplicateGroupsRepo::new(conn);
-            let absent_set: BTreeSet<_> = deleted.iter().copied().collect();
-            let survivors: Vec<FileId> = groups
-                .list_members(batch.group_id)?
-                .into_iter()
-                .filter(|id| !absent_set.contains(id))
-                .collect();
-            let mut journal_files: Vec<(FileId, String, BatchFileRole)> = absent
-                .iter()
-                .map(|(id, path)| (*id, path.clone(), BatchFileRole::Deleted))
-                .collect();
-            for id in &survivors {
-                if let Some(record) = files.get(*id)? {
-                    journal_files.push((
-                        *id,
-                        record.path.as_str().to_owned(),
-                        BatchFileRole::Survivor,
-                    ));
-                }
-            }
-            for &id in &deleted {
-                files.mark_deleted(id, now)?;
-            }
-            let mut affected = remove_deleted_from_groups(conn, &deleted, now)?;
-            let groups_changed = !affected.is_empty();
-            let group_dropped = survivors.len() < 2;
-            if group_dropped && groups.get(batch.group_id)?.is_some() {
-                groups.delete(batch.group_id)?;
-                if !groups_changed {
-                    SystemMetadataRepo::new(conn).bump_groups_revision()?;
-                }
-            }
-            affected.insert(batch.group_id);
-            DeleteJournalRepo::new(conn)
-                .finalize_committed(batch.id, group_dropped, &journal_files)
-                .map(|()| affected)
-        })?;
-        affected_groups.extend(batch_affected);
-        finalized += 1;
     }
     if finalized > 0 {
         assign_best_copies_for_groups(db, now, &affected_groups)?;
     }
-    Ok(finalized)
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(finalized),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn reconcile_pending_batch(
+    db: &mut Database,
+    batch: &dupesift_db::repo::DeleteBatch,
+    now: i64,
+) -> Result<Option<BTreeSet<i64>>> {
+    let keeper = if batch.link_kind.is_some() {
+        let members = DuplicateGroupsRepo::new(db.conn()).list_members(batch.group_id)?;
+        let selected: BTreeSet<_> = batch.files.iter().map(|file| file.file_id).collect();
+        let keeper = batch
+            .best_file_id
+            .filter(|id| !selected.contains(id))
+            .or_else(|| members.into_iter().find(|id| !selected.contains(id)));
+        keeper
+            .map(|id| FilesRepo::new(db.conn()).get(id))
+            .transpose()?
+            .flatten()
+            .map(|file| file.path.to_native_path())
+    } else {
+        None
+    };
+    let disposed = DeleteJournalRepo::new(db.conn()).disposed_files(batch.id)?;
+    let mut unsettled: Vec<FileId> = Vec::new();
+    let mut absent = Vec::new();
+    let mut stages = Vec::new();
+    for file in batch
+        .files
+        .iter()
+        .filter(|file| file.role == BatchFileRole::Deleted)
+    {
+        let Some(record) = FilesRepo::new(db.conn()).get(file.file_id)? else {
+            continue;
+        };
+        let original = record.path.to_native_path();
+        let recovery = crate::delete::delete_stage_path(&original, batch.id)?;
+        let original_present = original.try_exists()?;
+        if recovery != original && recovery.try_exists()? {
+            if original_present {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "delete recovery target is occupied; preserving pending journal",
+                )
+                .into());
+            }
+            crate::delete::restore_staged_without_overwrite(&recovery, &original)?;
+            crate::delete::cleanup_delete_stage(&recovery);
+            continue;
+        }
+
+        let replacement_present = match (batch.link_kind, original_present) {
+            (Some(kind), true) => {
+                let keeper = keeper.as_ref().ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "link replacement keeper is unknown; preserving pending journal",
+                    )
+                })?;
+                crate::delete::link_targets(&original, keeper, ipc_link_kind(kind))?
+            }
+            _ => false,
+        };
+        if !original_present {
+
+            let parent = original.parent().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "missing delete parent")
+            })?;
+            if !std::fs::metadata(parent)?.is_dir() {
+                return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory).into());
+            }
+
+            if !disposed.contains(&file.file_id) {
+                unsettled.push(file.file_id);
+                continue;
+            }
+        }
+        if !original_present || replacement_present {
+            absent.push((file.file_id, file.path.clone()));
+        }
+        stages.push(recovery);
+    }
+
+    let settled: Vec<FileId> = batch
+        .files
+        .iter()
+        .filter(|file| file.role == BatchFileRole::Deleted && !unsettled.contains(&file.file_id))
+        .map(|file| file.file_id)
+        .collect();
+    if absent.is_empty() {
+        db.transaction(|conn| {
+            let journal = DeleteJournalRepo::new(conn);
+            if unsettled.is_empty() {
+                journal.remove(batch.id)
+            } else {
+                journal.retain_unrestored(batch.id, &settled)
+            }
+        })?;
+        cleanup_delete_stages(&stages);
+        if !unsettled.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "delete target vanished without a recorded disposal; preserving pending journal",
+            )
+            .into());
+        }
+        return Ok(None);
+    }
+    if !unsettled.is_empty() {
+        tracing::warn!(
+            batch_id = batch.id,
+            unsettled = unsettled.len(),
+            "delete targets vanished without a recorded disposal; keeping them pending"
+        );
+    }
+    let deleted: Vec<_> = absent.iter().map(|(id, _)| *id).collect();
+    let batch_affected = db.transaction(|conn| {
+        let files = FilesRepo::new(conn);
+        let journal = DeleteJournalRepo::new(conn);
+        let commit_batch_id = if unsettled.is_empty() {
+            batch.id
+        } else {
+            let id = if batch.kind == dupesift_db::repo::DeleteBatchKind::Redownload {
+                journal.record_redownload_pending(batch.mode, &[], batch.created_at)?
+            } else {
+                journal.record_pending(
+                    batch.group_id,
+                    batch.trust_level,
+                    batch.non_transitive,
+                    batch.best_file_id,
+                    batch.mode,
+                    &[],
+                    batch.created_at,
+                )?
+            };
+            if let Some(kind) = batch.link_kind {
+                journal.set_link_kind(id, kind)?;
+            }
+            journal.retain_unrestored(batch.id, &settled)?;
+            id
+        };
+        if batch.kind == dupesift_db::repo::DeleteBatchKind::Redownload {
+            let affected = remove_deleted_from_groups(conn, &deleted, now)?;
+            bump_revision_for_redownload_list(conn, &affected)?;
+            for &id in &deleted {
+                files.mark_deleted(id, now)?;
+            }
+            let entries: Vec<_> = absent
+                .iter()
+                .map(|(id, path)| (*id, path.clone(), BatchFileRole::Deleted))
+                .collect();
+            return journal
+                .finalize_committed(commit_batch_id, true, &entries)
+                .map(|()| affected);
+        }
+        let groups = DuplicateGroupsRepo::new(conn);
+        let absent_set: BTreeSet<_> = deleted.iter().copied().collect();
+        let survivors: Vec<FileId> = groups
+            .list_members(batch.group_id)?
+            .into_iter()
+            .filter(|id| !absent_set.contains(id))
+            .collect();
+        let mut journal_files: Vec<(FileId, String, BatchFileRole)> = absent
+            .iter()
+            .map(|(id, path)| (*id, path.clone(), BatchFileRole::Deleted))
+            .collect();
+        for id in &survivors {
+            if let Some(record) = files.get(*id)? {
+                journal_files.push((
+                    *id,
+                    record.path.as_str().to_owned(),
+                    BatchFileRole::Survivor,
+                ));
+            }
+        }
+        for &id in &deleted {
+            files.mark_deleted(id, now)?;
+        }
+        let mut affected = remove_deleted_from_groups(conn, &deleted, now)?;
+        let groups_changed = !affected.is_empty();
+        let group_dropped = survivors.len() < 2;
+        if group_dropped && groups.get(batch.group_id)?.is_some() {
+            groups.delete(batch.group_id)?;
+            if !groups_changed {
+                SystemMetadataRepo::new(conn).bump_groups_revision()?;
+            }
+        }
+        affected.insert(batch.group_id);
+        journal
+            .finalize_committed(commit_batch_id, group_dropped, &journal_files)
+            .map(|()| affected)
+    })?;
+    cleanup_delete_stages(&stages);
+    Ok(Some(batch_affected))
+}
+
+fn cleanup_delete_stages(stages: &[std::path::PathBuf]) {
+    for stage in stages {
+        crate::delete::cleanup_delete_stage(stage);
+    }
 }
 
 pub(crate) fn queue_near_survivors_for_regroup(
@@ -1246,4 +1532,148 @@ pub(super) fn delete_failed_with_code(
         code,
         params,
     }))
+}
+
+#[derive(Default)]
+pub(super) struct SharedRestore<'a> {
+    opened: bool,
+    batch: Option<Box<dyn FileRemover + 'a>>,
+}
+
+struct UndoTiming {
+    batch_id: i64,
+    started: std::time::Instant,
+    list_ms: f64,
+    files_done_ms: std::cell::Cell<f64>,
+}
+
+impl Drop for UndoTiming {
+    fn drop(&mut self) {
+        tracing::info!(
+            stage = "undo_timing",
+            batch_id = self.batch_id,
+            list_ms = self.list_ms,
+            files_ms = self.files_done_ms.get() - self.list_ms,
+            total_ms = self.started.elapsed().as_secs_f64() * 1e3,
+            "undo timing"
+        );
+    }
+}
+
+pub(crate) const SNAPSHOT_MIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(300);
+
+pub(crate) struct BackgroundSnapshot {
+    state: std::sync::Mutex<SnapshotState>,
+    idle: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct SnapshotState {
+    running: bool,
+    due: bool,
+    last_started: Option<std::time::Instant>,
+    previous_started: Option<std::time::Instant>,
+    min_interval: std::time::Duration,
+}
+
+impl Default for BackgroundSnapshot {
+    fn default() -> Self {
+        Self::with_min_interval(SNAPSHOT_MIN_INTERVAL)
+    }
+}
+
+impl SnapshotState {
+    fn take_due(&mut self) -> bool {
+        let interval_passed = self
+            .last_started
+            .is_none_or(|started| started.elapsed() >= self.min_interval);
+        if !self.due || !interval_passed {
+            return false;
+        }
+        self.due = false;
+        self.previous_started = self.last_started;
+        self.last_started = Some(std::time::Instant::now());
+        true
+    }
+}
+
+impl BackgroundSnapshot {
+    pub(crate) fn with_min_interval(min_interval: std::time::Duration) -> Self {
+        Self {
+            state: std::sync::Mutex::new(SnapshotState {
+                min_interval,
+                ..SnapshotState::default()
+            }),
+            idle: std::sync::Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, SnapshotState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn try_begin(&self, due_now: bool) -> bool {
+        let mut state = self.lock();
+        state.due |= due_now;
+        if state.running || !state.take_due() {
+            return false;
+        }
+        state.running = true;
+        true
+    }
+
+    fn finish_without_run(&self) {
+        let mut state = self.lock();
+        state.running = false;
+        state.due = true;
+        state.last_started = state.previous_started;
+        self.idle.notify_all();
+    }
+
+    fn run(
+        this: &std::sync::Arc<Self>,
+        db_path: std::path::PathBuf,
+        version: u32,
+        dir: std::path::PathBuf,
+        lease: crate::work_barrier::WorkLease,
+        batch_id: i64,
+    ) {
+        let runner = std::sync::Arc::clone(this);
+        let spawned = std::thread::Builder::new()
+            .name("post-delete-snapshot".to_owned())
+            .spawn(move || {
+                let _lease = lease;
+                loop {
+                    match crate::backup::snapshot_file_into(&db_path, version, &dir, unix_now()) {
+                        Ok(path) => tracing::info!(path = %crate::redact::redact_fs_path(&path), batch_id, "post-delete index snapshot written"),
+                        Err(err) => tracing::warn!(error = %err, batch_id, "post-delete index snapshot failed; continuing"),
+                    }
+                    let mut state = runner.lock();
+                    if state.take_due() {
+                        continue;
+                    }
+                    state.running = false;
+                    runner.idle.notify_all();
+                    break;
+                }
+            });
+        if let Err(error) = spawned {
+            tracing::warn!(%error, batch_id, "could not start the post-delete snapshot thread");
+            this.finish_without_run();
+        }
+    }
+
+    pub(crate) fn wait_idle(&self, timeout: std::time::Duration) -> bool {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (state, _) = self
+            .idle
+            .wait_timeout_while(state, timeout, |state| state.running)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        !state.running
+    }
 }

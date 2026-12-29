@@ -13,6 +13,7 @@ mod near_index;
 mod partial_mih;
 mod progress;
 mod regroup_queue;
+mod relocation;
 mod reset;
 mod review_decisions;
 mod scan_checkpoint;
@@ -25,9 +26,11 @@ mod whole_index;
 
 pub use analysis_state::{AnalysisStateRepo, MissingAnalysis};
 pub use daemon_settings::DaemonSettingsRepo;
+#[cfg(any(test, feature = "test-support"))]
+pub use delete_journal::NewDeleteBatch;
 pub use delete_journal::{
     BatchFileRole, DeleteBatch, DeleteBatchFile, DeleteBatchKind, DeleteBatchLinkKind,
-    DeleteBatchMode, DeleteJournalRepo, NewDeleteBatch,
+    DeleteBatchMode, DeleteJournalRepo,
 };
 pub use duplicate_groups::{DuplicateGroup, DuplicateGroupsRepo, GroupMemberRecord, TrustLevel};
 pub use files::{
@@ -49,6 +52,7 @@ pub use partial_mih::{
 };
 pub use progress::{ProgressRepo, ProgressTotals, RootProgressTotals};
 pub use regroup_queue::RegroupQueueRepo;
+pub use relocation::{RelocationOutcome, RelocationRefusal, RelocationRepo, rebase_storage};
 pub use reset::ResetRepo;
 pub use review_decisions::{
     ReviewDecision, ReviewDecisionsRepo, ReviewPair, StagingReviewDecision,

@@ -257,6 +257,43 @@ fn prepared_file_releases_volume_permit_on_cancel_or_file_change() {
 }
 
 #[test]
+fn unchanged_partial_pass_skips_replay_until_results_or_settings_change() {
+    use super::*;
+    use tracing_subscriber::prelude::*;
+    let mut handler = IndexingHandler::new(
+        dupesift_db::open_in_memory().unwrap(),
+        FfmpegBinaries::new("missing".into(), "missing".into()),
+        || 100,
+    )
+    .with_partial_clips(true);
+    let log = crate::LogBuffer::new(256);
+    dupesift_core::tracing_init::with_test_subscriber(
+        tracing_subscriber::registry().with(log.layer()),
+        || {
+            handler.rebuild_phash_matches().unwrap();
+
+            handler.configure_partial_index(true);
+            handler.rebuild_phash_matches().unwrap();
+            handler.rebuild_phash_matches().unwrap();
+            DuplicateGroupsRepo::new(handler.worker.db.conn())
+                .create(TrustLevel::Possible, 100)
+                .unwrap();
+            handler.rebuild_phash_matches().unwrap();
+            handler.partial_max_distance += 1;
+            handler.configure_partial_index(true);
+            handler.rebuild_phash_matches().unwrap();
+        },
+    );
+    assert_eq!(
+        log.snapshot(256)
+            .iter()
+            .filter(|entry| entry.message.contains("partial rebuild outcome"))
+            .count(),
+        3
+    );
+}
+
+#[test]
 fn last_indexed_latency_is_logged_once_per_new_completion() {
     use crate::TaskHandler;
     use tracing_subscriber::prelude::*;
@@ -4092,6 +4129,76 @@ mod partial_off_inertness_guards {
     }
 
     #[test]
+    fn partial_reuse_matches_forced_replay_row_for_row() {
+        fn hashes(db: &Database) -> [blake3::Hash; 3] {
+            [
+                "SELECT * FROM similarity_edges ORDER BY group_id, file_a, file_b",
+                "SELECT * FROM duplicate_groups ORDER BY id",
+                "SELECT * FROM duplicate_group_members ORDER BY group_id, file_id",
+            ]
+            .map(|sql| {
+                let mut stmt = db.conn().prepare(sql).unwrap();
+                let columns = stmt.column_count();
+                let mut rows = stmt.query([]).unwrap();
+                let mut hash = blake3::Hasher::new();
+                while let Some(row) = rows.next().unwrap() {
+                    for i in 0..columns {
+                        hash.update(format!("{:?}\n", row.get_ref(i).unwrap()).as_bytes());
+                    }
+                }
+                hash.finalize()
+            })
+        }
+        let (mut handler, _, _, c, d) = seed_dual_signal_corpus(true);
+        handler.rebuild_matches().unwrap();
+        assert_eq!(possible_groups(&handler.worker.db), vec![sorted_pair(c, d)]);
+        let original = hashes(&handler.worker.db);
+        handler.configure_partial_index(true);
+        handler.rebuild_matches().unwrap();
+        assert!(handler.partial_index.matches().is_empty());
+        assert_eq!(hashes(&handler.worker.db), original);
+
+        dupesift_db::repo::SystemMetadataRepo::new(handler.worker.db.conn())
+            .set("operation_id", "force-replay")
+            .unwrap();
+        handler.rebuild_matches().unwrap();
+        assert!(!handler.partial_index.matches().is_empty());
+        assert_eq!(hashes(&handler.worker.db), original);
+    }
+
+    #[test]
+    fn failed_partial_pass_cannot_publish_reuse_key() {
+        let (mut handler, ..) = seed_dual_signal_corpus(true);
+        handler
+            .worker
+            .db
+            .conn()
+            .execute_batch(
+                "CREATE TEMP TRIGGER fail_ack BEFORE DELETE ON regroup_queue
+             BEGIN SELECT RAISE(ABORT, 'injected acknowledgement failure'); END;",
+            )
+            .unwrap();
+        assert!(handler.rebuild_matches().is_err());
+        assert!(
+            !dupesift_db::repo::PartialMihRepo::new(handler.worker.db.conn())
+                .results_current()
+                .unwrap()
+        );
+        handler
+            .worker
+            .db
+            .conn()
+            .execute_batch("DROP TRIGGER fail_ack")
+            .unwrap();
+        handler.rebuild_matches().unwrap();
+        assert!(
+            dupesift_db::repo::PartialMihRepo::new(handler.worker.db.conn())
+                .results_current()
+                .unwrap()
+        );
+    }
+
+    #[test]
     fn live_toggle_round_trip_reshapes_possible_groups() {
         let (mut handler, _a, _b, c, d) = seed_dual_signal_corpus(false);
 
@@ -4117,6 +4224,14 @@ mod partial_off_inertness_guards {
             possible_groups(&handler.worker.db).is_empty(),
             "OFF again: ON 때 만든 부분 클립 그룹은 지워지고 다시 만들지 않는다",
         );
+        assert!(
+            !dupesift_db::repo::PartialMihRepo::new(handler.worker.db.conn())
+                .results_current()
+                .unwrap()
+        );
+        handler.set_partial_clips_live(true);
+        handler.rebuild_matches().unwrap();
+        assert_eq!(possible_groups(&handler.worker.db), vec![sorted_pair(c, d)]);
     }
 }
 

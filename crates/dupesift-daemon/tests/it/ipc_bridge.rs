@@ -208,6 +208,10 @@ impl FileRemover for RecordingRemover {
             DeleteMode::Permanent => RemoveOutcome::PermanentlyDeleted,
         })
     }
+
+    fn kept_copy_present(&self, _path: &Path, _expected_size: i64) -> bool {
+        true
+    }
 }
 
 struct HardDeleteFallbackRemover;
@@ -216,6 +220,10 @@ impl FileRemover for HardDeleteFallbackRemover {
     fn remove(&self, _path: &Path, _mode: DeleteMode) -> std::io::Result<RemoveOutcome> {
         Ok(RemoveOutcome::PermanentlyDeleted)
     }
+
+    fn kept_copy_present(&self, _path: &Path, _expected_size: i64) -> bool {
+        true
+    }
 }
 
 struct AlwaysAbsentRemover;
@@ -223,6 +231,10 @@ struct AlwaysAbsentRemover;
 impl FileRemover for AlwaysAbsentRemover {
     fn remove(&self, _path: &Path, _mode: DeleteMode) -> std::io::Result<RemoveOutcome> {
         Ok(RemoveOutcome::AlreadyAbsent)
+    }
+
+    fn kept_copy_present(&self, _path: &Path, _expected_size: i64) -> bool {
+        true
     }
 }
 
@@ -347,19 +359,23 @@ fn on_disk_mtime_ns(path: &std::path::Path) -> i64 {
 }
 
 fn seed_rich(db: &Database, path: &str, size_bytes: i64, hash_byte: u8) -> FileId {
-    let (size_bytes, mtime_ns) = match std::fs::metadata(path) {
+
+    let (size_bytes, mtime_ns, content_hash) = match std::fs::metadata(path) {
         Ok(meta) => (
             i64::try_from(meta.len()).unwrap_or(i64::MAX),
             on_disk_mtime_ns(std::path::Path::new(path)),
+
+            dupesift_fingerprint::content_hash::hash_file(std::path::Path::new(path))
+                .unwrap_or_else(|_| Blake3Hash::from_bytes([hash_byte; HASH_LEN])),
         ),
-        Err(_) => (size_bytes, 0),
+        Err(_) => (size_bytes, 0, Blake3Hash::from_bytes([hash_byte; HASH_LEN])),
     };
     let new_file = NewFile {
         path: NormalizedPath::new(path),
         size_bytes,
         mtime_ns,
         inode: None,
-        content_hash: Some(Blake3Hash::from_bytes([hash_byte; HASH_LEN])),
+        content_hash: Some(content_hash),
         codec: Some(Codec::H264),
         container: Some("mp4".to_owned()),
         duration: Some(VideoDuration::from_millis(60_000)),
@@ -1832,6 +1848,104 @@ async fn move_to_trash_removes_member_and_keeps_group_alive() {
 }
 
 #[tokio::test]
+async fn cluster_locate_finds_the_tab_and_row_of_a_group() {
+    let h = spawn_seeded(seed_trio);
+    let mut client = InProcessClient::new(h.handler.clone());
+    let locate =
+        |group_id, reviews: Vec<ReviewStatus>| Request::ClusterLocate { group_id, reviews };
+
+    let found = client
+        .request(&locate(
+            1,
+            vec![ReviewStatus::Done, ReviewStatus::Unreviewed],
+        ))
+        .await
+        .expect("locate");
+    let Response::ClusterLocation(Some(location)) = found else {
+        panic!("expected a location, got {found:?}");
+    };
+    assert_eq!(
+        location.review,
+        ReviewStatus::Unreviewed,
+        "not in Done, found in Unreviewed"
+    );
+    assert_eq!((location.index, location.total), (0, 1));
+
+    let page = client
+        .request(&Request::ClusterPage {
+            query: dupesift_ipc::protocol::ClusterQuery {
+                trust: None,
+                review: ReviewStatus::Unreviewed,
+                search: None,
+                sort: None,
+            },
+            limit: 10,
+            offset: 0,
+        })
+        .await
+        .expect("page");
+    let Response::ClusterPage(page) = page else {
+        panic!("expected a page")
+    };
+    assert_eq!(
+        page.view_token, location.view_token,
+        "the same view a page read gets"
+    );
+
+    let missing = client
+        .request(&locate(999, vec![ReviewStatus::Unreviewed]))
+        .await
+        .expect("locate missing");
+    assert_eq!(missing, Response::ClusterLocation(None));
+    h.shutdown.trigger();
+}
+
+#[tokio::test]
+async fn handle_actions_runs_each_delete_and_publishes_the_final_view() {
+    let remover = Arc::new(RecordingRemover::default());
+    let h = spawn_seeded_with(remover.clone(), seed_trio);
+    let mut client = InProcessClient::new(h.handler.clone());
+    let delete = |file_id| {
+        Action::MoveToTrash(DeleteRequest {
+            group_id: 1,
+            file_ids: vec![file_id],
+            confirm_best: false,
+        })
+    };
+
+    let handler = h.handler.clone();
+    let replies = tokio::task::spawn_blocking(move || {
+        handler.handle_actions(vec![delete(2), delete(2), delete(3)])
+    })
+    .await
+    .expect("join");
+    let results: Vec<bool> = replies
+        .into_iter()
+        .map(|reply| match reply.0 {
+            Response::Delete(r) => r.ok,
+            other => panic!("expected Delete, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        results,
+        vec![true, false, true],
+        "a repeated file is refused, the others still run in order"
+    );
+    assert_eq!(remover.removed.lock().unwrap().len(), 2);
+
+    let ids: Vec<i64> = fetch_group_detail(&mut client, 1)
+        .await
+        .iter()
+        .map(|m| m.file_id)
+        .collect();
+    assert!(
+        ids.is_empty() || ids == vec![1],
+        "only the best copy can remain: {ids:?}"
+    );
+    h.shutdown.trigger();
+}
+
+#[tokio::test]
 async fn trash_mutation_receives_the_original_path_after_identity_staging() {
     let files_dir = tempfile::tempdir().expect("files dir");
     let best = real_file(files_dir.path(), "best.mp4");
@@ -2967,6 +3081,10 @@ async fn rebuild_history_undo_restores_identity_without_old_automatic_group() {
                 path: NormalizedPath::new(&restored_path),
                 size_bytes: 13,
                 mtime_ns: on_disk_mtime_ns(Path::new(&restored_path)),
+                content_hash: Some(
+                    dupesift_fingerprint::content_hash::hash_file(Path::new(&restored_path))
+                        .unwrap(),
+                ),
                 ..Default::default()
             })
             .unwrap();
@@ -3081,6 +3199,166 @@ async fn undo_restores_a_trashed_member_when_the_file_is_back_on_disk() {
     h.shutdown.trigger();
 }
 
+#[tokio::test]
+async fn undo_does_not_take_a_same_size_same_mtime_file_for_the_original() {
+
+    let files_dir = tempfile::tempdir().expect("files dir");
+    let p1 = real_file(files_dir.path(), "best.mp4");
+    let p2 = real_file(files_dir.path(), "dupe1.mp4");
+    let mtime = std::fs::metadata(&p2).unwrap().modified().unwrap();
+    let h = spawn_seeded_with(Arc::new(RecordingRemover::default()), {
+        let (p1, p2) = (p1.clone(), p2.clone());
+        move |db| {
+            let f1 = seed_rich(db, &p1, 0, 0xaa);
+            let f2 = seed_rich(db, &p2, 0, 0xaa);
+            let repo = DuplicateGroupsRepo::new(db.conn());
+            let gid = repo.create(DbTrust::Exact, T0).expect("group");
+            repo.add_member(gid, f1).expect("f1");
+            repo.add_member(gid, f2).expect("f2");
+            repo.set_best(gid, Some(f1), T0).expect("best");
+        }
+    });
+    let mut client = InProcessClient::new(h.handler.clone());
+    let deleted = client
+        .request(&Request::Action(Action::MoveToTrash(DeleteRequest {
+            group_id: 1,
+            file_ids: vec![2],
+            confirm_best: false,
+        })))
+        .await
+        .expect("delete");
+    assert!(matches!(&deleted, Response::Delete(r) if r.ok));
+
+    let replacement = b"video paylode";
+    assert_eq!(replacement.len(), b"video payload".len());
+    std::fs::write(&p2, replacement).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&p2)
+        .and_then(|f| f.set_times(std::fs::FileTimes::new().set_modified(mtime)))
+        .expect("set mtime");
+
+    let undone = client
+        .request(&Request::Action(Action::UndoLastDelete {
+            expected_batch_id: None,
+        }))
+        .await
+        .expect("undo");
+    assert!(
+        matches!(undone, Response::Undo(ref r) if !r.ok && r.restored_file_ids.is_empty() && r.missing_paths.len() == 1),
+        "{undone:?}"
+    );
+    assert_eq!(std::fs::read(&p2).unwrap(), replacement, "file untouched");
+    h.shutdown.trigger();
+    let db = dupesift_db::open_file(&h.dir.path().join("dupesift.db")).unwrap();
+    assert!(
+        FilesRepo::new(db.conn())
+            .get(FileId(2))
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some(),
+        "the deleted record stays deleted and its journal entry stays"
+    );
+}
+
+fn undo_outcomes(replies: Vec<dupesift_ipc::Reply>) -> Vec<(bool, Vec<i64>, Option<String>)> {
+    replies
+        .into_iter()
+        .map(|reply| match reply.0 {
+            Response::Undo(r) => (r.ok, r.restored_file_ids, r.code),
+            other => panic!("expected Undo, got {other:?}"),
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn undo_delete_batches_goes_newest_first_and_stops_at_the_first_failure() {
+    let files_dir = tempfile::tempdir().expect("files dir");
+    let names = ["keeper.mp4", "a.mp4", "b.mp4", "c.mp4"];
+    let paths: Vec<String> = names
+        .iter()
+        .map(|name| real_file(files_dir.path(), name))
+        .collect();
+    let remover = Arc::new(SelectivelyRestoringRemover::new("b.mp4"));
+    let h = spawn_seeded_with(remover.clone(), {
+        let paths = paths.clone();
+        move |db| {
+            let ids: Vec<FileId> = paths
+                .iter()
+                .zip([1_000, 999, 998, 997])
+                .map(|(p, size)| seed_rich(db, p, size, 0x71))
+                .collect();
+            let groups = DuplicateGroupsRepo::new(db.conn());
+            let group = groups.create(DbTrust::Exact, T0).unwrap();
+            for id in &ids {
+                groups.add_member(group, *id).unwrap();
+            }
+            groups.set_best(group, Some(ids[0]), T0).unwrap();
+        }
+    });
+    let mut client = InProcessClient::new(h.handler.clone());
+    let mut batch_ids = Vec::new();
+    for file_id in [2, 3, 4] {
+        let reply = client
+            .request(&Request::Action(Action::MoveToTrash(DeleteRequest {
+                group_id: 1,
+                file_ids: vec![file_id],
+                confirm_best: false,
+            })))
+            .await
+            .expect("delete");
+        let Response::Delete(r) = reply else {
+            panic!("expected Delete")
+        };
+        assert!(r.ok, "{}", r.detail);
+        batch_ids.push(r.batch_id.expect("trash delete is undoable"));
+    }
+
+    let handler = h.handler.clone();
+    let stale = batch_ids[..2].to_vec();
+    let refused =
+        tokio::task::spawn_blocking(move || undo_outcomes(handler.undo_delete_batches(&stale)))
+            .await
+            .unwrap();
+    assert_eq!(
+        refused,
+        vec![(false, vec![], Some("UNDO_BATCH_SUPERSEDED".to_owned()))]
+    );
+
+    let handler = h.handler.clone();
+    let all = batch_ids.clone();
+    let first =
+        tokio::task::spawn_blocking(move || undo_outcomes(handler.undo_delete_batches(&all)))
+            .await
+            .unwrap();
+    assert_eq!(first.len(), 2, "stops at the failed batch: {first:?}");
+    assert_eq!((first[0].0, first[0].1.clone()), (true, vec![4]));
+    assert!(!first[1].0);
+
+    remover.unblock();
+    let handler = h.handler.clone();
+    let rest = batch_ids[..2].to_vec();
+    let second =
+        tokio::task::spawn_blocking(move || undo_outcomes(handler.undo_delete_batches(&rest)))
+            .await
+            .unwrap();
+    assert_eq!(
+        second
+            .iter()
+            .map(|(ok, ids, _)| (*ok, ids.clone()))
+            .collect::<Vec<_>>(),
+        vec![(true, vec![3]), (true, vec![2])]
+    );
+    let ids: Vec<i64> = fetch_group_detail(&mut client, 1)
+        .await
+        .iter()
+        .map(|m| m.file_id)
+        .collect();
+    assert_eq!(ids, vec![1, 2, 3, 4], "every file is back in its group");
+    h.shutdown.trigger();
+}
+
 async fn check_keep_undo(client: &mut InProcessClient) {
     let keep = Request::Action(Action::KeepRedownloads {
         file_ids: vec![2, 2],
@@ -3177,6 +3455,7 @@ async fn redownload_keep_undo_expires_after_later_journal_requests() {
 }
 
 #[tokio::test]
+#[allow(clippy::too_many_lines)]
 async fn redownload_delete_undo_restores_without_creating_a_group() {
     let files_dir = tempfile::tempdir().expect("files dir");
     let old_path = real_file(files_dir.path(), "old.mp4");
@@ -3212,6 +3491,15 @@ async fn redownload_delete_undo_restores_without_creating_a_group() {
         .expect("list");
     assert!(
         matches!(listed, Response::Redownloads(ref rows) if rows.len() == 1 && rows[0].file_id == 2)
+    );
+    let counted = client
+        .request(&Request::CountRedownloads)
+        .await
+        .expect("count");
+    assert_eq!(
+        counted,
+        Response::RedownloadCount(1),
+        "count matches the list"
     );
     let rejected = client
         .request(&Request::Action(Action::DeleteRedownloaded {
@@ -5512,6 +5800,146 @@ fn seed_real_group(db: &Database, specs: &[(&std::path::Path, i64, bool)]) {
         }
     }
     repo.set_best(gid, best, T0 + 1).expect("set best");
+}
+
+struct LosingRemover {
+    victim: &'static str,
+    side: PathBuf,
+}
+
+impl FileRemover for LosingRemover {
+    fn remove(&self, path: &Path, _mode: DeleteMode) -> std::io::Result<RemoveOutcome> {
+        if path.file_name().is_some_and(|name| name == self.victim) {
+            std::fs::rename(path, &self.side)?;
+            return Err(std::io::Error::other("synthetic lost file"));
+        }
+        std::fs::remove_file(path)?;
+        Ok(RemoveOutcome::PermanentlyDeleted)
+    }
+}
+
+#[tokio::test]
+async fn unrecovered_file_does_not_hold_back_files_already_removed() {
+    use dupesift_db::repo::{BatchFileRole, DeleteJournalRepo};
+
+    let files = tempfile::tempdir().expect("files dir");
+    let keep = files.path().join("best.mp4");
+    let deleted_copy = files.path().join("dupe1.mp4");
+    let lost = files.path().join("dupe2.mp4");
+    for p in [&keep, &deleted_copy, &lost] {
+        std::fs::write(p, b"payload").expect("write file");
+    }
+    let remover = Arc::new(LosingRemover {
+        victim: "dupe2.mp4",
+        side: files.path().join("elsewhere.bin"),
+    });
+    let h = spawn_seeded_with(remover, |db| {
+        seed_real_group(
+            db,
+            &[
+                (&keep, 7, true),
+                (&deleted_copy, 7, false),
+                (&lost, 7, false),
+            ],
+        );
+    });
+    let mut client = InProcessClient::new(h.handler.clone());
+
+    match client
+        .request(&Request::Action(Action::DeletePermanent(DeleteRequest {
+            group_id: 1,
+            file_ids: vec![2, 3],
+            confirm_best: false,
+        })))
+        .await
+        .expect("delete")
+    {
+        Response::Delete(r) => {
+            assert_eq!(r.removed_file_ids, vec![2], "{}", r.detail);
+            assert!(r.batch_id.is_some());
+        }
+        other => panic!("expected Delete, got {other:?}"),
+    }
+    assert!(!deleted_copy.exists());
+
+    let db = dupesift_db::open_file(&h.dir.path().join("dupesift.db")).unwrap();
+    let files_repo = FilesRepo::new(db.conn());
+    assert!(
+        files_repo
+            .get(FileId(2))
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some()
+    );
+    assert!(
+        files_repo
+            .get(FileId(3))
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_none()
+    );
+    let journal = DeleteJournalRepo::new(db.conn());
+    let pending = journal.list_pending().unwrap();
+    assert_eq!(
+        pending.len(),
+        1,
+        "the unrecovered file keeps its recovery journal"
+    );
+    let pending_files: Vec<FileId> = pending[0].files.iter().map(|f| f.file_id).collect();
+    assert_eq!(pending_files, vec![FileId(3)]);
+    let committed = journal.last().unwrap().expect("removed file committed");
+    let deleted: Vec<FileId> = committed
+        .files
+        .iter()
+        .filter(|f| f.role == BatchFileRole::Deleted)
+        .map(|f| f.file_id)
+        .collect();
+    assert_eq!(deleted, vec![FileId(2)]);
+    h.shutdown.trigger();
+}
+
+#[tokio::test]
+async fn ordinary_delete_rejects_when_no_kept_copy_is_on_disk() {
+    let files = tempfile::tempdir().expect("files dir");
+    let keep = files.path().join("best.mp4");
+    let dupe = files.path().join("dupe.mp4");
+    for p in [&keep, &dupe] {
+        std::fs::write(p, b"payload").expect("write file");
+    }
+    let h = spawn_seeded_with(Arc::new(OsFileRemover), |db| {
+        seed_real_group(db, &[(&keep, 7, true), (&dupe, 7, false)]);
+    });
+    std::fs::remove_file(&keep).expect("kept copy vanishes behind the watcher's back");
+    let mut client = InProcessClient::new(h.handler.clone());
+
+    for permanent in [false, true] {
+        let request = DeleteRequest {
+            group_id: 1,
+            file_ids: vec![2],
+            confirm_best: false,
+        };
+        let action = if permanent {
+            Action::DeletePermanent(request)
+        } else {
+            Action::MoveToTrash(request)
+        };
+        match client
+            .request(&Request::Action(action))
+            .await
+            .expect("delete")
+        {
+            Response::Delete(r) => {
+                assert!(!r.ok, "must not delete the last copy: {}", r.detail);
+                assert_eq!(r.reject_code.as_deref(), Some("DELETE_ALL"));
+                assert!(r.removed_file_ids.is_empty());
+            }
+            other => panic!("expected Delete, got {other:?}"),
+        }
+    }
+    assert!(dupe.exists(), "the only copy left on disk is untouched");
+    h.shutdown.trigger();
 }
 
 #[tokio::test]

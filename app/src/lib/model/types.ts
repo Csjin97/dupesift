@@ -230,6 +230,38 @@ export interface LearnedPairGrade {
 
 export type ComparisonEvidenceKind = "scene_match" | "learned_alignment";
 
+export type PictureMatchSource = "phash" | "learned" | "both";
+export type AudioMatchStatus = "confirmed" | "mismatch" | "unavailable";
+export type AlignmentContinuity = "continuous" | "fragmented" | "none";
+
+export interface ComparisonSegment {
+  leftStartMs: number;
+  leftEndMs: number;
+  rightStartMs: number;
+  rightEndMs: number;
+  matchedScenes: number;
+  totalScenes: number;
+  introOutro: boolean;
+}
+
+export interface ComparisonEvidenceSummary {
+  pictureSource: PictureMatchSource;
+  matchedScenes: number;
+  totalScenes: number;
+  audioStatus: AudioMatchStatus;
+  audioSimilarityX1000?: number;
+  continuity: AlignmentContinuity;
+  maxGapMs: number;
+  staticBackgroundCaution: boolean;
+}
+
+export interface ComparisonSceneSample {
+  leftTimestampMs: number;
+  rightTimestampMs: number;
+  leftThumbnailRevision: string;
+  rightThumbnailRevision: string;
+}
+
 export interface ComparisonFrameSide {
   fileId: number;
   timestampMs: number;
@@ -248,6 +280,9 @@ export interface ComparisonFramePair {
   right: ComparisonFrameSide;
   kind: ComparisonEvidenceKind;
   alignment?: ComparisonAlignment;
+  segments: ComparisonSegment[];
+  summary: ComparisonEvidenceSummary;
+  differingScenes: ComparisonSceneSample[];
 }
 
 export interface DirectoryEntry {
@@ -339,6 +374,120 @@ export interface MissingHold {
 }
 
 export type MissingHoldAction = "confirm_removed" | "keep";
+
+export const RELOCATE_REFUSAL_CODES = [
+  "RELOCATE_NOT_REGISTERED",
+  "RELOCATE_NOT_ABSOLUTE",
+  "RELOCATE_SOURCE_ONLINE",
+  "RELOCATE_TARGET_UNREADABLE",
+  "RELOCATE_OVERLAPS_REGISTERED",
+  "RELOCATE_OVERLAPPING",
+  "RELOCATE_TARGET_IN_USE",
+  "RELOCATE_TASK_RUNNING",
+  "RELOCATE_DELETE_PENDING",
+  "RELOCATE_STAGING_CONFLICT",
+] as const;
+
+export type RelocateRefusalCode = (typeof RELOCATE_REFUSAL_CODES)[number];
+
+export type RelocateFolderOutcome =
+  | {
+      accepted: true;
+      applied: boolean;
+      files: number;
+      staging: number;
+    }
+  | {
+      accepted: false;
+      code: string | null;
+    };
+
+export type RelocationSuggestion =
+  | {
+      suggested: true;
+      oldPath: string;
+      matched: number;
+      sampled: number;
+    }
+  | {
+      suggested: false;
+    };
+
+export type BackupKind =
+  | "after_delete"
+  | "before_update"
+  | "before_rebuild"
+  | "before_restore";
+
+export type RestoreRefusalCode =
+  | "restore.backup_not_found"
+  | "restore.backup_unreadable"
+  | "restore.backup_changed"
+  | "restore.pending_deletes"
+  | "restore.undoable_deletes"
+  | "restore.update_running";
+
+export type RestoreOutcomeCode = RestoreRefusalCode | "restore.failed";
+
+export interface BackupEntry {
+  name: string;
+  kind: BackupKind;
+  createdAt: number;
+  sizeBytes: number;
+  schemaVersion: number | null;
+  restorable: boolean;
+}
+
+export interface PendingRestore {
+  name: string;
+  requestedAt: number;
+}
+
+export interface RestoreOutcome {
+  name: string;
+  ok: boolean;
+  code: RestoreOutcomeCode | null;
+  reason: string | null;
+  finishedAt: number;
+  beforeRestore: string | null;
+}
+
+export interface BackupListState {
+  backups: BackupEntry[];
+  pendingRestore: PendingRestore | null;
+  lastRestore: RestoreOutcome | null;
+}
+
+export interface BackupLibrarySummary {
+  schemaVersion: number;
+  files: number;
+  decisions: number;
+  folders: string[];
+}
+
+export interface RestoreRefusal {
+  code: RestoreRefusalCode;
+  params: Record<string, string>;
+}
+
+export interface RestorePreview {
+  name: string;
+  backup: BackupLibrarySummary;
+  current: BackupLibrarySummary | null;
+  foldersAdded: string[];
+  foldersRemoved: string[];
+  needsUpdate: boolean;
+  undoableDeletes: number;
+  refusal: RestoreRefusal | null;
+}
+
+export interface RestoreRequestResult extends RestorePreview {
+  restartRequired: true;
+}
+
+export interface CancelRestoreResult {
+  cancelled: boolean;
+}
 
 export interface Redownload {
   fileId: number;

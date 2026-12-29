@@ -4,13 +4,24 @@ import type { DataSource } from "./datasource";
 export const CROSS_GROUP_CONFLICTS_BATCH_SIZE = 256;
 
 export const MAX_CACHED_CONFLICTS = CROSS_GROUP_CONFLICTS_BATCH_SIZE * 2;
-const cache = new Map<number, CrossGroupConflict[]>();
-const inFlight = new Map<number, Promise<CrossGroupConflict[]>>();
-let cacheGeneration = 0;
+const UNVERSIONED_REVISION = "unversioned";
 
-function touchCache(groupId: number, result: CrossGroupConflict[]): void {
-  cache.delete(groupId);
-  cache.set(groupId, result);
+const cache = new Map<string, CrossGroupConflict[]>();
+const inFlight = new Map<string, Promise<CrossGroupConflict[]>>();
+let cacheGeneration = 0;
+let activeNumericRevision: number | null = null;
+
+function revisionKeyFor(revision?: number | null): string {
+  return typeof revision === "number" ? String(revision) : UNVERSIONED_REVISION;
+}
+
+function cacheKeyFor(revKey: string, groupId: number): string {
+  return `${revKey}:${groupId}`;
+}
+
+function touchCache(key: string, result: CrossGroupConflict[]): void {
+  cache.delete(key);
+  cache.set(key, result);
   while (cache.size > MAX_CACHED_CONFLICTS) {
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) cache.delete(oldest);
@@ -20,6 +31,7 @@ function touchCache(groupId: number, result: CrossGroupConflict[]): void {
 function enqueueBatchChunk(
   dataSource: DataSource,
   chunk: readonly number[],
+  revKey: string,
 ): Promise<CrossGroupConflict[]>[] {
   const generation = cacheGeneration;
   const partitionedPromise = dataSource.crossGroupConflicts(chunk).then((conflicts) => {
@@ -41,7 +53,7 @@ function enqueueBatchChunk(
     }
     if (generation === cacheGeneration) {
       for (const [gid, list] of byGroup) {
-        touchCache(gid, list);
+        touchCache(cacheKeyFor(revKey, gid), list);
       }
     }
     return byGroup;
@@ -50,14 +62,15 @@ function enqueueBatchChunk(
   const groupPromises: Promise<CrossGroupConflict[]>[] = [];
   for (let i = 0; i < chunk.length; i += 1) {
     const gid = chunk[i];
+    const key = cacheKeyFor(revKey, gid);
     const groupPromise = partitionedPromise
       .then((byGroup) => byGroup.get(gid) ?? [])
       .finally(() => {
-        if (inFlight.get(gid) === groupPromise) {
-          inFlight.delete(gid);
+        if (inFlight.get(key) === groupPromise) {
+          inFlight.delete(key);
         }
       });
-    inFlight.set(gid, groupPromise);
+    inFlight.set(key, groupPromise);
     groupPromises.push(groupPromise);
   }
   return groupPromises;
@@ -66,9 +79,21 @@ function enqueueBatchChunk(
 export async function fetchClusterCrossGroupConflicts(
   dataSource: DataSource,
   groupIds: Iterable<number>,
+  revision?: number | null,
 ): Promise<CrossGroupConflict[]> {
   const ids = [...new Set(groupIds)];
   if (ids.length === 0) return [];
+
+  if (typeof revision === "number") {
+    if (activeNumericRevision !== null && revision !== activeNumericRevision) {
+
+      cacheGeneration += 1;
+      cache.clear();
+      inFlight.clear();
+    }
+    activeNumericRevision = revision;
+  }
+  const revKey = revisionKeyFor(revision);
 
   const cachedLists: CrossGroupConflict[][] = [];
   const promises: Promise<CrossGroupConflict[]>[] = [];
@@ -76,13 +101,14 @@ export async function fetchClusterCrossGroupConflicts(
 
   for (let i = 0; i < ids.length; i += 1) {
     const id = ids[i];
-    const cached = cache.get(id);
+    const key = cacheKeyFor(revKey, id);
+    const cached = cache.get(key);
     if (cached !== undefined) {
-      touchCache(id, cached);
+      touchCache(key, cached);
       cachedLists.push(cached);
       continue;
     }
-    const pending = inFlight.get(id);
+    const pending = inFlight.get(key);
     if (pending) {
       promises.push(pending);
       continue;
@@ -92,7 +118,7 @@ export async function fetchClusterCrossGroupConflicts(
 
   for (let i = 0; i < missingIds.length; i += CROSS_GROUP_CONFLICTS_BATCH_SIZE) {
     const chunk = missingIds.slice(i, i + CROSS_GROUP_CONFLICTS_BATCH_SIZE);
-    promises.push(...enqueueBatchChunk(dataSource, chunk));
+    promises.push(...enqueueBatchChunk(dataSource, chunk, revKey));
   }
 
   const fetchedLists = promises.length > 0 ? await Promise.all(promises) : [];
@@ -124,6 +150,7 @@ export async function fetchClusterCrossGroupConflicts(
 
 export function clearCrossGroupConflictsCache(): void {
   cacheGeneration += 1;
+  activeNumericRevision = null;
   cache.clear();
   inFlight.clear();
 }

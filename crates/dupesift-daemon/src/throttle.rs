@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, AtomicUsize,
 use std::time::{Duration, Instant};
 
 use dupesift_core::types::NormalizedPath;
-use dupesift_ipc::{CpuThrottle, DaemonSettings};
+use dupesift_ipc::{BestCopyMode, CpuThrottle, DaemonSettings};
 
 use crate::bridge::path_under_root;
 use crate::cancel_registry::CancelRegistry;
@@ -17,11 +17,14 @@ pub struct MatchingSettings {
     pub partial_max_distance: u32,
 
     pub threads: usize,
+
+    pub best_copy_mode: BestCopyMode,
 }
 
 #[derive(Debug)]
 pub struct ThrottleControl {
     pub(crate) coordinator_wake: Arc<crate::coordinator_wake::CoordinatorWake>,
+    pub(crate) watch_wake: crate::watch_inbox::WatchWake,
     pub(crate) matching_active: AtomicBool,
     pub(crate) active_analysis: Mutex<crate::AnalysisRequirements>,
     pub(crate) pending_analysis: Mutex<Option<crate::AnalysisRequirements>>,
@@ -32,9 +35,11 @@ pub struct ThrottleControl {
     idle_workers: AtomicUsize,
     io_budget_cap: AtomicUsize,
     partial_clips: AtomicBool,
+    best_copy_mode: Mutex<BestCopyMode>,
     precise_scan: AtomicBool,
     gpu_inference: AtomicBool,
-    gpu_inference_fallback: RwLock<Option<String>>,
+
+    gpu_inference_fallback: Arc<RwLock<Option<String>>>,
     precise_extracting: AtomicUsize,
     precise_verifying: AtomicBool,
     precise_pass_due: AtomicBool,
@@ -73,21 +78,24 @@ impl RemovedFolders {
 impl Default for ThrottleControl {
     fn default() -> Self {
         let level = CpuThrottle::Balanced;
+        let work_barrier = Arc::new(crate::work_barrier::WorkBarrier::default());
         Self {
-            coordinator_wake: Arc::default(),
+            coordinator_wake: Arc::clone(&work_barrier.wake),
+            watch_wake: crate::watch_inbox::WatchWake::default(),
             matching_active: AtomicBool::new(false),
             active_analysis: Mutex::new(crate::AnalysisRequirements::default()),
             pending_analysis: Mutex::new(None),
-            work_barrier: Arc::default(),
+            work_barrier,
             cooldown_floor_ns: AtomicU64::new(0),
             max_performance: AtomicBool::new(false),
             level: AtomicU8::new(cpu_throttle_to_u8(level)),
             idle_workers: AtomicUsize::new(0),
             io_budget_cap: AtomicUsize::new(0),
             partial_clips: AtomicBool::new(false),
+            best_copy_mode: Mutex::new(BestCopyMode::default()),
             precise_scan: AtomicBool::new(false),
             gpu_inference: AtomicBool::new(false),
-            gpu_inference_fallback: RwLock::new(None),
+            gpu_inference_fallback: Arc::new(RwLock::new(None)),
             precise_extracting: AtomicUsize::new(0),
             precise_verifying: AtomicBool::new(false),
             precise_pass_due: AtomicBool::new(false),
@@ -170,7 +178,18 @@ impl ThrottleControl {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((generation, settings));
         self.coordinator_wake.notify();
+        self.watch_wake.notify();
         generation
+    }
+
+    pub(crate) fn retry_settings(&self, generation: u64, settings: DaemonSettings) {
+        let mut pending = self
+            .pending_settings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if pending.is_none() {
+            *pending = Some((generation, settings));
+        }
     }
 
     #[must_use]
@@ -317,6 +336,10 @@ impl ThrottleControl {
             .gpu_inference_fallback
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = reason;
+    }
+
+    pub(crate) fn gpu_inference_fallback_cell(&self) -> Arc<RwLock<Option<String>>> {
+        Arc::clone(&self.gpu_inference_fallback)
     }
 
     #[must_use]
@@ -495,7 +518,18 @@ impl ThrottleControl {
                 cores,
                 Activity::Idle,
             ),
+            best_copy_mode: *self
+                .best_copy_mode
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
         }
+    }
+
+    pub fn set_best_copy_mode(&self, mode: BestCopyMode) {
+        *self
+            .best_copy_mode
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = mode;
     }
 
     pub fn request_rematch(&self) {

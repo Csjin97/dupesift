@@ -1,17 +1,17 @@
 import { a as ensure_array_like, f as attr, g as escape_html, i as derived, l as stringify, t as attr_class } from "../../../chunks/server2.js";
 import { r as onNavigate } from "../../../chunks/navigation.js";
 import "../../../chunks/index-server.js";
-import { L as statusClass, R as statusLabel, w as Icon } from "../../../chunks/progress.js";
-import { f as errorStore, o as t } from "../../../chunks/i18n.js";
+import { C as Icon, H as statusLabel, V as statusClass, w as ModalDialog } from "../../../chunks/progress.js";
+import { h as errorStore, o as t } from "../../../chunks/i18n.js";
+import "../../../chunks/reviewBannerStore.js";
+import { t as shutdownStore } from "../../../chunks/shutdownStore.svelte.js";
 import { t as page } from "../../../chunks/state.js";
-import { t as ModalDialog } from "../../../chunks/ModalDialog.js";
 import { t as lockStore } from "../../../chunks/lockStore.svelte.js";
 import { t as createCopyFeedback } from "../../../chunks/copyFeedback.svelte.js";
 import { n as loadFolderPickerModal, t as loadCommandPalette } from "../../../chunks/lazy-shell.js";
 import { t as createLazyComponent } from "../../../chunks/lazy-component.svelte.js";
 import "../../../chunks/folderPickerStore.svelte.js";
 import { t as progressStore } from "../../../chunks/progressStore.svelte.js";
-import { t as shutdownStore } from "../../../chunks/shutdownStore.svelte.js";
 // src/lib/components/BootstrapGate.svelte
 function BootstrapGate($$renderer, $$props) {
 	$$renderer.component(($$renderer) => {
@@ -39,6 +39,21 @@ function ErrorToast($$renderer, $$props) {
 			return typeof HTMLElement !== "undefined" && typeof HTMLElement.prototype.showPopover === "function";
 		}
 		const hasToasts = derived(() => errorStore.errors.length > 0 || errorStore.notices.length > 0);
+		derived(() => {
+			let maxErrId = 0;
+			let totalErrCount = 0;
+			for (const e of errorStore.errors) {
+				if (e.id > maxErrId) maxErrId = e.id;
+				totalErrCount += e.count;
+			}
+			let maxNoticeId = 0;
+			for (const n of errorStore.notices) if (n.id > maxNoticeId) maxNoticeId = n.id;
+			return {
+				maxErrId,
+				totalErrCount,
+				maxNoticeId
+			};
+		});
 		$$renderer.push(`<div${attr("popover", supportsManualPopover() ? "manual" : void 0)} class="toast-stack svelte-n2sgqz" role="status" aria-live="polite"${attr("aria-label", t("toast.aria_stack"))}>`);
 		if (!lockStore.isLocked && hasToasts()) {
 			$$renderer.push(`<!--[0--><!--[-->`);
@@ -84,8 +99,12 @@ function ProtocolGate($$renderer, $$props) {
 	$$renderer.component(($$renderer) => {
 		let { ping } = $$props;
 		const mismatch = derived(() => ping.ok && !ping.compatible ? ping : null);
-		if (mismatch()) $$renderer.push(`<!--[0--><dialog class="gate svelte-n47dc1" role="alertdialog" aria-modal="true" aria-labelledby="protocol-gate-title" aria-describedby="protocol-gate-body" closedby="none" tabindex="-1"><div class="gate__panel svelte-n47dc1"><h2 id="protocol-gate-title" class="gate__title svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_title"))}</h2> <p id="protocol-gate-body" class="gate__body svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_p1"))} <strong>v${escape_html(mismatch().protocolVersion)}</strong>, ${escape_html(t("gates.protocol_mismatch_p2"))} <strong>v${escape_html(73)}</strong>${escape_html(t("gates.protocol_mismatch_p3"))}</p> <p class="gate__hint svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_hint"))}</p></div></dialog>`);
-		else $$renderer.push("<!--[-1-->");
+		if (mismatch()) {
+			$$renderer.push(`<!--[0--><dialog class="gate svelte-n47dc1" role="alertdialog" aria-modal="true" aria-labelledby="protocol-gate-title" aria-describedby="protocol-gate-body" closedby="none" tabindex="-1"><div class="gate__panel svelte-n47dc1">`);
+			if (mismatch().foreignProduct !== void 0) $$renderer.push(`<!--[0--><h2 id="protocol-gate-title" class="gate__title svelte-n47dc1">${escape_html(t("gates.foreign_product_title"))}</h2> <p id="protocol-gate-body" class="gate__body svelte-n47dc1">${escape_html(t("gates.foreign_product_body", { product: mismatch().foreignProduct }))}</p> <p class="gate__hint svelte-n47dc1">${escape_html(t("gates.foreign_product_hint"))}</p>`);
+			else $$renderer.push(`<!--[-1--><h2 id="protocol-gate-title" class="gate__title svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_title"))}</h2> <p id="protocol-gate-body" class="gate__body svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_p1"))} <strong>v${escape_html(mismatch().protocolVersion)}</strong>, ${escape_html(t("gates.protocol_mismatch_p2"))} <strong>v${escape_html(76)}</strong>${escape_html(t("gates.protocol_mismatch_p3"))}</p> <p class="gate__hint svelte-n47dc1">${escape_html(t("gates.protocol_mismatch_hint"))}</p>`);
+			$$renderer.push(`<!--]--></div></dialog>`);
+		} else $$renderer.push("<!--[-1-->");
 		$$renderer.push(`<!--]-->`);
 	});
 }
@@ -103,7 +122,7 @@ function ScreenLock($$renderer, $$props) {
 			});
 			$$renderer.push(`<!----> <h2 id="lock-title" class="panel__title svelte-1owbbx">dupesift</h2> <p class="panel__subtitle svelte-1owbbx">${escape_html(t("screen_lock.locked_title"))}</p> `);
 			$$renderer.push("<!--[-1-->");
-			$$renderer.push(`<!--]--> <label for="screen-lock-password" class="sr-only">${escape_html(t("screen_lock.password_aria"))}</label> <input id="screen-lock-password" type="password" autofocus="" class="input svelte-1owbbx"${attr("placeholder", t("screen_lock.password_placeholder"))}${attr("value", pw)} autocomplete="current-password" enterkeyhint="done"${attr("aria-label", t("screen_lock.password_aria"))}/> <button class="btn btn--emphasis unlock-btn svelte-1owbbx" type="button"${attr("disabled", verifying, true)}${attr("aria-busy", verifying)}>${escape_html(t("screen_lock.unlock_btn"))}</button> <details><summary>${escape_html(t("screen_lock.forgot"))}</summary> <p>${escape_html(t("screen_lock.recover"))}</p></details> <p class="panel__disclaimer svelte-1owbbx">${escape_html(t("screen_lock.disclaimer"))}</p>`);
+			$$renderer.push(`<!--]--> <label for="screen-lock-password" class="sr-only">${escape_html(t("screen_lock.password_aria"))}</label> <input id="screen-lock-password" type="password" autofocus="" class="input svelte-1owbbx"${attr("placeholder", t("screen_lock.password_placeholder"))}${attr("value", pw)} autocomplete="current-password" enterkeyhint="done"${attr("aria-label", t("screen_lock.password_aria"))}/> <button class="btn btn--emphasis unlock-btn svelte-1owbbx" type="button"${attr("disabled", verifying, true)}${attr("aria-busy", verifying)}>${escape_html(t("screen_lock.unlock_btn"))}</button> <details class="svelte-1owbbx"><summary class="svelte-1owbbx">${escape_html(t("screen_lock.forgot"))}</summary> <p>${escape_html(t("screen_lock.recover"))}</p></details> <p class="panel__disclaimer svelte-1owbbx">${escape_html(t("screen_lock.disclaimer"))}</p>`);
 		} else $$renderer.push("<!--[-1-->");
 		$$renderer.push(`<!--]--></dialog>`);
 	});

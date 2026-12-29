@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { REVIEW_BANNER_STORAGE_KEY, reviewBannerStore } from "#lib/stores/reviewBannerStore.ts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invokeSafe, logout, pingDaemon } from "#lib/ipc/rpc.ts";
 import { EXPECTED_PING } from "../../daemon";
@@ -404,4 +405,181 @@ it("translates stored BootstrapGate error keys reactively when locale switches t
   } finally {
     await localeStore.reset("ko");
   }
+});
+
+it("AG-8: DbLocationPicker 요청이 401을 받으면 토큰 입력 화면으로 전환한다", async () => {
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url === "/api/bootstrap/state") return Response.json(foreignState("default"));
+    if (url === "/api/bootstrap/db-location/inspect") {
+      return new Response("", { status: 401 });
+    }
+    return new Response("", { status: 404 });
+  });
+
+  render(Harness);
+  await fireEvent.input(await screen.findByLabelText(/새 라이브러리 위치/), {
+    target: { value: "/synthetic/library" },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "확인" }));
+
+  await screen.findByLabelText("API 토큰");
+  expect(screen.getByRole("alert")).toHaveTextContent("연결하려면 유효한 API 토큰이 필요합니다.");
+});
+
+it("CX-N2: 같은 경로를 다시 검사하면 이전 inspected 상태를 지우고 확인 버튼에만 aria-busy를 표시하며 실패 시 사용 버튼을 막는다", async () => {
+  let inspectCalls = 0;
+  let rejectSecondInspect!: (err: Error) => void;
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url === "/api/bootstrap/state") return Response.json(foreignState("default"));
+    if (url === "/api/bootstrap/db-location/inspect") {
+      inspectCalls += 1;
+      if (inspectCalls === 1) {
+        return Response.json({
+          path: "/synthetic/library/dupesift.db",
+          code: "db_location.new",
+          params: {},
+          selectable: true,
+        });
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        rejectSecondInspect = reject;
+      });
+    }
+    return new Response("", { status: 404 });
+  });
+
+  render(Harness);
+  await fireEvent.input(await screen.findByLabelText(/새 라이브러리 위치/), {
+    target: { value: "/synthetic/library" },
+  });
+  const checkBtn = screen.getByRole("button", { name: "확인" });
+  const useBtn = screen.getByRole("button", { name: "이 위치 사용" });
+
+  await fireEvent.click(checkBtn);
+  await waitFor(() => expect(useBtn).toBeEnabled());
+
+  await fireEvent.click(checkBtn);
+  expect(checkBtn).toHaveAttribute("aria-busy", "true");
+  expect(useBtn).toHaveAttribute("aria-busy", "false");
+  expect(useBtn).toBeDisabled();
+
+  rejectSecondInspect(new Error("network down"));
+  await screen.findByRole("alert");
+  expect(useBtn).toBeDisabled();
+});
+
+it("selecting a new DB location clears persisted reviewBannerStore from sessionStorage", async () => {
+  reviewBannerStore.save({
+    detail: "old library delete",
+    visible: true,
+    ok: true,
+    deleteBatchIds: [99],
+    reviewUndo: null,
+  });
+  expect(window.sessionStorage.getItem(REVIEW_BANNER_STORAGE_KEY)).not.toBeNull();
+
+  fetchMock.mockImplementation(async (url: string) => {
+    if (url === "/api/bootstrap/state") return Response.json(foreignState("default"));
+    if (url === "/api/bootstrap/db-location/inspect") {
+      return Response.json({
+        path: "/synthetic/other/dupesift.db",
+        code: "db_location.new",
+        params: {},
+        selectable: true,
+      });
+    }
+    if (url === "/api/bootstrap/db-location/select") {
+      return Response.json({
+        path: "/synthetic/other/dupesift.db",
+        code: "db_location.new",
+        params: {},
+        selectable: true,
+      });
+    }
+    return new Response("", { status: 404 });
+  });
+
+  render(Harness);
+  await fireEvent.input(await screen.findByLabelText(/새 라이브러리 위치/), {
+    target: { value: "/synthetic/other" },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "확인" }));
+  const useBtn = screen.getByRole("button", { name: "이 위치 사용" });
+  await waitFor(() => expect(useBtn).toBeEnabled());
+  await fireEvent.click(useBtn);
+
+  await screen.findByText(/\/synthetic\/other\/dupesift\.db/);
+  expect(reviewBannerStore.get().visible).toBe(false);
+  expect(reviewBannerStore.get().deleteBatchIds).toEqual([]);
+  expect(window.sessionStorage.getItem(REVIEW_BANNER_STORAGE_KEY)).toBeNull();
+});
+
+it("복구 화면에서 백업 목록을 열고 미리보기 후 복원을 예약할 수 있다", async () => {
+  let pending: { name: string; requested_at: number } | null = null;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === "/api/bootstrap/state") {
+      return Response.json(state("update_decision_recovery_required"));
+    }
+    if (url === "/api/bootstrap/backups") {
+      return Response.json({
+        backups: [
+          {
+            name: "index-1700000000.db",
+            kind: "before_update",
+            created_at: 1700000000,
+            size_bytes: 4096,
+            schema_version: 5,
+            restorable: true,
+          },
+        ],
+        pending_restore: pending,
+        last_restore: null,
+      });
+    }
+    if (url === "/api/bootstrap/backups/preview") {
+      return Response.json({
+        name: "index-1700000000.db",
+        backup: { schema_version: 5, files: 10, decisions: 2, folders: ["/synthetic/a"] },
+        current: null,
+        folders_added: ["/synthetic/a"],
+        folders_removed: [],
+        needs_update: false,
+        undoable_deletes: 0,
+        refusal: null,
+      });
+    }
+    if (url === "/api/bootstrap/backups/restore") {
+      expect(JSON.parse(String(init?.body))).toEqual({
+        name: "index-1700000000.db",
+        accept_lost_undo: false,
+      });
+      pending = { name: "index-1700000000.db", requested_at: 1700000100 };
+      return Response.json({
+        name: "index-1700000000.db",
+        backup: { schema_version: 5, files: 10, decisions: 2, folders: ["/synthetic/a"] },
+        current: null,
+        folders_added: ["/synthetic/a"],
+        folders_removed: [],
+        needs_update: false,
+        undoable_deletes: 0,
+        refusal: null,
+        restart_required: true,
+      });
+    }
+    return new Response("", { status: 404 });
+  });
+
+  render(Harness);
+  const openBtn = await screen.findByTestId("bootstrap-open-backups");
+  expect(fetchMock.mock.calls.some(([url]) => url === "/api/bootstrap/backups")).toBe(false);
+
+  await fireEvent.click(openBtn);
+  const restoreBtn = await screen.findByTestId("backup-restore-btn");
+  await fireEvent.click(restoreBtn);
+
+  await screen.findByTestId("preview-current-unreadable");
+  await fireEvent.click(screen.getByTestId("restore-apply-btn"));
+
+  await screen.findByTestId("restore-restart-notice");
+  await waitFor(() => expect(screen.getByTestId("pending-restore-banner")).toBeInTheDocument());
 });

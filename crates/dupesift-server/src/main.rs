@@ -9,6 +9,7 @@ mod assets;
 mod auth;
 #[cfg(test)]
 mod auth_tests;
+mod backups;
 mod bootstrap;
 #[cfg(test)]
 mod bootstrap_tests;
@@ -191,6 +192,12 @@ async fn main() -> Result<()> {
     let startup_db_path = server_cfg.db_path.clone();
 
     let startup_task = tokio::spawn(async move {
+
+        let runtime_probe = ffmpeg.as_ref().ok().cloned().map(|bins| {
+            tokio::task::spawn_blocking(move || {
+                dupesift_daemon::precise::probe_runtime_metadata(&bins)
+            })
+        });
         let (db, settings) =
             match startup::wait_for_database(&startup_db_path, &startup_bootstrap).await {
                 Ok(Some(pair)) => pair,
@@ -259,7 +266,7 @@ async fn main() -> Result<()> {
             Arc::clone(&throttle_control),
             scan_executor.clone(),
             Arc::clone(&run_controller),
-            dupesift_daemon::backup::default_backup_dir(),
+            dupesift_daemon::backup::dir_for(&startup_db_path),
         );
 
         let watch_roots = scan_roots(settings.scan_folders.clone());
@@ -278,8 +285,11 @@ async fn main() -> Result<()> {
 
         throttle_control.set_precise_scan(settings.learned_analysis_enabled);
         throttle_control.apply_acceleration_settings(&settings);
-        if let Ok(bins) = ffmpeg.as_ref() {
-            dupesift_daemon::precise::init_runtime_metadata(bins, &throttle_control);
+        if let Some(probe) = runtime_probe {
+            match probe.await {
+                Ok(metadata) => metadata.apply(&throttle_control),
+                Err(error) => tracing::warn!(%error, "learned analysis runtime probe failed"),
+            }
         }
 
         let daemon_handle = spawn_background_daemon(
@@ -315,6 +325,20 @@ async fn main() -> Result<()> {
     .await;
 
     bootstrap_state.drain_update().await;
+
+    let handler = server_state.handler.write().await.take();
+    if let Some(handler) = handler {
+        let others = std::sync::Arc::strong_count(&handler) - 1;
+        drop(handler);
+        tracing::info!(others, "request handler released");
+    }
+    let exit_db = server_cfg.db_path.clone();
+    match tokio::task::spawn_blocking(move || dupesift_db::checkpoint_on_exit(&exit_db)).await {
+        Ok(Ok(Some(done))) => tracing::info!(?done, "database checkpointed on exit"),
+        Ok(Ok(None)) => {}
+        Ok(Err(err)) => tracing::warn!(error = %err, "exit checkpoint failed; the WAL is kept"),
+        Err(err) => tracing::warn!(error = %err, "exit checkpoint task failed"),
+    }
     tracing::info!("server stopped");
     Ok(())
 }

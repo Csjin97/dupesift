@@ -1,6 +1,6 @@
 import "./server2.js";
 import { t as onDestroy } from "./index-server.js";
-import { C as warnCode } from "./progress.js";
+import { S as warnCode } from "./progress.js";
 // src/lib/model/copyFeedback.svelte.ts
 async function writeClipboardText(text) {
 	if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {

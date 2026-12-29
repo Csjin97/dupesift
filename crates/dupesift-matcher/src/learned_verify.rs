@@ -1,8 +1,6 @@
 use dupesift_core::types::FileId;
 use dupesift_fingerprint::hamming_distance;
 use dupesift_fingerprint::tier2::SceneHash;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 
 use crate::audio::AudioEvidence;
 use crate::learned::dot_i8;
@@ -38,44 +36,12 @@ pub const LEARNED_BRIDGED_MIN_BASE_DENSE_MS: u64 = 10_000;
 
 pub const LEARNED_BRIDGED_MIN_DENSITY_X1000: u32 = 120;
 
-pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer2";
+pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer3/insert2/short-motion2/run-motion1";
 
 const MIN_BUCKET_VOTES: usize = 3;
 
 const VOTE_SPREAD: i64 = 2;
 const BUCKET_MS: i64 = 1_000;
-static ALIGN_VOTING_COSINE_NS: AtomicU64 = AtomicU64::new(0);
-static ALIGN_VOTE_MAP_NS: AtomicU64 = AtomicU64::new(0);
-static ALIGN_MATCHED_PAIRS_NS: AtomicU64 = AtomicU64::new(0);
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct AlignTiming {
-    pub voting_cosine_ns: u64,
-    pub vote_map_ns: u64,
-    pub matched_pairs_ns: u64,
-}
-
-fn add_elapsed(total: &AtomicU64, started: Instant) {
-    total.fetch_add(
-        u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),
-        Ordering::Relaxed,
-    );
-}
-
-pub fn reset_align_timing() {
-    ALIGN_VOTING_COSINE_NS.store(0, Ordering::Relaxed);
-    ALIGN_VOTE_MAP_NS.store(0, Ordering::Relaxed);
-    ALIGN_MATCHED_PAIRS_NS.store(0, Ordering::Relaxed);
-}
-
-#[must_use]
-pub fn align_timing() -> AlignTiming {
-    AlignTiming {
-        voting_cosine_ns: ALIGN_VOTING_COSINE_NS.load(Ordering::Relaxed),
-        vote_map_ns: ALIGN_VOTE_MAP_NS.load(Ordering::Relaxed),
-        matched_pairs_ns: ALIGN_MATCHED_PAIRS_NS.load(Ordering::Relaxed),
-    }
-}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LearnedSequence {
@@ -175,9 +141,13 @@ impl LearnedSequence {
 
     #[must_use]
     pub fn differences(&self) -> Self {
-        let rows: Vec<Vec<f32>> = (1..self.len())
+        self.differences_at(1)
+    }
+
+    pub(crate) fn differences_at(&self, step: usize) -> Self {
+        let rows: Vec<Vec<f32>> = (step..self.len())
             .map(|t| {
-                let (prev, next) = (self.row_f32(t - 1), self.row_f32(t));
+                let (prev, next) = (self.row_f32(t - step), self.row_f32(t));
                 let diff: Vec<f32> = next.iter().zip(&prev).map(|(n, p)| n - p).collect();
                 let norm = diff.iter().map(|x| x * x).sum::<f32>().sqrt() + 1e-7;
                 diff.into_iter().map(|x| x / norm).collect()
@@ -250,6 +220,16 @@ impl LearnedSequence {
         Some((first, last))
     }
 
+    pub(crate) fn static_leader_len(&self) -> Option<usize> {
+        if self.len() > 120 {
+            return None;
+        }
+        let hashes = self.phashes.as_ref()?;
+        let first = hashes.first()?;
+        let n = hashes.iter().take_while(|h| *h == first).count();
+        (n >= 30 && n > self.len() / 2 && self.len() - n >= 11).then_some(n)
+    }
+
     fn duration_ms(&self) -> u64 {
         self.len() as u64 * SAMPLE_INTERVAL_MS
     }
@@ -282,6 +262,21 @@ impl SampleMatcher for LearnedMatcher<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct VerifyControl<'a> {
+    dense_limit: usize,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
+impl Default for VerifyControl<'_> {
+    fn default() -> Self {
+        Self {
+            dense_limit: MAX_DENSE_CELLS,
+            cancelled: &|| false,
+        }
+    }
+}
+
 struct SimilarityTable {
     clip_len: usize,
     source_len: usize,
@@ -295,8 +290,18 @@ impl SimilarityTable {
         clip_grid: &[SceneHash],
         source_grid: &[SceneHash],
         offset_hint_ms: Option<i64>,
+        dense_limit: usize,
     ) -> Self {
-        let band = if clip_grid.len().saturating_mul(source_grid.len()) > MAX_DENSE_CELLS {
+        let band = if clip_grid.len().saturating_mul(source_grid.len()) > dense_limit {
+
+            if offset_hint_ms.is_none() {
+                return Self {
+                    clip_len: clip_grid.len(),
+                    source_len: source_grid.len(),
+                    values: Vec::new(),
+                    bands: None,
+                };
+            }
             offset_hint_ms
         } else {
             None
@@ -333,7 +338,7 @@ impl SimilarityTable {
     }
 
     fn matches_at(&self, clip: usize, source: usize) -> Option<bool> {
-        if clip >= self.clip_len || source >= self.source_len {
+        if self.values.is_empty() || clip >= self.clip_len || source >= self.source_len {
             return None;
         }
         let (start, end) = self
@@ -365,6 +370,17 @@ impl SimilarityTable {
 struct CachedMatcher<'a> {
     matcher: &'a LearnedMatcher<'a>,
     table: &'a SimilarityTable,
+}
+
+impl CachedMatcher<'_> {
+
+    fn voted(&self, i: usize, j: usize, clip: &SceneHash, source: &SceneHash) -> bool {
+        if self.table.values.is_empty() {
+            self.matcher.matches(clip, source)
+        } else {
+            self.table.matches_at(i, j) == Some(true)
+        }
+    }
 }
 
 impl SampleMatcher for CachedMatcher<'_> {
@@ -404,8 +420,31 @@ pub fn synchronized_changes(left: &LearnedSequence, right: &LearnedSequence) -> 
     unique * 5 >= a.len() * 3
 }
 
-fn unrelated_short_motion(a: &LearnedSequence, b: &LearnedSequence) -> bool {
-    if !(10..=45).contains(&a.len())
+fn competing_offsets(a: &LearnedSequence, b: &LearnedSequence) -> bool {
+    let mut votes = [0u8; 17];
+    let mut supported = 0;
+    for i in 0..a.len() {
+        for j in 0..b.len() {
+            if a.is_informative_at(i)
+                && b.is_informative_at(j)
+                && a.cosine(i, b, j) >= SAMPLE_THRESHOLD
+            {
+                let count = &mut votes[i + b.len() - 1 - j];
+                *count += 1;
+                if usize::from(*count) == MIN_BUCKET_VOTES {
+                    supported += 1;
+                    if supported == 2 {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn unrelated_short_motion(a: &LearnedSequence, b: &LearnedSequence, matched: usize) -> bool {
+    if !(4..=45).contains(&a.len())
         || a.len() != b.len()
         || !a.has_phashes()
         || !b.has_phashes()
@@ -413,6 +452,26 @@ fn unrelated_short_motion(a: &LearnedSequence, b: &LearnedSequence) -> bool {
     {
         return false;
     }
+    let required = if a.len() < 10 && !competing_offsets(a, b) {
+
+        if matched != MIN_BUCKET_VOTES || matched * 2 > a.len() {
+            return false;
+        }
+        for (i, &p) in a.sample_phashes().iter().enumerate() {
+            for (j, &q) in b.sample_phashes().iter().enumerate() {
+                if !is_uninformative_phash(p)
+                    && !is_uninformative_phash(q)
+                    && hamming_distance(p, q) <= STATIC_MAX_PHASH_DISTANCE
+                    && a.cosine(i, b, j) >= SAMPLE_THRESHOLD
+                {
+                    return false;
+                }
+            }
+        }
+        MIN_BUCKET_VOTES - 1
+    } else {
+        MIN_BUCKET_VOTES
+    };
     let (x, y) = (a.differences(), b.differences());
     let mut votes = [0u8; 90];
     for i in 0..x.len() {
@@ -420,7 +479,7 @@ fn unrelated_short_motion(a: &LearnedSequence, b: &LearnedSequence) -> bool {
             if x.cosine(i, &y, j) >= 0.30 {
                 let count = &mut votes[i + y.len() - j];
                 *count += 1;
-                if *count >= 3 {
+                if usize::from(*count) >= required {
                     return false;
                 }
             }
@@ -474,19 +533,27 @@ fn source_bounds(index: usize, source_len: usize, band: Option<i64>) -> (usize, 
     )
 }
 
-fn offset_votes(table: &SimilarityTable, clip_grid: &[SceneHash]) -> (i64, Vec<usize>) {
+fn offset_votes(
+    matcher: &CachedMatcher<'_>,
+    clip_grid: &[SceneHash],
+    source_grid: &[SceneHash],
+    cancelled: &dyn Fn() -> bool,
+) -> Option<(i64, Vec<usize>)> {
+    let table = matcher.table;
     let min_bucket = -(i64::try_from(table.clip_len).unwrap_or(i64::MAX) - 1) - VOTE_SPREAD;
     let max_bucket = i64::try_from(table.source_len).unwrap_or(i64::MAX) - 1 + VOTE_SPREAD;
     let count = usize::try_from(max_bucket - min_bucket + 1).unwrap_or(usize::MAX);
     let mut votes = vec![0; count];
-    let vote_started = Instant::now();
     for (i, clip_sample) in clip_grid.iter().enumerate() {
+        if table.values.is_empty() && cancelled() {
+            return None;
+        }
         if clip_sample.phash == 0 {
             continue;
         }
         let (lo, hi) = table.source_bounds(i);
-        for j in lo..hi {
-            if table.matches_at(i, j).is_some_and(|matched| matched) {
+        for (j, sample) in source_grid.iter().enumerate().take(hi).skip(lo) {
+            if matcher.voted(i, j, clip_sample, sample) {
                 let center = i64::try_from(j).unwrap_or(i64::MAX) - i64::try_from(i).unwrap_or(0);
                 for bucket in center - VOTE_SPREAD..=center + VOTE_SPREAD {
                     let index = usize::try_from(bucket - min_bucket).unwrap_or(usize::MAX);
@@ -495,8 +562,7 @@ fn offset_votes(table: &SimilarityTable, clip_grid: &[SceneHash]) -> (i64, Vec<u
             }
         }
     }
-    add_elapsed(&ALIGN_VOTE_MAP_NS, vote_started);
-    (min_bucket, votes)
+    Some((min_bucket, votes))
 }
 
 fn dense_ms_over_positions(
@@ -519,6 +585,95 @@ fn dense_ms_over_positions(
     dense
 }
 
+fn moving_excerpt(
+    matcher: &CachedMatcher<'_>,
+    grid: &[SceneHash],
+    source_grid: &[SceneHash],
+    verified: &[(i64, ClipAlignment)],
+    params: AnchorParams,
+) -> Option<Aligned> {
+    let visual = matcher.matcher;
+    if visual.threshold < SAMPLE_THRESHOLD {
+        return None;
+    }
+    let spacing = crate::partial::mean_sample_spacing_ms(grid);
+    let solid: Vec<_> = verified
+        .iter()
+        .filter(|(_, a)| !crate::partial::is_hollow(a, spacing))
+        .map(|&(_, a)| a)
+        .collect();
+    let covered = alignments_covered_ms(&solid);
+    if covered < LEARNED_BRIDGED_MIN_BASE_DENSE_MS
+        || explained_with_covered_x1000(grid, covered) >= params.min_explained_x1000()
+    {
+        return None;
+    }
+    let mut changes = None;
+    let mut best = None;
+    for &(offset, hit) in verified {
+        if hit.matched_scenes < 11 || crate::partial::is_hollow(&hit, spacing) {
+            continue;
+        }
+        let shift = offset / BUCKET_MS;
+        let clip_base = usize::try_from(-shift).unwrap_or_default();
+        let source_base = usize::try_from(shift).unwrap_or_default();
+        let len = (grid.len() - clip_base).min(visual.source.len() - source_base);
+        let mut start = 0;
+        for end in 0..=len {
+            if end < len
+                && matcher.voted(
+                    clip_base + end,
+                    source_base + end,
+                    &grid[clip_base + end],
+                    &source_grid[source_base + end],
+                )
+            {
+                continue;
+            }
+            let n = end - start;
+            let (a, b) = (clip_base + start, source_base + start);
+            start = end + 1;
+
+            if n < 11 || best.is_some_and(|(count, _, _)| count >= n) {
+                continue;
+            }
+            let (clip_changes, source_changes) = changes.get_or_insert_with(|| {
+                (
+                    visual.clip.differences_at(3),
+                    visual.source.differences_at(3),
+                )
+            });
+            let votes = (0..n - 3)
+                .filter(|&k| clip_changes.cosine(a + k, source_changes, b + k) >= DIFF_THRESHOLD)
+                .count();
+            if votes * 2 > n - 3 {
+                best = Some((n, a, b));
+            }
+        }
+    }
+    let (n, a, b) = best?;
+    let first = grid[a].timestamp_ms;
+    let last = grid[a + n - 1].timestamp_ms;
+    let start = u64::try_from(b).ok()? * SAMPLE_INTERVAL_MS;
+    Some(Aligned {
+        alignment: ClipAlignment {
+            source: solid.first()?.source,
+            source_offset: i64::try_from(start).ok()? - i64::try_from(first).ok()?,
+            matched_scenes: n,
+            clip_scenes: grid.len(),
+            coverage_x1000: u32::try_from(n * 1000 / grid.len()).ok()?,
+            start_ms: start,
+            end_ms: start + (last - first),
+            clip_start_ms: first,
+            clip_end_ms: last,
+            clip_max_gap_ms: SAMPLE_INTERVAL_MS,
+            clip_dense_ms: last - first,
+        },
+        explained_x1000: explained_with_covered_x1000(grid, last - first),
+        pairs: (0..n).map(|k| (a + k, b + k)).collect(),
+    })
+}
+
 #[allow(clippy::too_many_lines)]
 fn align(
     clip: &LearnedSequence,
@@ -527,6 +682,7 @@ fn align(
     threshold: f32,
     offset_hint_ms: Option<i64>,
     params: AnchorParams,
+    control: VerifyControl<'_>,
 ) -> Option<Aligned> {
     if clip.is_empty() || source.is_empty() || clip.dims() != source.dims() {
         return None;
@@ -538,14 +694,19 @@ fn align(
     };
     let clip_grid = clip.grid();
     let source_grid = source.grid();
-    let cosine_started = Instant::now();
-    let similarity = SimilarityTable::build(&matcher, &clip_grid, &source_grid, offset_hint_ms);
-    add_elapsed(&ALIGN_VOTING_COSINE_NS, cosine_started);
+    let similarity = SimilarityTable::build(
+        &matcher,
+        &clip_grid,
+        &source_grid,
+        offset_hint_ms,
+        control.dense_limit,
+    );
     let cached_matcher = CachedMatcher {
         matcher: &matcher,
         table: &similarity,
     };
-    let (min_bucket, mut votes) = offset_votes(&similarity, &clip_grid);
+    let (min_bucket, mut votes) =
+        offset_votes(&cached_matcher, &clip_grid, &source_grid, control.cancelled)?;
     let forced_hint = offset_hint_ms.map(|hint| hint.div_euclid(BUCKET_MS));
     if let Some(bucket) = forced_hint {
 
@@ -560,6 +721,9 @@ fn align(
     for (index, &count) in votes.iter().enumerate() {
         if count < MIN_BUCKET_VOTES {
             continue;
+        }
+        if similarity.values.is_empty() && (control.cancelled)() {
+            return None;
         }
         let bucket = min_bucket + i64::try_from(index).unwrap_or(i64::MAX);
         let offset = bucket * BUCKET_MS;
@@ -594,8 +758,10 @@ fn align(
         return None;
     }
     let matched_pairs = |offset: i64| -> Vec<(usize, usize)> {
-        let started = Instant::now();
         let mut pairs = Vec::new();
+        if similarity.values.is_empty() && (control.cancelled)() {
+            return pairs;
+        }
         verify_alignment_with(
             &clip_grid,
             source_id,
@@ -605,23 +771,35 @@ fn align(
             &cached_matcher,
             |p, j| pairs.push((p, j)),
         );
-        add_elapsed(&ALIGN_MATCHED_PAIRS_NS, started);
         pairs
     };
-    let best = accept_pair_on_grid(&clip_grid, &verified, params, true, |offset| {
+    let Some(accepted) = accept_pair_on_grid(&clip_grid, &verified, params, true, |offset| {
         matched_pairs(offset).into_iter().map(|(p, _)| p).collect()
-    })?
-    .alignment;
+    }) else {
+        if similarity.values.is_empty() && (control.cancelled)() {
+            return None;
+        }
+        return moving_excerpt(&cached_matcher, &clip_grid, &source_grid, &verified, params);
+    };
+    let best = accepted.alignment;
 
     let spacing = crate::partial::mean_sample_spacing_ms(&clip_grid);
     let solid: Vec<&(i64, ClipAlignment)> = verified
         .iter()
         .filter(|(_, a)| !crate::partial::is_hollow(a, spacing))
         .collect();
-    let mut pairs: Vec<(usize, usize)> =
-        solid.iter().flat_map(|(o, _)| matched_pairs(*o)).collect();
-    pairs.sort_unstable();
-    pairs.dedup_by_key(|p| p.0);
+
+    let mut earliest = vec![usize::MAX; clip_grid.len()];
+    for &(offset, _) in &solid {
+        for (i, j) in matched_pairs(*offset) {
+            earliest[i] = earliest[i].min(j);
+        }
+    }
+    let pairs: Vec<_> = earliest
+        .into_iter()
+        .enumerate()
+        .filter(|&(_, j)| j != usize::MAX)
+        .collect();
     let solid_alignments: Vec<ClipAlignment> = solid.iter().map(|(_, a)| *a).collect();
     let base_max_missed = partial_clip_params().max_missed_scenes();
     if params.min_explained_x1000() > 0 && params.max_missed_scenes() > base_max_missed {
@@ -658,7 +836,15 @@ pub fn verify_learned_pair(
     b_seq: &LearnedSequence,
     offset_hint_ms: Option<i64>,
 ) -> Option<LearnedMatch> {
-    verify_learned_pair_at_threshold(a, a_seq, b, b_seq, offset_hint_ms, SAMPLE_THRESHOLD)
+    verify_learned_pair_at_threshold(
+        a,
+        a_seq,
+        b,
+        b_seq,
+        offset_hint_ms,
+        SAMPLE_THRESHOLD,
+        VerifyControl::default(),
+    )
 }
 
 pub(crate) fn clip_first(a: &LearnedSequence, b: &LearnedSequence) -> bool {
@@ -683,6 +869,7 @@ fn verify_learned_pair_at_threshold(
     b_seq: &LearnedSequence,
     offset_hint_ms: Option<i64>,
     threshold: f32,
+    control: VerifyControl<'_>,
 ) -> Option<LearnedMatch> {
     let a_is_clip = clip_first(a_seq, b_seq);
     let (clip, clip_seq, source, source_seq, hint) = if a_is_clip {
@@ -690,7 +877,7 @@ fn verify_learned_pair_at_threshold(
     } else {
         (b, b_seq, a, a_seq, offset_hint_ms.map(i64::wrapping_neg))
     };
-    verify_directed(clip, clip_seq, source, source_seq, hint, threshold)
+    verify_directed(clip, clip_seq, source, source_seq, hint, threshold, control)
 }
 
 #[must_use]
@@ -706,6 +893,7 @@ pub(crate) fn reverse_support(
         clip,
         Some(hit.alignment.source_offset.saturating_neg()),
         SAMPLE_THRESHOLD,
+        VerifyControl::default(),
     )
     .is_some()
 }
@@ -717,6 +905,7 @@ fn verify_directed(
     source_seq: &LearnedSequence,
     hint: Option<i64>,
     threshold: f32,
+    control: VerifyControl<'_>,
 ) -> Option<LearnedMatch> {
     let aligned = align(
         clip_seq,
@@ -725,6 +914,7 @@ fn verify_directed(
         threshold,
         hint,
         partial_clip_params().with_max_missed_scenes(LEARNED_MAX_MISSED_SCENES),
+        control,
     )?;
 
     let clip_dur_ms = clip_seq.duration_ms();
@@ -794,6 +984,7 @@ pub fn temporal_veto_fails_at_threshold(
         diff_threshold,
         offset_hint_ms,
         partial_clip_params().with_min_explained(VETO_MIN_EXPLAINED_X1000),
+        VerifyControl::default(),
     ) {
         None => true,
         Some(aligned) => {
@@ -842,25 +1033,76 @@ pub fn decide_pair_with_thresholds(
     audio_boost_threshold: f32,
     diff_threshold: f32,
 ) -> LearnedDecision {
-    let matched =
-        verify_learned_pair_at_threshold(a, a_seq, b, b_seq, offset_hint_ms, sample_threshold)
-            .or_else(|| {
-                audio.and_then(|evidence| {
-                    verify_learned_pair_at_threshold(
-                        a,
-                        a_seq,
-                        b,
-                        b_seq,
-                        Some(evidence.offset_ms),
-                        audio_boost_threshold,
-                    )
-                })
-            });
+    decide_pair_with_thresholds_cancellable(
+        a,
+        a_seq,
+        b,
+        b_seq,
+        offset_hint_ms,
+        phash_found,
+        audio,
+        sample_threshold,
+        audio_boost_threshold,
+        diff_threshold,
+        &|| false,
+    )
+    .expect("unconditional verification cannot be cancelled")
+}
+
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn decide_pair_with_thresholds_cancellable(
+    a: FileId,
+    a_seq: &LearnedSequence,
+    b: FileId,
+    b_seq: &LearnedSequence,
+    offset_hint_ms: Option<i64>,
+    phash_found: bool,
+    audio: Option<&AudioEvidence>,
+    sample_threshold: f32,
+    audio_boost_threshold: f32,
+    diff_threshold: f32,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<LearnedDecision> {
+    let stopped = std::cell::Cell::new(false);
+    let stop = || {
+        stopped.set(stopped.get() || cancelled());
+        stopped.get()
+    };
+    let control = VerifyControl {
+        cancelled: &stop,
+        ..VerifyControl::default()
+    };
+    let visual = verify_learned_pair_at_threshold(
+        a,
+        a_seq,
+        b,
+        b_seq,
+        offset_hint_ms,
+        sample_threshold,
+        control,
+    );
+    if stopped.get() {
+        return None;
+    }
+    let matched = visual.or_else(|| {
+        audio.and_then(|evidence| {
+            verify_learned_pair_at_threshold(
+                a,
+                a_seq,
+                b,
+                b_seq,
+                Some(evidence.offset_ms),
+                audio_boost_threshold,
+                control,
+            )
+        })
+    });
     let Some(matched) = matched else {
-        return LearnedDecision {
+        return Some(LearnedDecision {
             matched: None,
             vetoed: false,
-        };
+        });
     };
     let (clip_seq, source_seq) = if matched.clip == a {
         (a_seq, b_seq)
@@ -868,7 +1110,7 @@ pub fn decide_pair_with_thresholds(
         (b_seq, a_seq)
     };
     let vetoed = !phash_found
-        && (unrelated_short_motion(clip_seq, source_seq)
+        && (unrelated_short_motion(clip_seq, source_seq, matched.alignment.matched_scenes)
             || matched.is_static(clip_seq, source_seq)
                 && temporal_veto_fails_at_threshold(
                     clip_seq,
@@ -876,10 +1118,10 @@ pub fn decide_pair_with_thresholds(
                     Some(matched.alignment.source_offset),
                     diff_threshold,
                 ));
-    LearnedDecision {
+    Some(LearnedDecision {
         matched: Some(matched),
         vetoed,
-    }
+    })
 }
 
 #[must_use]
@@ -1032,6 +1274,42 @@ mod tests {
     }
 
     #[test]
+    fn interior_motion_can_identify_a_short_part_of_two_long_videos() {
+        let original = unit_rows(310, 80);
+        let hashes = |n| Some((1..=n).map(|i: u64| i.wrapping_mul(0x9E37_79B9)).collect());
+        let a = seq(&original, hashes(80));
+        for count in [10, 11, 16] {
+            let mut edit = unit_rows(311, 100);
+            edit[45..45 + count].clone_from_slice(&original[32..32 + count]);
+            let b = seq(&edit, hashes(100));
+            let decision = decide_pair(FileId(1), &a, FileId(2), &b, None, false, None);
+            assert_eq!(decision.accepted(), count >= 11, "{count}");
+            if let Some(hit) = decision.matched {
+                assert_eq!(hit.alignment.source_offset, 13_000);
+                assert!(hit.explained_x1000 < 380);
+            }
+        }
+    }
+
+    #[test]
+    fn shared_set_with_independent_motion_does_not_replace_explained_time() {
+        let scene = |seed, start| {
+            let mut rows = unit_rows(seed, 80);
+            let set = unit_rows(98, 1);
+            for row in &mut rows[start..start + 18] {
+                for (v, common) in row.iter_mut().zip(&set[0]) {
+                    *v = *v * 0.4 + common * 0.916_515;
+                }
+            }
+            seq(&rows, None)
+        };
+        let a = scene(97, 32);
+        let b = scene(99, 40);
+        assert!((0..18).all(|k| a.cosine(32 + k, &b, 40 + k) >= SAMPLE_THRESHOLD));
+        assert!(verify_learned_pair(FileId(1), &a, FileId(2), &b, None).is_none());
+    }
+
+    #[test]
     fn shared_intro_only_is_rejected() {
 
         let intro = unit_rows(8, 20);
@@ -1119,6 +1397,116 @@ mod tests {
         let with_phash = decide_pair(FileId(1), &a, FileId(2), &b, Some(0), true, None);
         assert!(!with_phash.vetoed, "never vetoes a relation pHash found");
         assert!(with_phash.accepted());
+    }
+
+    #[test]
+    fn short_shared_background_does_not_prove_a_copy() {
+
+        let scene = |base: usize, visible: [usize; 3], weight: f32| {
+            let mut rows = vec![vec![0.0; D]; 6];
+            for (i, row) in rows.iter_mut().enumerate() {
+                row[0] = if visible.contains(&i) { weight } else { 0.70 };
+                row[base + i] = (1.0 - row[0] * row[0]).sqrt();
+            }
+            let bank = if base == 1 { 0 } else { 32 };
+            let hashes = (0..6).map(|i| 0xff << (bank + 4 * i)).collect();
+            seq(&rows, Some(hashes))
+        };
+        let mut accepted = Vec::new();
+        for (case, visible, weight) in [
+            ("mixed", [0, 2, 5], 0.86),
+            ("single", [0, 2, 4], 0.86),
+            ("adjacent", [1, 3, 5], 0.95),
+        ] {
+            let a = scene(1, [0, 2, 4], weight);
+            let b = scene(9, visible, weight);
+            let decision = decide_pair(FileId(1), &a, FileId(2), &b, Some(0), false, None);
+            let hit = decision.matched.as_ref().expect(case);
+            assert_eq!(hit.alignment.matched_scenes, 3, "{case}");
+            if decision.accepted() {
+                accepted.push(case);
+            }
+        }
+        assert!(accepted.is_empty(), "{accepted:?}");
+    }
+
+    #[test]
+    fn short_partial_keeps_a_frame_anchor_or_two_masked_transitions() {
+        let rows = unit_rows(33, 6);
+        let hashes = vec![
+            0xff,
+            0xff00,
+            0x00ff_0000,
+            0xff00_0000,
+            0x00ff_0000_0000,
+            0xff00_0000_0000,
+        ];
+        let a = seq(&rows, Some(hashes.clone()));
+        for masked in [false, true] {
+            let mut other = unit_rows(34, 6);
+            let mut other_hashes = vec![0xffff; 6];
+            if masked {
+                other[2..5].clone_from_slice(&noisy(&rows[1..4], 35, 0.3));
+            } else {
+
+                for (i, j) in [(0, 0), (2, 3), (4, 5)] {
+                    other[j].clone_from(&rows[i]);
+                    other_hashes[j] = hashes[i];
+                }
+            }
+            let b = seq(&other, Some(other_hashes));
+            let decision = decide_pair(FileId(1), &a, FileId(2), &b, Some(0), false, None);
+            assert!(decision.accepted(), "masked={masked}: {decision:?}");
+        }
+    }
+
+    #[test]
+    fn a_single_short_offset_does_not_need_three_matching_changes() {
+        let a = unit_rows(21, 6);
+        let mut b = unit_rows(22, 6);
+        b[1..4].clone_from_slice(&a[1..4]);
+        let hashes: Vec<_> = (1..=6u64)
+            .map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            .collect();
+        let a = seq(&a, Some(hashes.clone()));
+        let b = seq(&b, Some(hashes.into_iter().rev().collect()));
+        assert!(!competing_offsets(&a, &b));
+        assert!(!unrelated_short_motion(&a, &b, 3));
+    }
+
+    #[test]
+    fn short_insert_needs_explained_time_not_just_three_frames() {
+        let rows = unit_rows(91, 12);
+        let a = seq(&rows, None);
+        for n in [4, 5, 6] {
+            let mut background = unit_rows(92, 12);
+            background[2..2 + n].clone_from_slice(&rows[3..3 + n]);
+            let b = seq(&background, None);
+
+            assert_eq!(
+                verify_learned_pair(FileId(1), &a, FileId(2), &b, Some(-1000)).is_some(),
+                n == 6
+            );
+        }
+    }
+
+    #[test]
+    fn short_repeated_background_needs_matching_changes() {
+        let (left, right) = static_pair(30);
+        let hashes: Vec<_> = (1..=6u64)
+            .map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            .collect();
+        let shifted: Vec<_> = hashes.iter().rev().copied().collect();
+        let a = seq(&left[..6], Some(hashes));
+        let b = seq(&right[..6], Some(shifted.clone()));
+        let copy = seq(&left[..6], Some(shifted));
+        for (x, y) in [(&a, &b), (&b, &a)] {
+            let decision = decide_pair(FileId(1), x, FileId(2), y, Some(0), false, None);
+            assert!(decision.matched.is_some());
+            assert!(decision.vetoed);
+        }
+        assert!(decide_pair(FileId(1), &a, FileId(2), &copy, Some(0), false, None).accepted());
+        assert!(decide_pair(FileId(1), &a, FileId(2), &b, Some(0), true, None).accepted());
     }
 
     #[test]
@@ -1236,7 +1624,74 @@ mod tests {
     }
 
     #[test]
-    fn dense_voting_runs_when_offset_hint_is_none_above_max_dense_cells() {
+    fn streamed_alignment_matches_dense_including_offsets_and_pairs() {
+        let rows = unit_rows(18, 96);
+        let clip = seq(&rows[14..78], None);
+        let source = seq(&rows, None);
+        let other = seq(&unit_rows(19, 96), None);
+        let repeated = seq(&vec![rows[0].clone(); 64], None);
+        let compare = |a: &LearnedSequence, b: &LearnedSequence| {
+            let run = |dense_limit| {
+                align(
+                    a,
+                    FileId(2),
+                    b,
+                    SAMPLE_THRESHOLD,
+                    None,
+                    partial_clip_params(),
+                    VerifyControl {
+                        dense_limit,
+                        cancelled: &|| false,
+                    },
+                )
+            };
+            let dense = run(MAX_DENSE_CELLS);
+            assert_eq!(run(0), dense);
+            dense
+        };
+        assert_eq!(
+            compare(&clip, &source).unwrap().alignment.source_offset,
+            14_000
+        );
+        assert!(compare(&clip, &other).is_none());
+        let _ = compare(&repeated, &repeated);
+    }
+
+    #[test]
+    fn long_hintless_votes_reserve_no_matrix_and_cancel_mid_scan() {
+        let seq = LearnedSequence::from_int8(&vec![127; 36_000], 1, 1.0 / 127.0, None);
+        let grid = seq.grid();
+        let matcher = LearnedMatcher {
+            clip: &seq,
+            source: &seq,
+            threshold: SAMPLE_THRESHOLD,
+        };
+        let table = SimilarityTable::build(&matcher, &grid, &grid, None, MAX_DENSE_CELLS);
+        assert_eq!(table.values.capacity(), 0);
+        assert!(table.bands.is_none());
+        let checks = std::cell::Cell::new(0);
+        let decision = decide_pair_with_thresholds_cancellable(
+            FileId(1),
+            &seq,
+            FileId(2),
+            &seq,
+            None,
+            false,
+            None,
+            SAMPLE_THRESHOLD,
+            AUDIO_BOOST_SAMPLE_THRESHOLD,
+            DIFF_THRESHOLD,
+            &|| {
+                checks.set(checks.get() + 1);
+                checks.get() >= 3
+            },
+        );
+        assert!(decision.is_none());
+        assert!(checks.get() >= 3);
+    }
+
+    #[test]
+    fn streaming_votes_when_offset_hint_is_none_above_max_dense_cells() {
 
         let match_len = 20;
         let matched = unit_rows(200, match_len);
@@ -1261,6 +1716,7 @@ mod tests {
             SAMPLE_THRESHOLD,
             None,
             partial_clip_params().with_min_explained(0),
+            VerifyControl::default(),
         );
         assert!(
             matched_no_hint.is_some(),
@@ -1274,6 +1730,7 @@ mod tests {
             SAMPLE_THRESHOLD,
             Some(0),
             partial_clip_params().with_min_explained(0),
+            VerifyControl::default(),
         );
         assert!(
             matched_hint_0.is_none(),
@@ -1298,7 +1755,8 @@ mod tests {
         };
         let clip_grid = clip.grid();
         let source_grid = source.grid();
-        let table = SimilarityTable::build(&matcher, &clip_grid, &source_grid, Some(0));
+        let table =
+            SimilarityTable::build(&matcher, &clip_grid, &source_grid, Some(0), MAX_DENSE_CELLS);
         assert!(
             table.matches_at(10, 131).is_none(),
             "offset +121 must lie outside the cached voting band"

@@ -81,6 +81,37 @@ function evidencePair(rightId = 2, rightTimestamp = 7000): ComparisonFramePair {
     left: { fileId: 1, timestampMs: 2000, thumbnailRevision: "left-scene" },
     right: { fileId: rightId, timestampMs: rightTimestamp, thumbnailRevision: `right-${rightId}` },
     kind: "scene_match",
+    segments: [
+      {
+        leftStartMs: 2000,
+        leftEndMs: 22_000,
+        rightStartMs: rightTimestamp,
+        rightEndMs: rightTimestamp + 20_000,
+        matchedScenes: 5,
+        totalScenes: 6,
+        introOutro: false,
+      },
+      {
+        leftStartMs: 36_000,
+        leftEndMs: 52_000,
+        rightStartMs: rightTimestamp + 28_000,
+        rightEndMs: rightTimestamp + 44_000,
+        matchedScenes: 4,
+        totalScenes: 4,
+        introOutro: false,
+      },
+    ],
+    summary: {
+      pictureSource: "phash",
+      matchedScenes: 9,
+      totalScenes: 10,
+      audioStatus: "confirmed",
+      audioSimilarityX1000: 910,
+      continuity: "fragmented",
+      maxGapMs: 14_000,
+      staticBackgroundCaution: false,
+    },
+    differingScenes: [],
   };
 }
 
@@ -197,6 +228,95 @@ describe("matched frame comparison", () => {
     expect(screen.getByTestId("comparison-evidence")).toBeVisible();
     expect(screen.getByTestId("comparison-frame-left")).toHaveTextContent("00:02.000");
     expect(screen.queryByTestId("keep-reason")).toBeNull();
+  });
+
+  it("jumps to matched segments and scrubs both thumbnails in sync", async () => {
+    const fetchComparisonEvidence = vi.fn(async () => evidencePair());
+    const fetchThumbnail = vi.fn(
+      async (id: number, _signal?: AbortSignal, _revision?: string, timestamp?: number) =>
+        `/api/thumbnail/${id}?timestamp_ms=${timestamp}`,
+    );
+    render(CompareView, {
+      props: { group, onclose: noop, onexecute: okExecute, fetchComparisonEvidence, fetchThumbnail },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("compare-timeline")).toBeVisible());
+    expect(screen.getByTestId("evidence-fact-audio")).toHaveTextContent("91%");
+    expect(screen.getByTestId("evidence-fact-keep")).toHaveTextContent("해상도가 높습니다.");
+
+    await fireEvent.click(screen.getByTestId("segment-jump-1"));
+    await waitFor(() =>
+      expect(screen.getByTestId("comparison-frame-left")).toHaveTextContent("00:36.000"),
+    );
+    expect(screen.getByTestId("comparison-frame-right")).toHaveTextContent("00:35.000");
+    expect(
+      screen.getByTestId("comparison-frame-left").querySelector("img")?.getAttribute("src"),
+    ).toContain("timestamp_ms=36000");
+    expect(
+      screen.getByTestId("comparison-frame-right").querySelector("img")?.getAttribute("src"),
+    ).toContain("timestamp_ms=35000");
+
+    await fireEvent.click(screen.getByTestId("scrub-next-5s"));
+    await waitFor(() =>
+      expect(screen.getByTestId("comparison-frame-left")).toHaveTextContent("00:41.000"),
+    );
+    expect(screen.getByTestId("comparison-frame-right")).toHaveTextContent("00:40.000");
+  });
+
+  it("surfaces differing scenes first when staticBackgroundCaution is true", async () => {
+    const base = evidencePair();
+    const staticEvidence: ComparisonFramePair = {
+      ...base,
+      summary: {
+        ...base.summary,
+        audioStatus: "mismatch",
+        audioSimilarityX1000: 150,
+        staticBackgroundCaution: true,
+      },
+      differingScenes: [
+        {
+          leftTimestampMs: 28_000,
+          rightTimestampMs: 33_000,
+          leftThumbnailRevision: "diff-l0",
+          rightThumbnailRevision: "diff-r0",
+        },
+        {
+          leftTimestampMs: 55_000,
+          rightTimestampMs: 58_000,
+          leftThumbnailRevision: "diff-l1",
+          rightThumbnailRevision: "diff-r1",
+        },
+      ],
+    };
+    const fetchComparisonEvidence = vi.fn(async () => staticEvidence);
+    const fetchThumbnail = vi.fn(
+      async (id: number, _signal?: AbortSignal, _revision?: string, timestamp?: number) =>
+        `/api/thumbnail/${id}?timestamp_ms=${timestamp}`,
+    );
+    render(CompareView, {
+      props: { group, onclose: noop, onexecute: okExecute, fetchComparisonEvidence, fetchThumbnail },
+    });
+
+    await waitFor(() => expect(screen.getByTestId("static-background-caution")).toBeVisible());
+
+    expect(screen.getByTestId("differing-scene-active")).toBeVisible();
+    expect(screen.getByTestId("comparison-frame-left")).toHaveTextContent("00:28.000");
+    expect(screen.getByTestId("comparison-frame-right")).toHaveTextContent("00:33.000");
+    expect(
+      screen.getByTestId("comparison-frame-left").querySelector("img")?.getAttribute("src"),
+    ).toContain("timestamp_ms=28000");
+
+    await fireEvent.click(screen.getByTestId("differing-scene-btn-1"));
+    await waitFor(() =>
+      expect(screen.getByTestId("comparison-frame-left")).toHaveTextContent("00:55.000"),
+    );
+    expect(screen.getByTestId("comparison-frame-right")).toHaveTextContent("00:58.000");
+
+    await fireEvent.click(screen.getByTestId("segment-jump-0"));
+    await waitFor(() =>
+      expect(screen.getByTestId("comparison-frame-left")).toHaveTextContent("00:02.000"),
+    );
+    expect(screen.queryByTestId("differing-scene-active")).toBeNull();
   });
 });
 const okExecute = vi.fn(async () => ({

@@ -48,6 +48,7 @@ where
     ExactGroupingPlan { groups }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub fn rebuild_exact_groups(db: &mut Database, now_unix_s: i64) -> Result<RebuildOutcome> {
 
     let plan = plan_exact_groups(FilesRepo::new(db.conn()).list_hashed_active()?);
@@ -143,6 +144,7 @@ pub fn rebuild_exact_groups_incremental(
     })
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn apply_group(
     groups: &DuplicateGroupsRepo<'_>,
     group: &ExactGroup,
@@ -196,6 +198,7 @@ fn create_new(
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn extend_existing(
     groups: &DuplicateGroupsRepo<'_>,
     gid: i64,
