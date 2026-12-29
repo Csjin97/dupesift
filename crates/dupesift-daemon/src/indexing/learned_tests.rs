@@ -69,6 +69,67 @@ fn deterministic_manifest(dims: usize) -> ModelManifest {
 }
 
 #[test]
+fn exact_copy_is_decoded_again_when_the_twin_analysis_did_not_finish() {
+    let Some(bins) = super::find_test_ffmpeg_binaries() else {
+        assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("twin.db");
+    let videos: Vec<_> = ["a.mp4", "b_copy.mp4", "c_copy.mp4"]
+        .iter()
+        .map(|name| dir.path().join(name))
+        .collect();
+    generate_video(&bins, &videos[0], "testsrc2=size=160x90:rate=25:duration=5");
+    std::fs::copy(&videos[0], &videos[1]).unwrap();
+    std::fs::copy(&videos[0], &videos[2]).unwrap();
+    let infer_calls = Arc::new(AtomicUsize::new(0));
+    let calls_ref = Arc::clone(&infer_calls);
+    let manifest = deterministic_manifest(8);
+    let pool = Arc::new(LearnedInferencePool::with_test_backend(
+        manifest,
+        FrameQueueLimits::default(),
+        Arc::new(move |_, n| {
+            calls_ref.fetch_add(n, Ordering::Relaxed);
+            Ok(vec![0.5; n * 8])
+        }),
+    ));
+    let control = Arc::new(ThrottleControl::default());
+    control.set_precise_scan(true);
+    let mut handler = IndexingHandler::new(dupesift_db::open_file(&db_path).unwrap(), bins, || 200)
+        .with_learned_pool(pool);
+    handler.link_cancel_source(Arc::clone(&control));
+    let paths: Vec<_> = videos.iter().map(NormalizedPath::new).collect();
+    for path in &paths[..2] {
+        let task = enqueue_upsert(&handler.worker.db, path);
+        handler.handle(&task).unwrap();
+    }
+    // A (the lowest id, so the twin) failed partway: its fingerprint may cover only part of the
+    // file, while its copy B finished.
+    let a = FilesRepo::new(handler.worker.db.conn())
+        .find_by_path(&paths[0])
+        .unwrap()
+        .unwrap();
+    handler
+        .worker
+        .db
+        .conn()
+        .execute(
+            "UPDATE learned_embeddings SET status = 'FAILED', sample_count = 0, dims = 0, \
+             scale = 0, blob = NULL, reused = 0, error = 'x' WHERE file_id = ?1",
+            [a.id.0],
+        )
+        .unwrap();
+    let before = infer_calls.load(Ordering::Relaxed);
+    let task = enqueue_upsert(&handler.worker.db, &paths[2]);
+    handler.handle(&task).unwrap();
+    assert!(
+        infer_calls.load(Ordering::Relaxed) > before,
+        "C must not take A's fingerprint with B's embedding; it is decoded itself"
+    );
+}
+
+#[test]
 #[allow(clippy::cast_precision_loss)]
 fn unified_indexer_stores_phash_and_embeddings_and_reuses_exact_twin() {
     let Some(bins) = super::find_test_ffmpeg_binaries() else {

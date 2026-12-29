@@ -926,12 +926,30 @@ fn capture_events<T>(f: impl FnOnce() -> T) -> (T, Vec<String>) {
     (value, events)
 }
 
+/// Whether a log line says some of the work went to software: a retry before the first sample
+/// or a switch partway through the file (uniform stream "continuing", split-noref "redoing").
+fn is_software_fallback_event(line: &str) -> bool {
+    line.contains("this file in software")
+        || (line.contains("hwaccel") && line.contains("retrying"))
+}
+
+#[test]
+fn software_fallback_events_include_switches_partway() {
+    for line in [
+        "hwaccel decode failed; retrying with software decoder for the rest of this file",
+        "hardware decode failed; retrying this file in software",
+        "split-noref hardware decode failed; retrying this file in software",
+        "hardware decode failed partway; continuing this file in software from the last sample",
+        "split-noref hardware decode failed partway; redoing this file in software from the last gray frame",
+    ] {
+        assert!(is_software_fallback_event(line), "{line}");
+    }
+    assert!(!is_software_fallback_event("hardware decode device"));
+}
+
 fn assert_no_software_retry(events: &[String], label: &str) {
     assert!(
-        !events.iter().any(|line| {
-            line.contains("retrying this file in software")
-                || (line.contains("hwaccel") && line.contains("retrying"))
-        }),
+        !events.iter().any(|line| is_software_fallback_event(line)),
         "[{label}] hwaccel path retried in software, so this is not a valid GPU parity result: {events:?}"
     );
 }

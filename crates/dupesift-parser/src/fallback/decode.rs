@@ -101,7 +101,9 @@ pub fn decode_frame_at(
 }
 
 /// hwaccel 디코드를 시도하고, 실패하면 같은 `cancel`로 소프트웨어 디코더에서 한 번 재시도한다.
-/// `Cancelled`는 재시도하지 않는다.
+/// `Cancelled`는 재시도하지 않는다. 실패하면 `hardware_failed`를 세워 같은 파일의 남은 표본이
+/// 처음부터 소프트웨어로 가게 한다(표본마다 깨진 장치를 다시 열지 않도록).
+#[allow(clippy::too_many_arguments)]
 fn decode_frame_at_with_hwaccel_cancel(
     bins: &FfmpegBinaries,
     path: &Path,
@@ -110,7 +112,20 @@ fn decode_frame_at_with_hwaccel_cancel(
     height: u32,
     cancel: Cancel<'_>,
     execution_budget: Option<&FfmpegExecutionBudget>,
+    hardware_failed: &AtomicBool,
 ) -> Result<GrayscaleFrame> {
+    if hardware_failed.load(Ordering::Relaxed) {
+        return decode_frame_at_cancel(
+            bins,
+            path,
+            timestamp_ms,
+            width,
+            height,
+            cancel,
+            false,
+            execution_budget,
+        );
+    }
     match decode_frame_at_cancel(
         bins,
         path,
@@ -125,10 +140,12 @@ fn decode_frame_at_with_hwaccel_cancel(
         Err(Error::Cancelled) => Err(Error::Cancelled),
         Err(error) if error.to_string().contains(super::TIMEOUT_TOKEN) => Err(error),
         Err(hw_error) => {
-            tracing::warn!(
-                error = %hw_error,
-                "hwaccel decode failed; retrying with software decoder"
-            );
+            if !hardware_failed.swap(true, Ordering::Relaxed) {
+                tracing::warn!(
+                    error = %hw_error,
+                    "hwaccel decode failed; retrying with software decoder for the rest of this file"
+                );
+            }
             decode_frame_at_cancel(
                 bins,
                 path,
@@ -489,6 +506,7 @@ fn fan_out_timestamps(
         cancel,
         hwaccel,
         &execution_budget,
+        &AtomicBool::new(false),
     )
 }
 
@@ -506,21 +524,24 @@ fn fan_out_timestamps_budgeted(
     cancel: Cancel<'_>,
     hwaccel: bool,
     execution_budget: &FfmpegExecutionBudget,
+    // One per file: after the first hardware failure the rest of the file starts in software.
+    hardware_failed: &AtomicBool,
 ) -> Result<Vec<GrayscaleFrame>> {
     let frame_px = u64::from(width) * u64::from(height);
     let container = container_kind_from_path(path);
     if use_batch_path(&container, codec, fps_x1000, has_b_frames, frame_px) {
         let windows = plan_windows(timestamps);
         decode_windows_grid(&windows, conc, cancel, |window| {
-            decode_window_batch_budgeted(
+            decode_window_batch_inner(
                 bins,
                 path,
                 window,
                 width,
                 height,
                 cancel,
-                hwaccel,
-                execution_budget,
+                hwaccel && !hardware_failed.load(Ordering::Relaxed),
+                Some(execution_budget),
+                hardware_failed,
             )
         })
     } else if hwaccel {
@@ -533,6 +554,7 @@ fn fan_out_timestamps_budgeted(
                 height,
                 cancel,
                 Some(execution_budget),
+                hardware_failed,
             )
         })
     } else {
@@ -577,6 +599,7 @@ where
 {
     let chunk = stream_chunk_len(conc.capacity());
     let execution_budget = FfmpegExecutionBudget::new(file_execution_budget());
+    let hardware_failed = AtomicBool::new(false);
     stream_decoded_chunks(
         timestamps,
         chunk,
@@ -595,6 +618,7 @@ where
                 cancel,
                 hwaccel,
                 &execution_budget,
+                &hardware_failed,
             )
         },
         on_frame,
@@ -814,7 +838,18 @@ fn hwaccel_args_for(device: Option<String>) -> Option<Vec<String>> {
 /// argument set, so a device changed in the Options screen is logged again at its first decode.
 pub fn log_hardware_decode_device_once(bins: &FfmpegBinaries) {
     static LOGGED: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+    static NO_DEVICE_LOGGED: AtomicBool = AtomicBool::new(false);
     let Some(args) = hwaccel_input_args() else {
+        // Linux automatic choice found no default render node (e.g. a container started without
+        // /dev/dri, or with only renderD129): say so once instead of silently decoding in software.
+        if !NO_DEVICE_LOGGED.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                default_device = "/dev/dri/renderD128",
+                "hardware decode is on but no render device was found; decoding in software. \
+                 Pass the render node into the container, or pick a device in Options or with \
+                 DUPESIFT_HWACCEL_DEVICE"
+            );
+        }
         return;
     };
     {
@@ -1378,29 +1413,7 @@ pub(crate) fn decode_window_batch(
         cancel,
         hwaccel,
         None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn decode_window_batch_budgeted(
-    bins: &FfmpegBinaries,
-    path: &Path,
-    window_pts_ms: &[u64],
-    width: u32,
-    height: u32,
-    cancel: Cancel<'_>,
-    hwaccel: bool,
-    execution_budget: &FfmpegExecutionBudget,
-) -> Result<Vec<GrayscaleFrame>> {
-    decode_window_batch_inner(
-        bins,
-        path,
-        window_pts_ms,
-        width,
-        height,
-        cancel,
-        hwaccel,
-        Some(execution_budget),
+        &AtomicBool::new(false),
     )
 }
 
@@ -1416,6 +1429,7 @@ fn decode_window_batch_inner(
     cancel: Cancel<'_>,
     hwaccel: bool,
     execution_budget: Option<&FfmpegExecutionBudget>,
+    hardware_failed: &AtomicBool,
 ) -> Result<Vec<GrayscaleFrame>> {
     if window_pts_ms.is_empty() {
         return Ok(Vec::new());
@@ -1482,7 +1496,11 @@ fn decode_window_batch_inner(
             Ok(stamped)
         }
         None if hwaccel => {
-            tracing::warn!("hwaccel batch decode failed; retrying batch with software decoder");
+            if !hardware_failed.swap(true, Ordering::Relaxed) {
+                tracing::warn!(
+                    "hwaccel batch decode failed; retrying batch with software decoder for the rest of this file"
+                );
+            }
             decode_window_batch_inner(
                 bins,
                 path,
@@ -1492,6 +1510,7 @@ fn decode_window_batch_inner(
                 cancel,
                 false,
                 execution_budget,
+                hardware_failed,
             )
         }
         None => per_frame_fallback(false),
@@ -2629,12 +2648,14 @@ mod tests {
         FfmpegBinaries::new(ff.clone(), ff)
     }
 
+    /// Every `-hwaccel` run fails and adds a line to `hw_attempts.txt`; other runs print one frame.
     #[cfg(windows)]
     fn stub_ffmpeg_hwaccel_fails(dir: &Path, frame_file: &Path) -> FfmpegBinaries {
         let script = format!(
             "@echo off\r\n\
              echo %* | findstr /C:\"-hwaccel\" >nul\r\n\
-             if %errorlevel%==0 (\r\n  exit /b 1\r\n) else (\r\n  type \"{}\"\r\n  exit /b 0\r\n)\r\n",
+             if %errorlevel%==0 (\r\n  echo x>>\"{}\"\r\n  exit /b 1\r\n) else (\r\n  type \"{}\"\r\n  exit /b 0\r\n)\r\n",
+            dir.join("hw_attempts.txt").display(),
             frame_file.display(),
         );
         let ff = dir.join("ffmpeg_hwaccel.cmd");
@@ -2758,7 +2779,7 @@ mod tests {
         let bins = stub_ffmpeg_hwaccel_fails(dir.path(), &frame);
 
         // .mkv면 codec/fps와 무관하게 항상 비배치 decode_grid 경로를 탄다.
-        let timestamps = [0u64, 2500];
+        let timestamps = [0u64, 2500, 5000, 7500, 10_000];
         let conc = DecodeConcurrency::serial();
         let frames = fan_out_timestamps(
             &bins,
@@ -2779,6 +2800,48 @@ mod tests {
         for f in &frames {
             assert_eq!(f.pixels, vec![7, 8, 9, 10]);
         }
+        // Only the first sample tries the device (fast seek, then accurate seek); the rest of
+        // the file starts in software instead of reopening a broken device per sample.
+        assert_eq!(hw_attempts(dir.path()), 2);
+    }
+
+    #[cfg(windows)]
+    fn hw_attempts(dir: &Path) -> usize {
+        std::fs::read_to_string(dir.join("hw_attempts.txt")).map_or(0, |s| s.lines().count())
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn fan_out_timestamps_batch_path_stops_trying_hwaccel_after_a_failed_window() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let frame = dir.path().join("frame.raw");
+        std::fs::write(&frame, [5u8, 6, 7, 8]).expect("write frame");
+        let bins = stub_ffmpeg_hwaccel_fails(dir.path(), &frame);
+
+        let timestamps = [0u64, 60_000, 120_000, 180_000];
+        assert!(plan_windows(&timestamps).len() > 1, "needs several windows");
+        let conc = DecodeConcurrency::serial();
+        let frames = fan_out_timestamps(
+            &bins,
+            Path::new("/clip.mp4"),
+            &timestamps,
+            2,
+            2,
+            &Codec::Vp9,
+            Some(24_000),
+            None,
+            &conc,
+            Cancel::default(),
+            true,
+        )
+        .expect("hwaccel batch failure must fall back to software");
+
+        assert_eq!(frames.len(), timestamps.len());
+        assert_eq!(
+            hw_attempts(dir.path()),
+            1,
+            "one failed hardware window per file"
+        );
     }
 
     #[test]

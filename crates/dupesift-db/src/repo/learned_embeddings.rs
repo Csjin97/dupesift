@@ -303,6 +303,32 @@ impl<'a> LearnedEmbeddingsRepo<'a> {
         Ok(rows)
     }
 
+    /// Deletes FAILED rows left by a hardware decoder that broke partway through a file (VAAPI
+    /// `Failed to sync surface`, `hwdownload` `Failed to download frame`), and every row of the
+    /// file's exact copies, which may have copied its fingerprint. Indexing now continues such a
+    /// file in software, so these files become pending and the learned backfill indexes them
+    /// again, replacing the fingerprint built from the frames read before the failure. Returns
+    /// the rows deleted.
+    pub fn clear_hardware_decode_failures(&self) -> Result<usize> {
+        self.conn
+            .execute(
+                "WITH broken AS ( \
+                    SELECT e.file_id FROM learned_embeddings e \
+                    WHERE e.status = 'FAILED' \
+                      AND e.error LIKE 'split-noref FFmpeg exited non-zero after %' \
+                      AND (e.error LIKE '%Failed to sync surface%' \
+                           OR e.error LIKE '%Failed to download frame%')) \
+                 DELETE FROM learned_embeddings \
+                 WHERE file_id IN (SELECT file_id FROM broken) \
+                    OR file_id IN ( \
+                        SELECT copy.id FROM files copy JOIN files f \
+                          ON f.content_hash = copy.content_hash \
+                        WHERE f.id IN (SELECT file_id FROM broken))",
+                [],
+            )
+            .map_err(map_err)
+    }
+
     /// Error text of a FAILED row, if any.
     pub fn failure(&self, file_id: FileId, model_id: &str) -> Result<Option<String>> {
         self.conn
@@ -337,18 +363,6 @@ impl<'a> LearnedEmbeddingsRepo<'a> {
             )
             .map_err(map_err)?
             .query_row(params![file_id.0, model_id], |row| row.get(0))
-            .map_err(map_err)
-    }
-
-    /// Status-only existence check for a DONE row matching `content_hash` without reading blobs.
-    pub fn has_done_by_content(&self, model_id: &str, content_hash: &[u8]) -> Result<bool> {
-        self.conn
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM learned_embeddings \
-                 WHERE model_id = ?1 AND content_hash = ?2 AND status = 'DONE')",
-            )
-            .map_err(map_err)?
-            .query_row(params![model_id, content_hash], |row| row.get(0))
             .map_err(map_err)
     }
 
@@ -670,6 +684,35 @@ mod tests {
         );
         // Another model sees every file as pending.
         assert_eq!(repo.counts("model-b").unwrap().pending, 3);
+
+        // A hardware decoder failure becomes pending again, with the exact copy that may have
+        // copied its fingerprint; other failures stay.
+        let copy = indexed_file(&conn, "/s/c-copy.mp4", 3);
+        assert!(repo.store_done(&embedding(copy, 3), SRC, 11).unwrap());
+        repo.store_failed(
+            c,
+            MODEL,
+            Some(&[3; 32]),
+            SRC,
+            "split-noref FFmpeg exited non-zero after 99 gray frames: [AVHWFramesContext] [error] \
+             Failed to sync surface 0x2: 1 (operation failed). | [hwdownload] [error] Failed to \
+             download frame: -5.",
+            11,
+        )
+        .unwrap();
+        assert_eq!(repo.counts(MODEL).unwrap().failed, 2);
+        assert_eq!(repo.clear_hardware_decode_failures().unwrap(), 2);
+        assert_eq!(repo.failure(c, MODEL).unwrap(), None);
+        assert!(!repo.has_any_row(copy, MODEL).unwrap());
+        assert!(
+            repo.has_done(a, MODEL).unwrap(),
+            "a different file keeps its row"
+        );
+        assert_eq!(
+            repo.failure(b, MODEL).unwrap().as_deref(),
+            Some("decode failed")
+        );
+        assert_eq!(repo.pending(MODEL, 10).unwrap()[0].file_id, c);
     }
 
     #[test]
@@ -901,7 +944,6 @@ mod tests {
 
         assert!(!repo.has_any_row(a, MODEL).unwrap());
         assert!(!repo.has_done(a, MODEL).unwrap());
-        assert!(!repo.has_done_by_content(MODEL, &[1; 32]).unwrap());
 
         assert!(repo.store_done(&embedding(a, 1), SRC, 10).unwrap());
         assert!(
@@ -911,11 +953,9 @@ mod tests {
 
         assert!(repo.has_any_row(a, MODEL).unwrap());
         assert!(repo.has_done(a, MODEL).unwrap());
-        assert!(repo.has_done_by_content(MODEL, &[1; 32]).unwrap());
 
         assert!(repo.has_any_row(b, MODEL).unwrap());
         assert!(!repo.has_done(b, MODEL).unwrap());
-        assert!(!repo.has_done_by_content(MODEL, &[2; 32]).unwrap());
 
         assert!(!repo.has_any_row(c, MODEL).unwrap());
         assert!(!repo.has_any_row(a, "other-model").unwrap());

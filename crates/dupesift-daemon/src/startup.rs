@@ -29,6 +29,15 @@ pub fn prepare_database(db: &mut Database) -> Result<DaemonSettings> {
     if let Err(error) = crate::bridge::reconcile_pending_deletes(db, unix_now()) {
         tracing::warn!(%error, "pending-delete reconciliation failed");
     }
+    match dupesift_db::repo::LearnedEmbeddingsRepo::new(db.conn()).clear_hardware_decode_failures()
+    {
+        Ok(0) => {}
+        Ok(files) => tracing::info!(
+            files,
+            "files whose hardware decode broke partway are queued to be analysed again"
+        ),
+        Err(error) => tracing::warn!(%error, "could not requeue hardware decode failures"),
+    }
     compact_if_fragmented(db);
     let mut settings = crate::settings::load(db);
     db.transaction(|conn| {

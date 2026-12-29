@@ -23,6 +23,46 @@ use crate::sparse::GrayscaleFrame;
 /// 표본 방식별 실제 간격. 키프레임은 2.5초 하한을 두고, 균일 표본은 설정 격자를 쓰되 예산이 넘치면 넓힌다.
 pub(crate) const PARTIAL_STREAM_TOKEN: &str = "dupesift-sample-stream-partially-emitted";
 
+/// A hardware decode reached the end of its output but exited non-zero after samples had been
+/// delivered (for example VAAPI `Failed to sync surface` partway through): only part of the file
+/// was sampled, so the samples must not be kept as the whole file.
+const HARDWARE_MIDSTREAM_TOKEN: &str = "dupesift-hardware-decode-failed-midstream";
+
+/// Lets a software redo continue a sample stream after a hardware decoder failed partway: samples
+/// at or before the last one already delivered are dropped, so the consumer receives each grid
+/// sample once, the first part from hardware and the rest from software. Both decodes select the
+/// same source timestamps.
+#[derive(Debug, Default)]
+pub struct MidstreamResume {
+    delivered_through: Option<u64>,
+    skip_through: Option<u64>,
+}
+
+impl MidstreamResume {
+    /// Whether the sample at `timestamp_ms` goes to the consumer; records it when it does.
+    pub fn admit(&mut self, timestamp_ms: u64) -> bool {
+        if self
+            .skip_through
+            .is_some_and(|through| timestamp_ms <= through)
+        {
+            return false;
+        }
+        self.delivered_through = Some(timestamp_ms);
+        true
+    }
+
+    /// Starts the redo: samples already delivered are skipped from now on.
+    pub fn restart(&mut self) {
+        self.skip_through = self.delivered_through;
+    }
+
+    /// Whether any sample reached the consumer.
+    #[must_use]
+    pub fn delivered_any(&self) -> bool {
+        self.delivered_through.is_some()
+    }
+}
+
 /// 공통 하드웨어 입력 인자(`hwaccel_input_args`)에 출력 형식을 더한다. 프레임을 GPU에 둔 채 고른 뒤에만
 /// 내려받는다(전체 프레임을 내려받으면 `PCIe` 복사 비용이 아낀 시간보다 클 수 있다).
 /// 단, Display Matrix 회전/반전이 있는 영상(`display_transform == true`)은 `-hwaccel_output_format`을
@@ -1031,13 +1071,15 @@ where
     }
     let timestamps = crate::fallback::decode::plan_fallback_timestamps_strided(duration_ms, budget);
     let use_hw = hwaccel && hw_decode_args(display_transform).is_some();
-    if use_hw {
+    if hwaccel {
+        // Also when no device was found: that case logs once why decoding stays in software.
         super::decode::log_hardware_decode_device_once(bins);
     }
     // FFmpeg reads the whole file itself, so the caller's disk rate is charged as samples arrive.
     let size_bytes = std::fs::metadata(path).map_or(0, |meta| meta.len());
     let mut pacer = ReadPacer::new(cancel.read_throttle, size_bytes, duration_ms);
-    let mut run = |hw, fix: Option<ReservedMatrix>| {
+    let mut resume = MidstreamResume::default();
+    let mut run = |hw, fix: Option<ReservedMatrix>, resume: &mut MidstreamResume| {
         let mut args = uniform_stream_args(path, &timestamps, hw, display_transform);
         if let Some(fix) = fix {
             fix.apply(&mut args);
@@ -1051,30 +1093,55 @@ where
             &timestamps,
             cancel,
             args,
+            hw,
             &mut pacer,
-            on_frame,
+            &mut |frame: &GrayscaleFrame| {
+                if resume.admit(frame.timestamp_ms) {
+                    on_frame(frame)
+                } else {
+                    Ok(())
+                }
+            },
         )
     };
-    let first = run(use_hw, None);
+    let first = run(use_hw, None, &mut resume);
     let retry_in_software = use_hw
         && match &first {
             Ok(count) => *count == 0,
             Err(error) => {
                 !matches!(error, Error::Cancelled)
                     && !error.to_string().contains(super::TIMEOUT_TOKEN)
-                    && !error.to_string().contains(PARTIAL_STREAM_TOKEN)
+                    && (!error.to_string().contains(PARTIAL_STREAM_TOKEN)
+                        || error.to_string().contains(HARDWARE_MIDSTREAM_TOKEN))
             }
         };
     let mut result = if retry_in_software {
-        tracing::warn!("hardware decode failed; retrying this file in software");
-        run(false, None)
+        if resume.delivered_any() {
+            tracing::warn!(
+                "hardware decode failed partway; continuing this file in software from the last sample"
+            );
+        } else {
+            tracing::warn!("hardware decode failed; retrying this file in software");
+        }
+        resume.restart();
+        run(false, None, &mut resume)
     } else {
         first
     };
     if matches!(&result, Err(Error::Decode(message)) if message.starts_with("uniform stream decode failed:"))
         && let Some(fix) = ReservedMatrix::probe(bins, path, cancel)?
     {
-        result = run(false, Some(fix));
+        result = run(false, Some(fix), &mut resume);
+    }
+    // Samples already reached the consumer, so a failed redo must not look like a clean failure
+    // that another decode route may repeat from the start.
+    if resume.delivered_any()
+        && let Err(error) = &result
+        && !matches!(error, Error::Cancelled)
+        && !error.to_string().contains(PARTIAL_STREAM_TOKEN)
+        && !error.to_string().contains(super::TIMEOUT_TOKEN)
+    {
+        result = Err(Error::Decode(format!("{PARTIAL_STREAM_TOKEN}: {error}")));
     }
     if matches!(result, Ok(count) if count > 0) {
         // The tail after the last sample; FFmpeg has exited, so no budget runs meanwhile.
@@ -1093,6 +1160,7 @@ fn decode_uniform_stream_once<F>(
     timestamps: &[u64],
     cancel: Cancel<'_>,
     args: Vec<OsString>,
+    hardware: bool,
     pacer: &mut ReadPacer<'_>,
     on_frame: &mut F,
 ) -> Result<usize>
@@ -1288,6 +1356,9 @@ where
             }
             _ => {}
         }
+        // Ok(true): the stream ended by itself; Ok(false): the budget was reached and the child
+        // was killed here, so its exit status says nothing about the decode.
+        let reached_end = matches!(outcome, Ok(true));
         // 감시 스레드가 끝낸 경우를 먼저 보고, 그 밖의 읽기 오류는 여기서 돌려준다. 이미 프레임을 내보냈으면
         // 다른 경로로 다시 디코드하지 않도록 표시한다.
         if let Err(error) = outcome {
@@ -1297,14 +1368,23 @@ where
                 error
             });
         }
-        if reason.is_none() && !status.map_err(Error::Io)?.success() && emitted == 0 {
+        if reason.is_none() && !status.map_err(Error::Io)?.success() {
             let tail = tail
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .join_scrubbed(path);
-            return Err(Error::Decode(format!(
-                "uniform stream decode failed: {tail}"
-            )));
+            if emitted == 0 {
+                return Err(Error::Decode(format!(
+                    "uniform stream decode failed: {tail}"
+                )));
+            }
+            // A software decode that fails late keeps the samples it produced (a damaged tail
+            // still leaves a usable fingerprint); a hardware decode is redone in software.
+            if hardware && reached_end {
+                return Err(Error::Decode(format!(
+                    "{PARTIAL_STREAM_TOKEN}: {HARDWARE_MIDSTREAM_TOKEN} after {emitted} samples: {tail}"
+                )));
+            }
         }
         Ok(emitted)
     });
@@ -1327,6 +1407,111 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn midstream_resume_delivers_each_sample_once() {
+        let mut resume = MidstreamResume::default();
+        assert!(!resume.delivered_any());
+        // Hardware delivers 0 and 1000, then fails.
+        assert!(resume.admit(0) && resume.admit(1000));
+        resume.restart();
+        // The software redo starts over: samples already delivered are dropped.
+        assert!(!resume.admit(0) && !resume.admit(1000));
+        assert!(resume.admit(2000) && resume.admit(3000));
+        // A second redo continues after the last sample delivered by either run.
+        resume.restart();
+        assert!(!resume.admit(3000) && resume.admit(4000));
+        // A redo before anything was delivered skips nothing.
+        let mut fresh = MidstreamResume::default();
+        fresh.restart();
+        assert!(fresh.admit(0));
+    }
+
+    #[test]
+    fn hardware_exit_after_samples_is_a_midstream_failure_and_software_keeps_samples() {
+        let Ok(bins) = FfmpegBinaries::resolve() else {
+            assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("clip.mp4");
+        let made = Command::new(bins.ffmpeg())
+            .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=160x90:rate=25:duration=6")
+            .args(["-c:v", "mpeg4", "-pix_fmt", "yuv420p", "-g", "25", "-y"])
+            .arg(&video)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        // Real FFmpeg emits every sample, then the wrapper exits 1 as a broken decoder would.
+        #[cfg(windows)]
+        let wrapper = {
+            let p = dir.path().join("ffmpeg_exit1.cmd");
+            std::fs::write(
+                &p,
+                format!(
+                    "@echo off\r\n\"{}\" %*\r\nexit /b 1\r\n",
+                    bins.ffmpeg().display()
+                ),
+            )
+            .unwrap();
+            p
+        };
+        #[cfg(unix)]
+        let wrapper = {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.path().join("ffmpeg_exit1.sh");
+            std::fs::write(
+                &p,
+                format!(
+                    "#!/bin/sh\n\"{}\" \"$@\"\nexit 1\n",
+                    bins.ffmpeg().display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let exit1_bins = FfmpegBinaries::new(wrapper, bins.ffprobe().to_path_buf());
+        let duration_ms = 6000;
+        let timestamps = crate::fallback::decode::plan_fallback_timestamps_strided(duration_ms, 8);
+        let run = |hardware: bool| {
+            let mut pacer = ReadPacer::new(None, 0, duration_ms);
+            let mut samples = 0usize;
+            let result = decode_uniform_stream_once(
+                &exit1_bins,
+                &video,
+                duration_ms,
+                160,
+                90,
+                &timestamps,
+                Cancel::default(),
+                // Software arguments in both runs: only the flag says which decoder it was.
+                uniform_stream_args(&video, &timestamps, false, false),
+                hardware,
+                &mut pacer,
+                &mut |_| {
+                    samples += 1;
+                    Ok(())
+                },
+            );
+            (result, samples)
+        };
+        let (software, software_samples) = run(false);
+        assert!(software_samples >= 2);
+        assert_eq!(
+            software.unwrap(),
+            software_samples,
+            "software keeps its samples"
+        );
+        let (hardware, hardware_samples) = run(true);
+        assert_eq!(hardware_samples, software_samples);
+        let message = hardware.unwrap_err().to_string();
+        assert!(
+            message.contains(HARDWARE_MIDSTREAM_TOKEN) && message.contains(PARTIAL_STREAM_TOKEN),
+            "{message}"
+        );
+    }
 
     #[test]
     fn missing_input_is_scrubbed_from_anchor_and_stream_errors() {

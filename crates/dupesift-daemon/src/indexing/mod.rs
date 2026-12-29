@@ -633,9 +633,10 @@ impl IndexingWorker {
                         || crate::precise::model::MODEL_ID.to_owned(),
                         |c| c.precise_model_id(),
                     );
-                    let emb_repo = LearnedEmbeddingsRepo::new(self.db.conn());
-                    emb_repo.has_done(twin.id, &model_id)?
-                        || emb_repo.has_done_by_content(&model_id, hash.as_bytes())?
+                    // The twin's fingerprint is copied with the embedding, so both must come from a
+                    // file whose own analysis finished: a twin without a DONE row may hold a
+                    // fingerprint from a decode that failed partway.
+                    LearnedEmbeddingsRepo::new(self.db.conn()).has_done(twin.id, &model_id)?
                 };
             if twin_can_reuse_learned {
                 ensure_file_unchanged(fs_path, &meta, cancel)?;

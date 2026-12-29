@@ -62,6 +62,10 @@ pub(crate) struct SplitDecodeOutput {
     pub(crate) gray_frames: usize,
     pub(crate) learned: LearnedBranchOutcome,
     pub(crate) audio_fingerprint: Option<Vec<u8>>,
+    /// This attempt decoded in hardware and FFmpeg exited non-zero after gray frames had reached
+    /// `on_gray` (for example VAAPI `Failed to sync surface` partway through), so they cover only
+    /// part of the file. [`decode_split_noref_streaming`] then continues the file in software.
+    pub(crate) hardware_failed: bool,
 }
 
 struct TempFileGuard(PathBuf);
@@ -206,7 +210,8 @@ fn split_noref_args(
 
 /// Runs one `split-noref` decode + concurrent bounded-queue learned inference for a single file.
 ///
-/// Hardware decode failures retry in software before any gray frame escapes. Merged audio failures
+/// Hardware decode failures retry in software; after a failure partway through, the software run
+/// skips the gray frames `on_gray` already received. Merged audio failures
 /// before any gray frame escapes (e.g. video-only file with no audio stream) retry video-only
 /// `split-noref` immediately, storing [`audio::unavailable`] when the file has no audio stream.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -242,12 +247,14 @@ where
                 phashes: Vec::new(),
             },
             audio_fingerprint: None,
+            hardware_failed: false,
         });
     }
     let _extracting_guard = throttle.map(|ctrl| ctrl.enter_precise_extracting());
     let timestamps = plan_uniform_timestamps(duration_ms, budget);
     let use_hw = hwaccel && hw_decode_args(display_transform).is_some();
-    if use_hw {
+    if hwaccel {
+        // Also when no device was found: that case logs once why decoding stays in software.
         log_hardware_decode_device_once(bins);
     }
 
@@ -271,6 +278,16 @@ where
     };
 
     let mut fallback_audio_blob: Option<Vec<u8>> = None;
+    // A software redo after a hardware failure partway continues from the last gray frame the
+    // caller received, so its fingerprint builders see every grid sample exactly once.
+    let resume = std::cell::RefCell::new(dupesift_parser::fallback::MidstreamResume::default());
+    let on_gray = &mut |frame: &GrayscaleFrame| {
+        if resume.borrow_mut().admit(frame.timestamp_ms) {
+            on_gray(frame)
+        } else {
+            Ok(())
+        }
+    };
     let mut first = run_attempt(
         bins,
         path,
@@ -331,15 +348,24 @@ where
         );
     }
 
-    // Hardware decode failure before emitting any gray frame retries in software.
+    // A hardware decode that fails before any gray frame, or partway through, is redone in
+    // software; the learned branch of the redo sees the whole file.
     let retry_sw = use_hw
         && match &first {
-            Ok(out) => out.gray_frames == 0,
+            Ok(out) => out.gray_frames == 0 || out.hardware_failed,
             Err(AttemptError::PreFrame { .. }) => true,
             Err(AttemptError::Fatal(_)) => false,
         };
     let final_result = if retry_sw {
-        tracing::warn!("split-noref hardware decode failed; retrying this file in software");
+        if resume.borrow().delivered_any() {
+            tracing::warn!(
+                path = %crate::redact::redact_fs_path(path),
+                "split-noref hardware decode failed partway; redoing this file in software from the last gray frame"
+            );
+        } else {
+            tracing::warn!("split-noref hardware decode failed; retrying this file in software");
+        }
+        resume.borrow_mut().restart();
         run_attempt(
             bins,
             path,
@@ -637,6 +663,7 @@ where
                 phashes: Vec::new(),
             },
             audio_fingerprint: None,
+            hardware_failed: false,
         });
     }
 
@@ -1529,6 +1556,7 @@ where
             gray_frames: emitted_gray,
             learned,
             audio_fingerprint,
+            hardware_failed: hwaccel && !exit_ok && emitted_gray > 0,
         })
     })
 }
@@ -2122,6 +2150,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn nonzero_ffmpeg_exit_after_frames_marks_learned_failed_while_keeping_phash() {
         let Some(bins) = crate::indexing::find_test_ffmpeg_binaries() else {
             assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
@@ -2191,6 +2220,135 @@ mod tests {
             matches!(out.learned, LearnedBranchOutcome::FileFailed { .. }),
             "partial learned output from non-zero FFmpeg exit must not be stored Done: {:?}",
             out.learned
+        );
+        assert!(
+            !out.hardware_failed,
+            "a software decode that fails is not redone in software"
+        );
+
+        // The same failure on a hardware attempt (VAAPI `Failed to sync surface` partway
+        // through) asks the caller to redo the whole file in software.
+        let duration_ms = meta.duration.unwrap().as_millis();
+        let timestamps =
+            plan_uniform_timestamps(duration_ms, crate::DEFAULT_FALLBACK_DECODE_BUDGET);
+        let mut pacer = ReadPacer::new(None, 0, duration_ms);
+        let mut hw_gray = 0usize;
+        // A display transform keeps frames off hardware surfaces, so any FFmpeg build decodes it.
+        match run_attempt_with_timeouts(
+            &wrapped_bins,
+            &video,
+            duration_ms,
+            meta.resolution.width,
+            meta.resolution.height,
+            &timestamps,
+            Cancel::default(),
+            true,
+            true,
+            None,
+            &manifest,
+            &pool,
+            None,
+            &mut pacer,
+            AttemptTimeouts::for_pool(&pool),
+            None,
+            &mut |_| {
+                hw_gray += 1;
+                Ok(())
+            },
+        ) {
+            Ok(out) => {
+                assert!(hw_gray >= 2 && out.gray_frames == hw_gray);
+                assert!(
+                    out.hardware_failed,
+                    "hardware failure after frames must be reported"
+                );
+            }
+            // This machine's hardware decoder refused the file before any frame: the pre-frame
+            // software retry covers that case, not this one.
+            Err(AttemptError::PreFrame { .. }) => {}
+            Err(AttemptError::Fatal(error)) => panic!("unexpected fatal error: {error}"),
+        }
+    }
+
+    #[test]
+    fn hardware_failure_partway_continues_in_software_without_repeating_gray_frames() {
+        let Some(bins) = crate::indexing::find_test_ffmpeg_binaries() else {
+            assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
+            return;
+        };
+        if hw_decode_args(false).is_none() {
+            return; // No hardware route on this machine: nothing to fail.
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("hw.mp4");
+        make_test_video(&bins, &video, false, false);
+        // Hardware runs exit 1 after FFmpeg finishes (every frame already sent); software runs
+        // keep FFmpeg's status.
+        #[cfg(windows)]
+        let wrapper = {
+            let p = dir.path().join("ffmpeg_hw_exit1.cmd");
+            let body = format!(
+                "@echo off\r\n\"{}\" %*\r\nset rc=%errorlevel%\r\necho %* | findstr /C:\"-hwaccel\" >nul\r\nif %errorlevel%==0 exit /b 1\r\nexit /b %rc%\r\n",
+                bins.ffmpeg().display()
+            );
+            std::fs::write(&p, body).unwrap();
+            p
+        };
+        #[cfg(unix)]
+        let wrapper = {
+            use std::os::unix::fs::PermissionsExt;
+            let p = dir.path().join("ffmpeg_hw_exit1.sh");
+            let body = format!(
+                "#!/bin/sh\n\"{}\" \"$@\"\nrc=$?\ncase \" $* \" in *\" -hwaccel \"*) exit 1 ;; esac\nexit $rc\n",
+                bins.ffmpeg().display()
+            );
+            std::fs::write(&p, body).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let hw_exit1_bins = FfmpegBinaries::new(wrapper, bins.ffprobe().to_path_buf());
+        let meta =
+            dupesift_parser::decode::probe_for_decode(&bins, &video, Cancel::default()).unwrap();
+        let mut manifest = ModelManifest::default_contract();
+        manifest.output.dims = 8;
+        let decode = |bins: &FfmpegBinaries, hwaccel: bool| {
+            let pool = fake_pool(8, Arc::new(AtomicUsize::new(0)));
+            let mut stamps = Vec::new();
+            let out = decode_split_noref_streaming(
+                bins,
+                &video,
+                meta.duration.unwrap().as_millis(),
+                meta.resolution.width,
+                meta.resolution.height,
+                crate::DEFAULT_FALLBACK_DECODE_BUDGET,
+                Cancel::default(),
+                hwaccel,
+                false,
+                &manifest,
+                &pool,
+                None,
+                None,
+                &mut |f| {
+                    stamps.push(f.timestamp_ms);
+                    Ok(())
+                },
+            )
+            .expect("decode");
+            (out, stamps)
+        };
+        let (software, software_stamps) = decode(&bins, false);
+        let (redone, redone_stamps) = decode(&hw_exit1_bins, true);
+        assert!(software_stamps.len() >= 2);
+        assert_eq!(
+            redone_stamps, software_stamps,
+            "each gray frame exactly once, in order"
+        );
+        assert_eq!(redone.gray_frames, software.gray_frames);
+        assert!(!redone.hardware_failed);
+        assert!(
+            matches!(redone.learned, LearnedBranchOutcome::Done { .. }),
+            "the software redo infers the whole file: {:?}",
+            redone.learned
         );
     }
 

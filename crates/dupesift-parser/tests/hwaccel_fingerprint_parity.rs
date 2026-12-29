@@ -229,14 +229,30 @@ fn capture_main_fingerprints(
     capture_main_fingerprints_with_budget(bins, path, 12, hwaccel)
 }
 
+/// Whether a log line says some of the work went to the software decoder: a retry before the
+/// first sample, or a switch partway through the file.
+fn is_software_fallback_event(line: &str) -> bool {
+    (line.contains("hwaccel") && line.contains("retrying") && line.contains("software decoder"))
+        || line.contains("this file in software")
+}
+
+#[test]
+fn software_fallback_events_include_switches_partway() {
+    for line in [
+        "hwaccel decode failed; retrying with software decoder for the rest of this file",
+        "hwaccel batch decode failed; retrying batch with software decoder",
+        "hardware decode failed; retrying this file in software",
+        "hardware decode failed partway; continuing this file in software from the last sample",
+        "split-noref hardware decode failed partway; redoing this file in software from the last gray frame",
+    ] {
+        assert!(is_software_fallback_event(line), "{line}");
+    }
+    assert!(!is_software_fallback_event("hardware decode device"));
+}
+
 fn assert_no_software_retry(events: &[String], path: &Path) {
     assert!(
-        !events.iter().any(|line| {
-            (line.contains("hwaccel")
-                && line.contains("retrying")
-                && line.contains("software decoder"))
-                || line.contains("retrying this file in software")
-        }),
+        !events.iter().any(|line| is_software_fallback_event(line)),
         "hwaccel path retried in software, so this is not a valid GPU parity result: {} ({events:?})",
         path.display()
     );
@@ -415,11 +431,15 @@ fn hwaccel_rotated_90_uniform_stream_matches_cpu() {
         .with_ansi(false)
         .without_time()
         .try_init();
+    let require_hwaccel = std::env::var_os("DUPESIFT_REQUIRE_HWACCEL").is_some();
     if hwaccel_input_args().is_none() {
+        assert!(
+            !require_hwaccel,
+            "DUPESIFT_REQUIRE_HWACCEL set, but hwaccel_input_args returned no hardware path"
+        );
         eprintln!("SKIP {NAME}: hwaccel_input_args returned no hardware path");
         return;
     }
-    let require_hwaccel = std::env::var_os("DUPESIFT_REQUIRE_HWACCEL").is_some();
     let bins = match binaries_or_skip(NAME) {
         Some(bins) => bins,
         None if require_hwaccel => {
@@ -560,11 +580,15 @@ fn hwaccel_uniform_stream_matches_cpu_on_bframe_h264_hevc_and_stride() {
         .with_ansi(false)
         .without_time()
         .try_init();
+    let require_hwaccel = std::env::var_os("DUPESIFT_REQUIRE_HWACCEL").is_some();
     if hwaccel_input_args().is_none() {
+        assert!(
+            !require_hwaccel,
+            "DUPESIFT_REQUIRE_HWACCEL set, but hwaccel_input_args returned no hardware path"
+        );
         eprintln!("SKIP {NAME}: hwaccel_input_args returned no hardware path");
         return;
     }
-    let require_hwaccel = std::env::var_os("DUPESIFT_REQUIRE_HWACCEL").is_some();
     let bins = match binaries_or_skip(NAME) {
         Some(bins) => bins,
         None if require_hwaccel => {
