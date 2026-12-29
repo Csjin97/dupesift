@@ -1,0 +1,20 @@
+{
+ "initial": "60e1e038f641ecc5c1992e0765439c9aa9f1e60ca2846939d7a65447303c5acb",
+ "input_sha256": "35d600fa815cab523bc490a5025e44323092cefc4e6754e1fca4acb4eeac4478",
+ "seed": 20261227,
+ "steps": 20,
+ "lr": 1e-05,
+ "positive_weight": 0.75,
+ "negative_weight": 0.1,
+ "dev03": "c881704f4fc69ef201c6cf9b54ce85a8d74b1726baeb4a45f8f100bba99ee8a1",
+ "recipe": "c8cce68ef9920af0502ce20c483385ed53102bca0dbecf7937d67a1612455294",
+ "split_sha256": "aef70c3a287ed6bb177472788eeead2aa33f724547927832425200bd1dab8fc7",
+ "preserve_weight": {
+  "B": 0,
+  "G": 1
+ },
+ "margin": 0.03,
+ "baseline": "2241e041fd8ce1b1dd1b02691e16a98666b3997af0ab9c1ad892a6873c49b5bc",
+ "script": "e691973c28bd5f8d104ab53d00a052babccb67a6e523f213a78b77d86476693b",
+ "driver": "0548cf166759cb297117b59d2221856448765da481dc8b71da7a5cccdd601293"
+}
