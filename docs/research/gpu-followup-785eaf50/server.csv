@@ -1,0 +1,9 @@
+run,model,idle_s,fp,tp,changed_fp,changed_tp,probe_ms,frames,pre_ms,infer_ms,wall_ms
+grid-fp16,student_medium256_ep30_v1_fp16_eval-reuse2,11.3948,251,15,0,0,2211,649.0,198.8,4850.78,21410.8
+grid-fp16-b,student_medium256_ep30_v1_fp16_eval-reuse2,12.421,251,15,0,0,1610,649.0,208.56,4513.85,22739.66
+grid-precise,student_medium256_ep30_v1-reuse2,9.323,251,15,0,0,1410,649.0,151.3,3147.45,17918.02
+grid-precise-b,student_medium256_ep30_v1-reuse2,11.3644,251,15,0,0,1510,649.0,191.87,3680.48,21415.63
+varied-fp16,student_medium256_ep30_v1_fp16_eval-reuse2,12.3835,11,15,0,0,1507,637.0,198.38,4435.51,25630.14
+varied-fp16-b,student_medium256_ep30_v1_fp16_eval-reuse2,17.0227,10,15,1,0,1611,637.0,255.55,5086.78,34239.27
+varied-precise,student_medium256_ep30_v1-reuse2,11.3692,11,15,0,0,1412,637.0,148.14,2820.68,21976.29
+varied-precise-b,student_medium256_ep30_v1-reuse2,13.5403,11,15,0,0,2019,637.0,204.13,3548.04,28211.26
