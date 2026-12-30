@@ -257,7 +257,50 @@ pub trait WindowSearch: Send + Sync {
         accept: &(dyn Fn(FileId) -> bool + Sync),
     ) -> Vec<WindowHit>;
 
-    /// Route L candidates of one indexed file against every other indexed file (incremental path).
+    /// Can a query skip lists that the opposite direction would reach?
+    fn probes_subset(&self) -> bool {
+        false
+    }
+
+    /// Incremental pass. Only the lower ID's probes determine cold membership,
+    /// score and offset. Share one cold traversal across all changed files.
+    fn candidates_for_dirty(
+        &self,
+        dirty: &BTreeSet<FileId>,
+        params: &Level1Params,
+        cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Vec<Candidate> {
+        if !dirty.iter().any(|&id| self.contains(id)) {
+            return Vec::new();
+        }
+        if !self.probes_subset() {
+            return dirty
+                .par_iter()
+                .flat_map_iter(|&file| {
+                    if cancelled() {
+                        Vec::new()
+                    } else {
+                        self.candidates_for(file, params)
+                    }
+                })
+                .collect();
+        }
+        let mut hits = self.all_candidates(params, cancelled);
+        hits.retain_mut(|hit| {
+            if dirty.contains(&hit.a) {
+                return true;
+            }
+            if !dirty.contains(&hit.b) {
+                return false;
+            }
+            std::mem::swap(&mut hit.a, &mut hit.b);
+            hit.offset_hint_ms = hit.offset_hint_ms.map(i64::wrapping_neg);
+            true
+        });
+        hits
+    }
+
+    /// Single-file probe. Use `candidates_for_dirty` for cold-equivalent IVF routing.
     fn candidates_for(&self, file: FileId, params: &Level1Params) -> Vec<Candidate> {
         let Some(windows) = self.windows_of(file) else {
             return Vec::new();
@@ -871,6 +914,10 @@ impl IvfIndex {
 }
 
 impl WindowSearch for IvfIndex {
+    fn probes_subset(&self) -> bool {
+        self.config.nprobe.max(1) < self.lists.len()
+    }
+
     fn backend(&self) -> Backend {
         Backend::Ivf
     }
@@ -1146,6 +1193,68 @@ mod tests {
             .step_by(2)
             .map(|k| (FileId(k as i64 - 1), FileId(k as i64)))
             .collect()
+    }
+
+    #[test]
+    fn incremental_ivf_finds_one_way_forward_probe() {
+        let mut index = IvfIndex::with_config(
+            8,
+            IvfConfig {
+                single_list_below: 3,
+                min_lists: 3,
+                max_lists: 3,
+                ..SMALL
+            },
+        );
+        let row = |degrees: f32| {
+            let (y, x) = degrees.to_radians().sin_cos();
+            vec![x, y, 0., 0., 0., 0., 0., 0.]
+        };
+        // Train three lists. The two closest centroids to A are 0 and 30,
+        // while B probes 30 and 50, missing the list containing A.
+        index.insert(
+            FileId(3),
+            &Windows::quantize(&[row(0.), row(30.), row(50.)]),
+        );
+        let (a, b) = (FileId(1), FileId(2));
+        index.insert(a, &Windows::quantize(&[row(10.)]));
+        index.insert(b, &Windows::quantize(&[row(180.), row(30.)]));
+        let params = Level1Params::for_library(3);
+        let cold = all_pairs(&index);
+        assert!(cold.iter().any(|c| (c.a, c.b) == (a, b)));
+        let dirty = BTreeSet::from([b]);
+        let incremental = index.candidates_for_dirty(&dirty, &params, &|| false);
+        assert!(incremental.iter().all(|c| c.a == b));
+        let expected: Vec<_> = cold
+            .iter()
+            .copied()
+            .filter(|c| c.a == b || c.b == b)
+            .collect();
+        assert_eq!(
+            incremental
+                .into_iter()
+                .filter_map(Candidate::canonical)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            index.candidates_for_dirty(&BTreeSet::from([a, b]), &params, &|| false),
+            cold
+        );
+        assert!(
+            index
+                .candidates_for_dirty(&dirty, &params, &|| true)
+                .is_empty()
+        );
+        let mut limited = params;
+        limited.per_file_top_k = 1;
+        // The training file is closer to A than B, consuming A's only slot.
+        assert!(
+            index
+                .candidates_for_dirty(&dirty, &limited, &|| false)
+                .iter()
+                .all(|c| c.b != a)
+        );
     }
 
     #[test]

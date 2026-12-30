@@ -260,14 +260,23 @@ pub trait FileRemover: Send + Sync {
             ));
         }
         self.create_link(path, survivor, kind)?;
+        // On a mismatch, remove `path` only while it is still the link made here: an external
+        // program may have put its own file there since, and that file must stay.
         let created = match same_file::Handle::from_path(path) {
             Ok(handle) => handle,
             Err(error) => {
-                let _ = fs::remove_file(path);
+                if created_link_is_ours(path, survivor, kind) {
+                    let _ = fs::remove_file(path);
+                }
                 return Err(error);
             }
         };
         if identity != created {
+            if !created_link_is_ours(path, survivor, kind) {
+                return Err(io::Error::other(
+                    "replacement path changed after linking; left in place",
+                ));
+            }
             if fs::remove_file(path).is_ok() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -738,9 +747,12 @@ pub(crate) fn restore_staged_without_overwrite(
     restore_by_hard_link_or_copy(source, destination)
 }
 
-/// Moves `source` to `destination` without replacing an existing entry and without copying, so
-/// the moved file keeps its identity. Returns an error instead of falling back to a plain rename,
-/// which could replace a file created after an existence check.
+/// Moves `source` to `destination`, a fresh name in dupesift's private delete staging directory,
+/// without copying, so the moved file keeps its identity. The no-replace move is used where the
+/// filesystem has one. Where it does not (FUSE such as Unraid shfs), a plain atomic rename takes
+/// whatever is at `source` in one step: a link-then-unlink move could unlink a file an external
+/// program swapped in at the user's path between the two calls. The plain rename can only replace
+/// an entry that appeared in the private staging name after the existence check.
 pub(crate) fn rename_without_overwrite(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
@@ -757,7 +769,7 @@ pub(crate) fn rename_without_overwrite(source: &Path, destination: &Path) -> io:
                     error = %error,
                     source = %crate::redact::redact_fs_path(source),
                     destination = %crate::redact::redact_fs_path(destination),
-                    "renameat2 RENAME_NOREPLACE unavailable; using hard-link move"
+                    "renameat2 RENAME_NOREPLACE unavailable; using a plain rename into staging"
                 );
             }
             Err(error) => return Err(error),
@@ -774,18 +786,23 @@ pub(crate) fn rename_without_overwrite(source: &Path, destination: &Path) -> io:
                     error = %error,
                     source = %crate::redact::redact_fs_path(source),
                     destination = %crate::redact::redact_fs_path(destination),
-                    "MoveFileEx no-overwrite move failed; using hard-link move"
+                    "MoveFileEx no-overwrite move failed; using a plain rename into staging"
                 );
             }
         }
     }
 
-    fs::hard_link(source, destination)?;
-    if let Err(error) = fs::remove_file(source) {
-        let _ = fs::remove_file(destination);
-        return Err(error);
+    plain_rename_into_staging(source, destination)
+}
+
+fn plain_rename_into_staging(source: &Path, destination: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(destination).is_ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "delete stage target already exists",
+        ));
     }
-    Ok(())
+    fs::rename(source, destination)
 }
 
 fn restore_by_hard_link_or_copy(source: &Path, destination: &Path) -> io::Result<()> {
@@ -1030,6 +1047,27 @@ fn move_file_without_overwrite_windows(source: &Path, destination: &Path) -> io:
 
 fn metadata_mtime_ns(metadata: &fs::Metadata) -> Option<i64> {
     dupesift_core::metadata_mtime_nanos(metadata)
+}
+
+/// Whether `path` is still the link [`create_file_link`] made to `survivor`: a symbolic link whose
+/// target is `survivor`, or a hard link to the file now at `survivor` (which may itself have been
+/// replaced). Any lookup error counts as not ours, so the caller leaves the path alone.
+fn created_link_is_ours(path: &Path, survivor: &Path, kind: dupesift_ipc::LinkKind) -> bool {
+    match kind {
+        dupesift_ipc::LinkKind::Symbolic => {
+            fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
+                && fs::read_link(path).is_ok_and(|target| target == survivor)
+        }
+        dupesift_ipc::LinkKind::Hard => {
+            match (
+                same_file::Handle::from_path(path),
+                same_file::Handle::from_path(survivor),
+            ) {
+                (Ok(created), Ok(current)) => created == current,
+                _ => false,
+            }
+        }
+    }
 }
 
 fn create_file_link(path: &Path, survivor: &Path, kind: dupesift_ipc::LinkKind) -> io::Result<()> {
@@ -2278,6 +2316,107 @@ mod replacement_tests {
         OsFileRemover.stage_for_delete(&path, &staged).unwrap();
         assert_eq!(fs::read(&staged).unwrap(), b"original");
         assert!(!path.exists());
+    }
+
+    /// The fallback where no no-replace move exists is one atomic rename, so it cannot unlink a
+    /// file swapped in at the user's path; it still refuses an occupied staging name.
+    #[test]
+    fn plain_rename_into_staging_moves_in_one_step_and_refuses_an_occupied_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        fs::write(&path, b"original").unwrap();
+        let staged = prepare_delete_stage(&path, 8).unwrap();
+        fs::write(&staged, b"occupied").unwrap();
+        let err = plain_rename_into_staging(&path, &staged).expect_err("occupied staging name");
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+
+        fs::remove_file(&staged).unwrap();
+        plain_rename_into_staging(&path, &staged).unwrap();
+        assert_eq!(fs::read(&staged).unwrap(), b"original");
+        assert!(!path.exists());
+    }
+
+    /// Makes the hard link, then lets a test step change the files the way an external program
+    /// could between linking and the identity check.
+    struct RaceAfterLink<F: Fn(&Path, &Path) + Send + Sync> {
+        before_link: bool,
+        race: F,
+    }
+
+    impl<F: Fn(&Path, &Path) + Send + Sync> FileRemover for RaceAfterLink<F> {
+        fn remove(&self, _path: &Path, _mode: DeleteMode) -> io::Result<RemoveOutcome> {
+            unreachable!("link tests do not remove")
+        }
+
+        fn create_link(
+            &self,
+            path: &Path,
+            survivor: &Path,
+            kind: dupesift_ipc::LinkKind,
+        ) -> io::Result<()> {
+            if self.before_link {
+                (self.race)(path, survivor);
+            }
+            create_file_link(path, survivor, kind)?;
+            if !self.before_link {
+                (self.race)(path, survivor);
+            }
+            Ok(())
+        }
+    }
+
+    fn keeper_stamp(path: &Path) -> (i64, i64) {
+        let meta = fs::metadata(path).unwrap();
+        (
+            i64::try_from(meta.len()).unwrap(),
+            metadata_mtime_ns(&meta).unwrap(),
+        )
+    }
+
+    #[test]
+    fn failed_link_check_keeps_a_file_an_external_program_put_at_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = dir.path().join("keeper.mp4");
+        let path = dir.path().join("removed.mp4");
+        fs::write(&keeper, b"keeper").unwrap();
+        let (size, mtime) = keeper_stamp(&keeper);
+        let remover = RaceAfterLink {
+            before_link: false,
+            race: |path: &Path, _: &Path| {
+                fs::remove_file(path).unwrap();
+                fs::write(path, b"someone else's file").unwrap();
+            },
+        };
+
+        remover
+            .create_link_verified(&path, &keeper, dupesift_ipc::LinkKind::Hard, size, mtime)
+            .expect_err("the path no longer holds the link");
+        assert_eq!(fs::read(&path).unwrap(), b"someone else's file");
+        assert_eq!(fs::read(&keeper).unwrap(), b"keeper");
+    }
+
+    #[test]
+    fn failed_link_check_still_removes_its_own_link_when_the_keeper_was_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = dir.path().join("keeper.mp4");
+        let path = dir.path().join("removed.mp4");
+        fs::write(&keeper, b"keeper").unwrap();
+        let (size, mtime) = keeper_stamp(&keeper);
+        let remover = RaceAfterLink {
+            before_link: true,
+            race: |_: &Path, survivor: &Path| {
+                let replacement = survivor.with_extension("new");
+                fs::write(&replacement, b"replaced keeper").unwrap();
+                fs::rename(&replacement, survivor).unwrap();
+            },
+        };
+
+        remover
+            .create_link_verified(&path, &keeper, dupesift_ipc::LinkKind::Hard, size, mtime)
+            .expect_err("the keeper changed during replacement");
+        assert!(!path.exists(), "the link made here must be cleaned up");
+        assert_eq!(fs::read(&keeper).unwrap(), b"replaced keeper");
     }
 
     #[test]

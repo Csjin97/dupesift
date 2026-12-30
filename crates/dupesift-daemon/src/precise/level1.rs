@@ -1034,16 +1034,7 @@ pub(super) fn run_pass_with_revision_bumps(
             if cold {
                 index.all_candidates(&params, cancelled)
             } else {
-                dirty
-                    .par_iter()
-                    .flat_map_iter(|&f| {
-                        if cancelled() {
-                            Vec::new()
-                        } else {
-                            index.candidates_for(f, &params)
-                        }
-                    })
-                    .collect()
+                index.candidates_for_dirty(&dirty_set, &params, cancelled)
             }
         };
         let mut learned = search(index.as_ref());

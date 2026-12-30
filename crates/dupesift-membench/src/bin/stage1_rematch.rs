@@ -282,6 +282,9 @@ fn report_boundary(stage: &str, started: Instant) {
         pagefile_usage: usize,
         peak_pagefile_usage: usize,
     }
+    // `GetProcessMemoryInfo` is exported by psapi.lib (kernel32 only has `K32GetProcessMemoryInfo`),
+    // so without this the release link fails with LNK2019.
+    #[link(name = "psapi")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> *mut c_void;
         fn GetProcessMemoryInfo(

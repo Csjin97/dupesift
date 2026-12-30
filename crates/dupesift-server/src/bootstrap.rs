@@ -579,8 +579,9 @@ async fn handle_bootstrap_decide(
         return err.into_response();
     }
 
-    // 결정 확인·영속 기록·실행기 접수는 한 operation만 소유한다.
-    let _decision = state.decision_lock.lock().await;
+    // 결정 확인·영속 기록·실행기 접수는 한 operation만 소유한다. 기록부터 접수까지는 아래에서
+    // 별도 작업으로 넘기므로, 요청이 끊겨도 잠금을 쥔 채 끝까지 간다.
+    let decision = Arc::clone(&state.decision_lock).lock_owned().await;
     if state.shutdown.is_triggered() {
         return crate::rpc::error_response(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -794,16 +795,34 @@ async fn handle_bootstrap_decide(
         dupesift_daemon::update_sidecar::TargetContract::for_migrate(dupesift_db::LATEST_VERSION)
     });
 
-    let p_write = path.clone();
-    let sidecar_to_write = sidecar.clone();
-    let write_res = tokio::task::spawn_blocking(move || {
-        dupesift_daemon::update_sidecar::write_sidecar_atomic(&p_write, &sidecar_to_write)
+    // A dropped request future would otherwise stop between the durable `ApplyingUpdate` record
+    // and the executor's registration: disk says applying, memory still awaits a decision, and a
+    // resend fails into recovery. The spawned task is not cancelled with the request and keeps the
+    // decision lock until the executor is registered, so `settle_update` sees it.
+    let task_state = state.clone();
+    let plan_id = payload.plan_id.clone();
+    let choice = payload.choice.clone();
+    let task_operation_id = operation_id.clone();
+    let accepted = tokio::spawn(async move {
+        let _decision = decision;
+        let p_write = path.clone();
+        let write_res = tokio::task::spawn_blocking(move || {
+            dupesift_daemon::update_sidecar::write_sidecar_atomic(&p_write, &sidecar)
+        })
+        .await
+        .map_err(|err| err.to_string())
+        .and_then(|result| result.map_err(|err| err.to_string()));
+        write_res?;
+        task_state
+            .set_applying_update(plan_id.clone(), choice.clone(), task_operation_id.clone())
+            .await;
+        start_update(&task_state, path, plan_id, choice, task_operation_id).await;
+        Ok::<(), String>(())
     })
     .await
-    .map_err(|err| err.to_string())
-    .and_then(|result| result.map_err(|err| err.to_string()));
+    .unwrap_or_else(|err| Err(err.to_string()));
 
-    if let Err(write_err) = write_res {
+    if let Err(write_err) = accepted {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({
@@ -815,23 +834,6 @@ async fn handle_bootstrap_decide(
         )
             .into_response();
     }
-
-    state
-        .set_applying_update(
-            payload.plan_id.clone(),
-            payload.choice.clone(),
-            operation_id.clone(),
-        )
-        .await;
-
-    start_update(
-        &state,
-        path,
-        payload.plan_id.clone(),
-        payload.choice.clone(),
-        operation_id.clone(),
-    )
-    .await;
 
     (
         StatusCode::ACCEPTED,

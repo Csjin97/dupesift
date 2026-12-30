@@ -93,14 +93,25 @@ pub fn saved_db_location(data_dir: &std::path::Path) -> Option<PathBuf> {
 
 /// Saves the database location chosen in the UI; it takes effect at the next start.
 pub fn save_db_location(data_dir: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    // One temp file per save: two concurrent saves must not write into or rename each other's file.
+    static SAVE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let text = path.to_str().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path is not UTF-8")
     })?;
     std::fs::create_dir_all(data_dir)?;
     let target = data_dir.join(DB_LOCATION_FILE);
-    let tmp = data_dir.join(format!("{DB_LOCATION_FILE}.tmp"));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, &target)
+    let seq = SAVE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = data_dir.join(format!(
+        "{DB_LOCATION_FILE}.{}-{seq}.tmp",
+        std::process::id()
+    ));
+    if let Err(error) = std::fs::write(&tmp, text) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    std::fs::rename(&tmp, &target).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// 미디어 라이브러리 기준 폴더 환경변수. 탐색 기준과 휴지통 기준이 같은 값을 쓴다.
@@ -541,9 +552,36 @@ mod tests {
         let target = dir.path().join("lib").join("dupesift.db");
         save_db_location(dir.path(), &target).unwrap();
         assert_eq!(saved_db_location(dir.path()), Some(target));
-        assert!(!dir.path().join(format!("{DB_LOCATION_FILE}.tmp")).exists());
+        let leftovers = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
         std::fs::write(dir.path().join(DB_LOCATION_FILE), "relative/a.db").unwrap();
         assert_eq!(saved_db_location(dir.path()), None);
+    }
+
+    /// A save writes its own temp file, so a temp file another save is still writing (here: one
+    /// at the old shared name) is neither published nor removed by it.
+    #[test]
+    fn db_location_save_does_not_use_another_saves_temp_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join(format!("{DB_LOCATION_FILE}.tmp"));
+        std::fs::write(&other, "half-written by another save").unwrap();
+        let target = dir.path().join("lib").join("dupesift.db");
+        save_db_location(dir.path(), &target).unwrap();
+        assert_eq!(saved_db_location(dir.path()), Some(target));
+        assert_eq!(
+            std::fs::read_to_string(&other).unwrap(),
+            "half-written by another save"
+        );
     }
 
     fn mem_db() -> Database {

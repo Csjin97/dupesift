@@ -1463,6 +1463,52 @@ async fn review_successful_decision_restarts_startup_without_process_restart() {
     drop(temp);
 }
 
+/// A client that disconnects right after the `ApplyingUpdate` record is written must not leave the
+/// update recorded on disk but never started.
+#[tokio::test]
+async fn decision_dropped_after_the_durable_record_still_starts_the_update() {
+    let (temp, path, state, app) = review_decision_fixture().await;
+    let applying_on_disk = || {
+        matches!(
+            dupesift_daemon::update_sidecar::load_sidecar(&path),
+            Ok(dupesift_daemon::update_sidecar::SidecarLoadResult::Valid(s))
+                if s.phase == dupesift_daemon::update_sidecar::PHASE_APPLYING_UPDATE
+        )
+    };
+    let mut request = Box::pin(app.oneshot(review_decision_request("migrate")));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    // Poll the request only while the record is not yet on disk, and drop it as soon as it is:
+    // the next poll is where the handler would register the executor.
+    loop {
+        let polled = tokio::time::timeout(std::time::Duration::ZERO, &mut request).await;
+        if polled.is_ok() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        if applying_on_disk() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "decision never reached the record"
+        );
+    }
+    drop(request);
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), state.wait_for_update())
+        .await
+        .expect("the recorded update must run after the request is dropped");
+    assert!(
+        !matches!(
+            *state.phase.read().await,
+            bootstrap::BootstrapPhase::UpdateDecisionRecoveryRequired
+                | bootstrap::BootstrapPhase::UpdateFailed
+        ),
+        "a dropped request must not push the library into recovery"
+    );
+    drop(temp);
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn review_persistence_error_must_not_accept_decision() {
