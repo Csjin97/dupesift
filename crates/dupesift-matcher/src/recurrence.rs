@@ -776,6 +776,7 @@ mod tests {
         let mut decision = crate::learned_verify::LearnedDecision {
             matched: relation(a, b, &(0..20).map(|k| (40 + k, 60 + k)).collect::<Vec<_>>()),
             vetoed: false,
+            failure: None,
         };
         decision
             .matched

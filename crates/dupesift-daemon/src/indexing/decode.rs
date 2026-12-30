@@ -394,6 +394,9 @@ where
     match split_attempt {
         Ok(Ok((Some(out), _))) => Ok(out),
         Ok(Ok((None, split_err))) => {
+            dupesift_parser::fallback::record_decode_fallback(
+                dupesift_parser::fallback::DecodeFallback::SplitToStandard,
+            );
             let (metadata, frame_count, artifacts, captured_thumb) =
                 std_fallback(bins, path, fallback_budget, conc, cancel, share_partial)?;
             let learned = split_err.map(|error| LearnedIndexOutcome::Failed {
@@ -610,6 +613,9 @@ pub(super) fn retry_native_decode_on_content_failure<T>(
         reason,
         error = %err,
         "{stage} native decode failed; retrying with ffmpeg",
+    );
+    dupesift_parser::fallback::record_decode_fallback(
+        dupesift_parser::fallback::DecodeFallback::NativeToFfmpeg,
     );
     Some(retry())
 }

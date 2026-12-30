@@ -669,6 +669,7 @@ impl IndexingWorker {
         ensure_file_unchanged(fs_path, &meta, cancel)?;
         tracing::trace!(stage = "index", "base-index fingerprint: decoding");
         let decode_start = std::time::Instant::now();
+        dupesift_parser::fallback::record_decode_attempt();
         let decode_result = if learned_enabled {
             let audio_temp_parent = self
                 .db
@@ -1522,6 +1523,8 @@ pub struct IndexingHandler {
     last_indexed_at: Arc<Mutex<Option<std::time::Instant>>>,
     last_foreground_delta_high_water: usize,
     last_partial_delta_high_water: usize,
+    /// 직전 전체 매칭 패스 때의 디코드 대체 경로 누적 수. 패스 요약에는 그 뒤 늘어난 수만 남긴다.
+    decode_fallbacks_at_last_pass: dupesift_parser::fallback::DecodeFallbackCounts,
     /// 부분 클립이 꺼진 뒤 남은 부분 클립 상태를 이미 지웠는지. 켜고 끌 때마다 다시 지운다.
     partial_state_cleared: bool,
     /// 부분 클립 장면 거리 상한(설정값).
@@ -1583,6 +1586,8 @@ impl IndexingHandler {
             last_indexed_at: Arc::default(),
             last_foreground_delta_high_water: 0,
             last_partial_delta_high_water: 0,
+            decode_fallbacks_at_last_pass:
+                dupesift_parser::fallback::DecodeFallbackCounts::snapshot(),
             partial_state_cleared: false,
             partial_max_distance: dupesift_core::DEFAULT_PARTIAL_MAX_DISTANCE,
             best_copy_mode: dupesift_core::types::BestCopyMode::default(),
@@ -1817,6 +1822,19 @@ impl IndexingHandler {
             ranking_unchanged = ranking.groups_unchanged,
             total_ms = rebuild_started.elapsed().as_millis(),
             "match pass timings",
+        );
+        let fallbacks_now = dupesift_parser::fallback::DecodeFallbackCounts::snapshot();
+        let fallbacks = fallbacks_now.since(self.decode_fallbacks_at_last_pass);
+        self.decode_fallbacks_at_last_pass = fallbacks_now;
+        tracing::info!(
+            files_decoded = fallbacks.attempts,
+            surface_retry = fallbacks.surface_retry,
+            hardware_to_software = fallbacks.hardware_to_software,
+            hardware_to_software_partway = fallbacks.hardware_to_software_partway,
+            timestamp_grid = fallbacks.timestamp_grid,
+            split_to_standard = fallbacks.split_to_standard,
+            native_to_ffmpeg = fallbacks.native_to_ffmpeg,
+            "decode fallbacks since the last match pass",
         );
         self.maybe_prewarm_thumbnails();
         let _ = self.worker.db.conn().execute_batch("PRAGMA optimize;");

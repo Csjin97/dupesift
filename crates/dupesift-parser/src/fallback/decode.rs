@@ -149,6 +149,7 @@ fn decode_frame_at_with_hwaccel_cancel(
                     error = %hw_error,
                     "hwaccel decode failed; retrying with software decoder for the rest of this file"
                 );
+                super::record_decode_fallback(super::DecodeFallback::HardwareToSoftware);
             }
             decode_frame_at_cancel(
                 bins,
@@ -722,6 +723,7 @@ where
         }
         Err(error) => {
             tracing::warn!(%error, "uniform FFmpeg stream failed; using timestamp fallback");
+            super::record_decode_fallback(super::DecodeFallback::TimestampGrid);
         }
     }
 
@@ -1550,6 +1552,7 @@ fn decode_window_batch_inner(
                 tracing::warn!(
                     "hwaccel batch decode failed; retrying batch with software decoder for the rest of this file"
                 );
+                super::record_decode_fallback(super::DecodeFallback::HardwareToSoftware);
             }
             decode_window_batch_inner(
                 bins,

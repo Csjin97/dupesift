@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 use dupesift_core::{Error, Result};
 use dupesift_parser::cancel::{Cancel, ReadPacer};
 use dupesift_parser::fallback::{
-    BudgetCharge, FFMPEG_VIDEO_DECODE_THREADS, FfmpegBinaries, FileBudgetClock, HW_DOWNLOAD_FILTER,
-    RESET_COLOR_TAGS, ReservedMatrix, StderrTail, file_execution_budget, format_seconds,
-    hw_decode_args, log_hardware_decode_device_once, wait_child_without_holding_lock,
+    BudgetCharge, DecodeFallback, FFMPEG_VIDEO_DECODE_THREADS, FfmpegBinaries, FileBudgetClock,
+    HW_DOWNLOAD_FILTER, RESET_COLOR_TAGS, ReservedMatrix, StderrTail, file_execution_budget,
+    format_seconds, hw_decode_args, log_hardware_decode_device_once, record_decode_fallback,
+    wait_child_without_holding_lock,
 };
 use dupesift_parser::sparse::GrayscaleFrame;
 
@@ -365,6 +366,7 @@ where
         tracing::info!(
             "split-noref hardware frame download failed before the first gray frame; retrying with FFmpeg's own download"
         );
+        record_decode_fallback(DecodeFallback::SurfaceRetry);
         first = run_attempt(
             bins,
             path,
@@ -399,6 +401,7 @@ where
                 path = %crate::redact::redact_fs_path(path),
                 "split-noref hardware decode failed partway; redoing this file in software from the last gray frame"
             );
+            record_decode_fallback(DecodeFallback::HardwareToSoftwarePartway);
         } else {
             // The FFmpeg stderr tail (input path scrubbed) says why the hardware run failed.
             let reason = match &first {
@@ -408,6 +411,7 @@ where
                 Ok(_) => "no gray frames".to_owned(),
             };
             tracing::warn!(%reason, "split-noref hardware decode failed; retrying this file in software");
+            record_decode_fallback(DecodeFallback::HardwareToSoftware);
         }
         resume.borrow_mut().restart();
         run_attempt(

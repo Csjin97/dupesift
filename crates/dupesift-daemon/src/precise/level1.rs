@@ -46,7 +46,7 @@ use dupesift_matcher::learned_opening::{
 };
 use dupesift_matcher::learned_verify::{
     AUDIO_BOOST_SAMPLE_THRESHOLD, DIFF_THRESHOLD, LearnedSequence, SAMPLE_THRESHOLD, VERIFY_LAYOUT,
-    decide_pair_with_thresholds_cancellable,
+    VerifyFailure, decide_pair_with_thresholds_cancellable,
 };
 use dupesift_matcher::recurrence;
 use rayon::prelude::*;
@@ -323,11 +323,11 @@ fn verify_pair_preloaded(
     (a, b): (FileId, FileId),
     hint: Option<i64>,
     cancelled: &dyn Fn() -> bool,
-) -> Option<LearnedRelation> {
+) -> Option<(LearnedRelation, Option<VerifyFailure>)> {
     let (sa, sb) = (sequences.get(&a)?, sequences.get(&b)?);
     let mut decision = verify_edit_audio((a, sa), (b, sb), &audio.tracks, ratios, hint, cancelled)?;
     refine_alignment((a, sa), (b, sb), audio, hint, &mut decision);
-    Some(learned_relation(a, b, version, &decision))
+    Some((learned_relation(a, b, version, &decision), decision.failure))
 }
 
 fn verify_edit_audio(
@@ -379,6 +379,9 @@ fn verify_edit_audio(
                         (b, sb, audio.get(&b)),
                     )
                 });
+                if decision.vetoed {
+                    decision.failure = Some(VerifyFailure::ReverseSupport);
+                }
             }
             // A common dub can cover unrelated videos. Relax visual evidence
             // only for a substantial aspect change consistent with cropping.
@@ -513,6 +516,7 @@ fn recover_inset(
             &dupesift_matcher::learned_verify::LearnedDecision {
                 matched: Some(hit),
                 vetoed: false,
+                failure: None,
             },
         );
     }
@@ -850,6 +854,7 @@ fn recover_panel_neighbors(
                         &dupesift_matcher::learned_verify::LearnedDecision {
                             matched: Some(m),
                             vetoed: false,
+                            failure: None,
                         },
                     )
                 }))
@@ -1001,6 +1006,10 @@ pub(super) fn run_pass_with_revision_bumps(
         ..PassOutcome::default()
     };
     let mut candidates = CandidateSet::default();
+    let dirty_set = dirty
+        .iter()
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>();
     // Kept until the end of the pass for the shared-opening check.
     let mut pass_index: Option<Box<dyn WindowSearch>> = None;
     let pass_started = Instant::now();
@@ -1065,10 +1074,6 @@ pub(super) fn run_pass_with_revision_bumps(
         })
         .collect::<Vec<_>>();
         audio_files.sort_by_key(|(file, _)| *file);
-        let dirty_set = dirty
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>();
         let (changes, hot) =
             recurrence::changes::candidates_with_history(&tracks, &dirty_set, &history.hot);
         learned.extend(changes);
@@ -1125,6 +1130,20 @@ pub(super) fn run_pass_with_revision_bumps(
             work.entry(pair).or_insert(None);
         }
     }
+    // Count unrouted pairs without enumerating the Cartesian product. Incremental
+    // searches only consider pairs touching a dirty file. Exclude clean retries.
+    let clean = if cold {
+        0
+    } else {
+        markers.len().saturating_sub(dirty_set.len())
+    };
+    let pairs = |n: usize| n as u64 * n.saturating_sub(1) as u64 / 2;
+    let routed = work
+        .keys()
+        .filter(|(a, b)| cold || dirty_set.contains(a) || dirty_set.contains(b))
+        .count();
+    let no_candidate = (pairs(markers.len()) - pairs(clean)).saturating_sub(routed as u64);
+    let mut failures = BTreeMap::<VerifyFailure, usize>::new();
     let work: Vec<((FileId, FileId), Option<i64>)> = work.into_iter().collect();
     let mut upserted_any = false;
     let verify_db_read_nanos = AtomicU64::new(0);
@@ -1147,7 +1166,7 @@ pub(super) fn run_pass_with_revision_bumps(
             }
             false
         };
-        let mut rows: Vec<LearnedRelation> = chunk
+        let (mut rows, reasons): (Vec<LearnedRelation>, Vec<_>) = chunk
             .par_iter()
             .map(|&(pair, hint)| {
                 let started = Instant::now();
@@ -1158,9 +1177,12 @@ pub(super) fn run_pass_with_revision_bumps(
                 Some(row)
             })
             .flatten()
-            .collect();
+            .unzip();
         if interrupted.load(Ordering::Relaxed) {
             return Err(cancel_after_upserts(db, upserted_any));
+        }
+        for reason in reasons.into_iter().flatten() {
+            *failures.entry(reason).or_default() += 1;
         }
         for row in &mut rows {
             if cancelled() {
@@ -1288,6 +1310,22 @@ pub(super) fn run_pass_with_revision_bumps(
         u64::try_from(reconcile_started.elapsed().as_millis()).unwrap_or(u64::MAX);
     outcome.verify_db_read_ms = nanos_to_ms(verify_db_read_nanos.load(Ordering::Relaxed));
     outcome.verify_alignment_ms = nanos_to_ms(verify_alignment_nanos.load(Ordering::Relaxed));
+    let count = |reason| failures.get(&reason).copied().unwrap_or_default();
+    tracing::info!(
+        work_pairs = work.len(),
+        no_candidate,
+        no_bucket = count(VerifyFailure::NoBucket),
+        alignment_failed = count(VerifyFailure::Alignment),
+        acceptance_failed = count(VerifyFailure::Acceptance),
+        reverse_failed = count(VerifyFailure::ReverseSupport),
+        weak_prefix = count(VerifyFailure::WeakPrefix),
+        intro_outro = count(VerifyFailure::IntroOutro),
+        ordered_failed = count(VerifyFailure::Ordered),
+        diff_veto = count(VerifyFailure::DiffVeto),
+        short_motion = count(VerifyFailure::ShortMotion),
+        invalid_input = count(VerifyFailure::InvalidInput),
+        "level1 primary verification failures before recovery"
+    );
     tracing::debug!(
         total_ms = u64::try_from(pass_started.elapsed().as_millis()).unwrap_or(u64::MAX),
         index_build_ms = outcome.index_build_ms,
@@ -1359,6 +1397,7 @@ mod tests {
                 &|| false,
             )
             .unwrap()
+            .0
         };
         assert!(!check(&left, &right, &x, &y).matched);
         y.words[16..28].copy_from_slice(&x.words[24..36]);
@@ -1410,10 +1449,12 @@ mod tests {
             assert!(
                 !verify_pair_preloaded(&sequences, tracks, &same, "test", (a, b), None, &|| false,)
                     .unwrap()
+                    .0
                     .matched
             );
             verify_pair_preloaded(&sequences, tracks, &ratios, "test", (a, b), None, &|| false)
                 .unwrap()
+                .0
                 .matched
         };
         assert!(!check(0.59, &VerifyAudio::default()));
@@ -1677,6 +1718,7 @@ mod tests {
             &dupesift_matcher::learned_verify::LearnedDecision {
                 matched: None,
                 vetoed: true,
+                failure: None,
             },
         );
         let audio = HashMap::new();

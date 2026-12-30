@@ -1155,6 +1155,7 @@ where
         tracing::info!(
             "hardware frame download failed before the first sample; retrying with FFmpeg's own download"
         );
+        super::record_decode_fallback(super::DecodeFallback::SurfaceRetry);
         first = run(true, true, None, &mut resume);
     }
     let retry_in_software = use_hw && hardware_failed(&first);
@@ -1163,6 +1164,7 @@ where
             tracing::warn!(
                 "hardware decode failed partway; continuing this file in software from the last sample"
             );
+            super::record_decode_fallback(super::DecodeFallback::HardwareToSoftwarePartway);
         } else {
             // The FFmpeg stderr tail (input path scrubbed) says why: no decoder for the size or
             // profile, a download format, a driver error.
@@ -1171,6 +1173,7 @@ where
                 .err()
                 .map_or_else(|| "no samples".to_owned(), ToString::to_string);
             tracing::warn!(%reason, "hardware decode failed; retrying this file in software");
+            super::record_decode_fallback(super::DecodeFallback::HardwareToSoftware);
         }
         resume.restart();
         run(false, false, None, &mut resume)
@@ -1633,6 +1636,7 @@ mod tests {
         .unwrap();
         let surface_fails_bins = FfmpegBinaries::new(wrapper, bins.ffprobe().to_path_buf());
         let mut delivered = 0usize;
+        let fallbacks_before = super::super::DecodeFallbackCounts::snapshot();
         decode_uniform_streaming(
             &surface_fails_bins,
             &video,
@@ -1654,6 +1658,8 @@ mod tests {
         let runs = std::fs::read_to_string(&log).unwrap();
         let runs: Vec<&str> = runs.split_whitespace().collect();
         assert_eq!(runs, ["surface", "auto"]);
+        let fallbacks = super::super::DecodeFallbackCounts::snapshot().since(fallbacks_before);
+        assert!(fallbacks.surface_retry >= 1, "{fallbacks:?}");
     }
 
     #[test]

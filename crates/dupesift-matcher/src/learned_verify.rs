@@ -753,9 +753,9 @@ fn align(
     offset_hint_ms: Option<i64>,
     params: AnchorParams,
     control: VerifyControl<'_>,
-) -> Option<Aligned> {
+) -> Result<Aligned, VerifyFailure> {
     if clip.is_empty() || source.is_empty() || clip.dims() != source.dims() {
-        return None;
+        return Err(VerifyFailure::InvalidInput);
     }
     let matcher = LearnedMatcher {
         clip,
@@ -776,7 +776,8 @@ fn align(
         table: &similarity,
     };
     let (min_bucket, mut votes) =
-        offset_votes(&cached_matcher, &clip_grid, &source_grid, control.cancelled)?;
+        offset_votes(&cached_matcher, &clip_grid, &source_grid, control.cancelled)
+            .ok_or(VerifyFailure::Cancelled)?;
     let forced_hint = offset_hint_ms.map(|hint| hint.div_euclid(BUCKET_MS));
     if let Some(bucket) = forced_hint {
         // The level-1 offset is always tried (it costs one pass over the clip).
@@ -788,12 +789,15 @@ fn align(
     }
 
     let mut verified: Vec<(i64, ClipAlignment)> = Vec::new();
+    // A forced hint also reaches verification, even outside the voting range.
+    let mut attempted = forced_hint.is_some();
     for (index, &count) in votes.iter().enumerate() {
         if count < MIN_BUCKET_VOTES {
             continue;
         }
+        attempted = true;
         if similarity.values.is_empty() && (control.cancelled)() {
-            return None;
+            return Err(VerifyFailure::Cancelled);
         }
         let bucket = min_bucket + i64::try_from(index).unwrap_or(i64::MAX);
         let offset = bucket * BUCKET_MS;
@@ -825,7 +829,11 @@ fn align(
         verified.push((bucket * BUCKET_MS, alignment));
     }
     if verified.is_empty() {
-        return None;
+        return Err(if attempted {
+            VerifyFailure::Alignment
+        } else {
+            VerifyFailure::NoBucket
+        });
     }
     let matched_pairs = |offset: i64| -> Vec<(usize, usize)> {
         let mut pairs = Vec::new();
@@ -847,9 +855,10 @@ fn align(
         matched_pairs(offset).into_iter().map(|(p, _)| p).collect()
     }) else {
         if similarity.values.is_empty() && (control.cancelled)() {
-            return None;
+            return Err(VerifyFailure::Cancelled);
         }
-        return moving_excerpt(&cached_matcher, &clip_grid, &source_grid, &verified, params);
+        return moving_excerpt(&cached_matcher, &clip_grid, &source_grid, &verified, params)
+            .ok_or(VerifyFailure::Acceptance);
     };
     let best = accepted.alignment;
 
@@ -886,13 +895,13 @@ fn align(
                 && matched_count.saturating_mul(1_000_000)
                     >= bridged_dense.saturating_mul(u64::from(LEARNED_BRIDGED_MIN_DENSITY_X1000));
             if base_dense < LEARNED_BRIDGED_MIN_BASE_DENSE_MS || !density_ok {
-                return None;
+                return Err(VerifyFailure::Acceptance);
             }
         }
     }
     let explained_x1000 =
         explained_with_covered_x1000(&clip_grid, alignments_covered_ms(&solid_alignments));
-    Some(Aligned {
+    Ok(Aligned {
         alignment: best,
         explained_x1000,
         pairs,
@@ -919,6 +928,7 @@ pub fn verify_learned_pair(
         SAMPLE_THRESHOLD,
         VerifyControl::default(),
     )
+    .ok()
 }
 
 // Alignment counts matching query positions, so a repeated background on
@@ -947,7 +957,7 @@ fn verify_learned_pair_at_threshold(
     offset_hint_ms: Option<i64>,
     threshold: f32,
     control: VerifyControl<'_>,
-) -> Option<LearnedMatch> {
+) -> Result<LearnedMatch, VerifyFailure> {
     let a_is_clip = clip_first(a_seq, b_seq);
     let (clip, clip_seq, source, source_seq, hint) = if a_is_clip {
         (a, a_seq, b, b_seq, offset_hint_ms)
@@ -974,7 +984,7 @@ pub(crate) fn reverse_support(
         SAMPLE_THRESHOLD,
         VerifyControl::default(),
     )
-    .is_some()
+    .is_ok()
 }
 
 fn verify_directed(
@@ -985,7 +995,7 @@ fn verify_directed(
     hint: Option<i64>,
     threshold: f32,
     control: VerifyControl<'_>,
-) -> Option<LearnedMatch> {
+) -> Result<LearnedMatch, VerifyFailure> {
     let aligned = align(
         clip_seq,
         source,
@@ -1000,7 +1010,7 @@ fn verify_directed(
     // below the 40% clip contract) for +1 normal-corpus false positive (rejected-attempts).
     let clip_dur_ms = clip_seq.duration_ms();
     if crate::partial::weak_prefix(&aligned.alignment, clip_dur_ms, source_seq.duration_ms()) {
-        return None;
+        return Err(VerifyFailure::WeakPrefix);
     }
     let clip_span_ms = aligned
         .alignment
@@ -1019,7 +1029,7 @@ fn verify_directed(
         Some(clip_dur_ms),
         Some(source_seq.duration_ms()),
     ) {
-        return None;
+        return Err(VerifyFailure::IntroOutro);
     }
     // Sparse matches between long peers can stitch unrelated shots together
     // across the missed-sample allowance. Require one ordered excerpt with
@@ -1034,13 +1044,13 @@ fn verify_directed(
                 && w.windows(2).all(|p| p[0].0 < p[1].0 && p[0].1 < p[1].1)
         })
     {
-        return None;
+        return Err(VerifyFailure::Ordered);
     }
     let (clip_positions, mut source_positions): (Vec<usize>, Vec<usize>) =
         aligned.pairs.into_iter().unzip();
     source_positions.sort_unstable();
     source_positions.dedup();
-    Some(LearnedMatch {
+    Ok(LearnedMatch {
         clip,
         alignment: aligned.alignment,
         explained_x1000: aligned.explained_x1000,
@@ -1070,8 +1080,8 @@ pub fn temporal_veto_fails_at_threshold(
         partial_clip_params().with_min_explained(VETO_MIN_EXPLAINED_X1000),
         VerifyControl::default(),
     ) {
-        None => true,
-        Some(aligned) => {
+        Err(_) => true,
+        Ok(aligned) => {
             aligned.alignment.matched_scenes < VETO_MIN_VOTES
                 || aligned.explained_x1000 < VETO_MIN_EXPLAINED_X1000
         }
@@ -1090,6 +1100,22 @@ pub fn temporal_veto_fails(
     temporal_veto_fails_at_threshold(clip_seq, source_seq, offset_hint_ms, DIFF_THRESHOLD)
 }
 
+/// Diagnostic for the last attempted threshold, before any downstream recovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VerifyFailure {
+    InvalidInput,
+    Cancelled,
+    NoBucket,
+    Alignment,
+    Acceptance,
+    WeakPrefix,
+    IntroOutro,
+    Ordered,
+    ShortMotion,
+    DiffVeto,
+    ReverseSupport,
+}
+
 /// Final learned decision for a pair.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LearnedDecision {
@@ -1097,6 +1123,8 @@ pub struct LearnedDecision {
     pub matched: Option<LearnedMatch>,
     /// The veto rejected the relation (only possible for learned-only relations).
     pub vetoed: bool,
+    /// Only for pass diagnostics. Later refinements may override the decision.
+    pub failure: Option<VerifyFailure>,
 }
 
 impl LearnedDecision {
@@ -1178,8 +1206,8 @@ pub fn decide_pair_with_thresholds_cancellable(
     if stopped.get() {
         return None;
     }
-    let matched = visual.or_else(|| {
-        audio.and_then(|evidence| {
+    let matched = visual.or_else(|failure| {
+        audio.ok_or(failure).and_then(|evidence| {
             verify_learned_pair_at_threshold(
                 a,
                 a_seq,
@@ -1191,29 +1219,42 @@ pub fn decide_pair_with_thresholds_cancellable(
             )
         })
     });
-    let Some(matched) = matched else {
-        return Some(LearnedDecision {
-            matched: None,
-            vetoed: false,
-        });
+    let matched = match matched {
+        Ok(hit) => hit,
+        Err(VerifyFailure::Cancelled) => return None,
+        Err(failure) => {
+            return Some(LearnedDecision {
+                matched: None,
+                vetoed: false,
+                failure: Some(failure),
+            });
+        }
     };
     let (clip_seq, source_seq) = if matched.clip == a {
         (a_seq, b_seq)
     } else {
         (b_seq, a_seq)
     };
-    let vetoed = !phash_found
-        && (unrelated_short_motion(clip_seq, source_seq, matched.alignment.matched_scenes)
-            || matched.is_static(clip_seq, source_seq)
-                && temporal_veto_fails_at_threshold(
-                    clip_seq,
-                    source_seq,
-                    Some(matched.alignment.source_offset),
-                    diff_threshold,
-                ));
+    let failure = if phash_found {
+        None
+    } else if unrelated_short_motion(clip_seq, source_seq, matched.alignment.matched_scenes) {
+        Some(VerifyFailure::ShortMotion)
+    } else if matched.is_static(clip_seq, source_seq)
+        && temporal_veto_fails_at_threshold(
+            clip_seq,
+            source_seq,
+            Some(matched.alignment.source_offset),
+            diff_threshold,
+        )
+    {
+        Some(VerifyFailure::DiffVeto)
+    } else {
+        None
+    };
     Some(LearnedDecision {
         matched: Some(matched),
-        vetoed,
+        vetoed: failure.is_some(),
+        failure,
     })
 }
 
@@ -1494,9 +1535,11 @@ mod tests {
         let learned_only = decide_pair(FileId(1), &a, FileId(2), &b, Some(0), false, None);
         assert!(learned_only.matched.is_some(), "raw cosine matches");
         assert!(learned_only.vetoed, "static, no motion agreement");
+        assert_eq!(learned_only.failure, Some(VerifyFailure::DiffVeto));
         assert!(!learned_only.accepted());
         let with_phash = decide_pair(FileId(1), &a, FileId(2), &b, Some(0), true, None);
         assert!(!with_phash.vetoed, "never vetoes a relation pHash found");
+        assert_eq!(with_phash.failure, None);
         assert!(with_phash.accepted());
     }
 
@@ -1760,7 +1803,7 @@ mod tests {
             compare(&clip, &source).unwrap().alignment.source_offset,
             14_000
         );
-        assert!(compare(&clip, &other).is_none());
+        assert_eq!(compare(&clip, &other).unwrap_err(), VerifyFailure::NoBucket);
         let _ = compare(&repeated, &repeated);
     }
 
@@ -1828,7 +1871,7 @@ mod tests {
             VerifyControl::default(),
         );
         assert!(
-            matched_no_hint.is_some(),
+            matched_no_hint.is_ok(),
             "dense voting without hint must discover alignment at 200 s"
         );
 
@@ -1843,7 +1886,7 @@ mod tests {
             VerifyControl::default(),
         );
         assert!(
-            matched_hint_0.is_none(),
+            matches!(matched_hint_0, Err(VerifyFailure::Alignment)),
             "band voting with hint 0 s must not reach 200 s"
         );
     }
