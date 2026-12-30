@@ -208,8 +208,8 @@ impl IndexingWorker {
             }
         }
         // A serial HDD lane keeps the device permit through decode (-0.7%, measured 2026-11-19). With
-        // concurrent HDD decode slots the permit covers hashing only: three direct decodes beat one
-        // (cold HDD 45.99 -> 21.04 s, 2026-12-03) because decode is CPU-bound well below disk speed.
+        // concurrent HDD decode slots the permit covers hashing only. Decoders read directly
+        // because CPU-bound decoding consumes far less than the disk bandwidth.
         let volume_read = if self.volume_read_gates.class_for(&storage_key)
             == crate::storage::StorageClass::Hdd
             && self

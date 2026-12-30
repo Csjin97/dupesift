@@ -37,7 +37,18 @@
 - 사용자 지정 worker 값은 상한이지 모든 하위 작업이 각각 그만큼 스레드를 만들 수 있다는 뜻이 아니다.
 - worker, FFmpeg 내부 thread, 썸네일, prewarm, DB writer와 저장장치 gate를 합친 총 동시성을 검토한다.
 - HDD·NAS는 worker 증가가 seek 경합과 timeout을 키울 수 있다. volume 단위 I/O와 gate 대기를 함께 측정한다.
-- 단일 HDD는 전체 해시 읽기만 장치당 한 줄로 묶고, 디코드는 CPU 예산 안에서 최대 3개가 디스크를 직접 읽는다(`storage::hdd_decode_slots`). 소프트웨어 디코드가 11~40 MiB/s만 읽어 HDD(95~159 MiB/s)보다 느리기 때문이다. 2026-12-03 D: HDD(ST1000DM014), 18 GB 축출 파일로 콜드, 실제 영상 11개(535.8 MiB), 제품 경로 ABAB 3쌍: 55.8 → 30.4 s(중앙값, -46%), 지문·그룹 동일, 최대 commit 101 → 209 MB. 순차 선읽기(384 MiB) 3개는 직접 읽기 3개와 오차 안에서 같아 쓰지 않았다(디코드만 20.45 vs 21.04 s). 같은 측정에서 전경 완료 판정이 실행 중 파일을 세지 않아 꼬리 구간 디코드가 1개로 줄던 문제를 고쳤다(3d0c23ea). 슬롯이 CPU 예산을 다 쓰지 못하면 남는 예산을 FFmpeg 입력 디코더 스레드로 준다(`storage::hdd_decode_threads`, I/O cap 적용 전 CPU 예산 ÷ 슬롯, `FFMPEG_VIDEO_DECODE_THREADS`~`MAX_VIDEO_DECODE_THREADS`로 제한; 학습 split 디코드는 기본값 고정).
+- 단일 HDD는 전체 해시 읽기만 장치당 한 줄로 묶고, 디코드는 CPU 예산 안에서 기본 최대 4개가 디스크를 직접 읽는다(`storage::hdd_decode_slots`). 소프트웨어 디코드가 11~40 MiB/s만 읽어 HDD(95~159 MiB/s)보다 느리기 때문이다. 2026-12-03 D: HDD(ST1000DM014), 18 GB 축출 파일로 콜드, 실제 영상 11개(535.8 MiB), 제품 경로 슬롯 1개와 3개 비교 ABAB 3쌍: 55.8 → 30.4 s(중앙값, -46%), 지문·그룹 동일, 최대 commit 101 → 209 MB. 순차 선읽기(384 MiB) 3개는 직접 읽기 3개와 오차 안에서 같아 쓰지 않았다(디코드만 20.45 vs 21.04 s). 같은 측정에서 전경 완료 판정이 실행 중 파일을 세지 않아 꼬리 구간 디코드가 1개로 줄던 문제를 고쳤다(3d0c23ea). 슬롯이 CPU 예산을 다 쓰지 못하면 남는 예산을 FFmpeg 입력 디코더 스레드로 준다(`storage::hdd_decode_threads`, I/O cap 적용 전 CPU 예산 ÷ 슬롯, `FFMPEG_VIDEO_DECODE_THREADS`~`MAX_VIDEO_DECODE_THREADS`로 제한; 학습 split 디코드는 기본값 고정). 평가 전용 `DUPESIFT_HDD_DECODE_SLOTS=<2~16>`으로 상한을 바꿀 수 있다(CPU 예산 ÷ 2가 여전히 상한, 값은 `HDD scan root detected` 로그의 `decode_slot_cap`에 남는다).
+
+  2026-12-30 VCSL 46, D: HDD(ST1000DM014), `hdd-3d7f89f4`, `-Precise -PreciseSessions 3 -WorkerLimit 12 -ThrottleMode full`, BelowNormal. 매회 18 GB를 읽어 캐시를 축출하고 슬롯을 3→6→4→6→3→4 순으로 지정했다.
+
+  | 슬롯 | 첫 idle 초 | 평균 초 | FP/315 | TP/151 | 읽기 대기 합계 초 | ONNX 합계 초 | 최대 commit MiB |
+  |---|---|---|---|---|---|---|---|
+  | 3 | 60.31 / 57.27 | 58.79 | 0 | 151 | 55.1 / 60.8 | 141 / 151 | 402 |
+  | 4 | 55.09 / 55.12 | 55.11 (-6.3%) | 0 | 151 | 36.3 / 36.7 | 153 / 154 | 478 |
+  | 6 | 55.31 / 56.54 | 55.92 (-4.9%) | 0 | 151 | 31.0 / 31.0 | 155 / 159 | 576 |
+
+  이 6코어 PC에서는 4개일 때 첫 idle까지 평균 시간이 가장 짧았다. 6개로 늘리면 읽기 대기는 줄었지만 ONNX 시간과 최대 메모리 사용량이 늘었다.
+
 - 설정 적용 시점과 pause/stop 의미는 [invariants.md](invariants.md)의 task-boundary 계약을 지킨다.
 - 개발 중 무거운 명령도 병렬 실행하지 않으며 [commands.md](commands.md)의 자원 제한을 따른다.
 
