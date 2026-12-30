@@ -1341,7 +1341,7 @@ impl Daemon {
                 current_activity,
             );
             let io_cap = self.config.throttle_control.io_budget_cap();
-            let hdd_decode_slots = storage::hdd_decode_slots(budget, io_cap);
+            let hdd_decode_slots = storage::hdd_decode_slots(budget, io_cap, cores);
             dupesift_parser::fallback::set_video_decode_threads(storage::hdd_decode_threads(
                 budget,
                 hdd_decode_slots,

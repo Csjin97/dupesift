@@ -151,24 +151,30 @@ pub fn clamp_budget(raw: usize, cap: usize) -> usize {
 
 /// Concurrent decodes for a single detected HDD (0 = the serial HDD lane). Only a single HDD has an
 /// I/O cap; mixed volumes, NAS, and SSD keep their normal gates. Decode is CPU-bound far below HDD
-/// speed, so up to four decoders by default read directly within the CPU budget.
-pub(crate) fn hdd_decode_slots(cpu_budget: usize, io_cap: Option<usize>) -> usize {
-    hdd_decode_slots_capped(cpu_budget, io_cap, hdd_decode_slot_cap())
+/// speed, so decoders read directly within the CPU budget.
+pub(crate) fn hdd_decode_slots(cpu_budget: usize, io_cap: Option<usize>, threads: usize) -> usize {
+    hdd_decode_slots_capped(cpu_budget, io_cap, hdd_decode_slot_cap(threads))
 }
 
-/// Four slots gave the shortest mean time to first idle on a cold HDD (VCSL 46, 2026-12-30).
-/// `DUPESIFT_HDD_DECODE_SLOTS` overrides it for evaluation only.
-pub const DEFAULT_HDD_DECODE_SLOTS: usize = 4;
+pub const MIN_DEFAULT_HDD_DECODE_SLOTS: usize = 4;
+pub const MAX_DEFAULT_HDD_DECODE_SLOTS: usize = 6;
 pub const HDD_DECODE_SLOTS_ENV: &str = "DUPESIFT_HDD_DECODE_SLOTS";
 
-fn parse_hdd_decode_slot_cap(raw: Option<&str>) -> usize {
-    raw.and_then(|v| v.trim().parse::<usize>().ok())
-        .filter(|n| (2..=16).contains(n))
-        .unwrap_or(DEFAULT_HDD_DECODE_SLOTS)
+/// Cold HDD scans favored four slots on 12 threads and six on 16. More than six is unmeasured.
+pub(crate) fn default_hdd_decode_slot_cap(threads: usize) -> usize {
+    (threads / 2)
+        .saturating_sub(2)
+        .clamp(MIN_DEFAULT_HDD_DECODE_SLOTS, MAX_DEFAULT_HDD_DECODE_SLOTS)
 }
 
-pub(crate) fn hdd_decode_slot_cap() -> usize {
-    parse_hdd_decode_slot_cap(std::env::var(HDD_DECODE_SLOTS_ENV).ok().as_deref())
+fn parse_hdd_decode_slot_cap(raw: Option<&str>, threads: usize) -> usize {
+    raw.and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| (2..=16).contains(n))
+        .unwrap_or_else(|| default_hdd_decode_slot_cap(threads))
+}
+
+fn hdd_decode_slot_cap(threads: usize) -> usize {
+    parse_hdd_decode_slot_cap(std::env::var(HDD_DECODE_SLOTS_ENV).ok().as_deref(), threads)
 }
 
 fn hdd_decode_slots_capped(cpu_budget: usize, io_cap: Option<usize>, slot_cap: usize) -> usize {
@@ -180,9 +186,9 @@ fn hdd_decode_slots_capped(cpu_budget: usize, io_cap: Option<usize>, slot_cap: u
     }
 }
 
-/// Input decoder threads per FFmpeg process. With four default single-HDD slots, a 12-thread
-/// budget leaves four threads after 4 x 2. `cpu_budget / slots` hands the rest to frame
-/// threading (the parser clamps it to its measured range). Other lanes already fill the budget with
+/// Input decoder threads per FFmpeg process. For example, a 12-thread budget with four slots
+/// gives each decoder three threads (the parser clamps it to its measured range).
+/// Other lanes already fill the budget with
 /// `FFMPEG_VIDEO_DECODE_THREADS` per slot. Takes the CPU budget before the I/O cap clamps it.
 pub(crate) fn hdd_decode_threads(cpu_budget: usize, hdd_decode_slots: usize) -> usize {
     let base = dupesift_parser::fallback::FFMPEG_VIDEO_DECODE_THREADS;
@@ -218,7 +224,8 @@ pub fn detect_io_budget_cap(scan_folders: &[String]) -> usize {
     if cap > 0 {
         tracing::info!(
             cap,
-            decode_slot_cap = hdd_decode_slot_cap(),
+            decode_slot_cap =
+                hdd_decode_slot_cap(std::thread::available_parallelism().map_or(1, usize::from)),
             roots = scan_folders.len(),
             "HDD scan root detected; clamping I/O worker budget (override: DUPESIFT_HDD_MODE=off)",
         );
@@ -582,33 +589,28 @@ mod tests {
         use StorageClass::{Hdd, Ssd};
         let mixed = single_device_io_cap(2, reduce_class([Ssd, Hdd]), 2, HddMode::Auto);
         assert_eq!(mixed, 0);
-        assert_eq!(hdd_decode_slots(12, Some(mixed)), 0);
-        assert_eq!(hdd_decode_slots(12, None), 0);
-        assert_eq!(hdd_decode_slots(12, Some(1)), 0);
-        assert_eq!(hdd_decode_slots(3, Some(2)), 0);
-        assert_eq!(hdd_decode_slots(4, Some(2)), 2);
-        assert_eq!(
-            hdd_decode_slots_capped(12, Some(2), DEFAULT_HDD_DECODE_SLOTS),
-            4
-        );
+        assert_eq!(hdd_decode_slots(12, Some(mixed), 16), 0);
+        assert_eq!(hdd_decode_slots(12, None, 16), 0);
+        assert_eq!(hdd_decode_slots(12, Some(1), 16), 0);
+        assert_eq!(hdd_decode_slots(3, Some(2), 16), 0);
+        assert_eq!(hdd_decode_slots(4, Some(2), 16), 2);
+    }
+
+    #[test]
+    fn default_hdd_decode_cap_scales_with_available_threads() {
+        for (threads, expected) in [(1, 4), (8, 4), (12, 4), (14, 5), (16, 6), (32, 6)] {
+            assert_eq!(parse_hdd_decode_slot_cap(None, threads), expected);
+        }
     }
 
     #[test]
     fn hdd_decode_slot_cap_override_stays_within_the_cpu_budget() {
-        assert_eq!(parse_hdd_decode_slot_cap(None), DEFAULT_HDD_DECODE_SLOTS);
-        assert_eq!(
-            parse_hdd_decode_slot_cap(Some("garbage")),
-            DEFAULT_HDD_DECODE_SLOTS
-        );
-        assert_eq!(
-            parse_hdd_decode_slot_cap(Some("1")),
-            DEFAULT_HDD_DECODE_SLOTS
-        );
-        assert_eq!(
-            parse_hdd_decode_slot_cap(Some("17")),
-            DEFAULT_HDD_DECODE_SLOTS
-        );
-        assert_eq!(parse_hdd_decode_slot_cap(Some(" 6 ")), 6);
+        for raw in ["garbage", "1", "17"] {
+            assert_eq!(parse_hdd_decode_slot_cap(Some(raw), 14), 5);
+        }
+        assert_eq!(parse_hdd_decode_slot_cap(Some("2"), 16), 2);
+        assert_eq!(parse_hdd_decode_slot_cap(Some(" 6 "), 12), 6);
+        assert_eq!(parse_hdd_decode_slot_cap(Some("16"), 12), 16);
         assert_eq!(hdd_decode_slots_capped(12, Some(2), 6), 6);
         assert_eq!(
             hdd_decode_slots_capped(6, Some(2), 6),
@@ -621,7 +623,7 @@ mod tests {
     #[test]
     fn hdd_decoders_take_the_idle_cpu_budget_as_input_threads() {
         use dupesift_parser::fallback::FFMPEG_VIDEO_DECODE_THREADS as BASE;
-        assert_eq!(hdd_decode_threads(12, DEFAULT_HDD_DECODE_SLOTS), 3);
+        assert_eq!(hdd_decode_threads(12, default_hdd_decode_slot_cap(12)), 3);
         assert_eq!(hdd_decode_threads(4, 2), BASE);
         assert_eq!(hdd_decode_threads(12, 0), BASE, "no HDD lane");
     }

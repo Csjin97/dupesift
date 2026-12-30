@@ -65,7 +65,7 @@ pub const LEARNED_BRIDGED_MIN_BASE_DENSE_MS: u64 = 10_000;
 /// required when an alignment relies on gaps beyond `partial_clip_params().max_missed_scenes()`.
 pub const LEARNED_BRIDGED_MIN_DENSITY_X1000: u32 = 120;
 /// Version of the verification rule; part of the learned relation version.
-pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer3/insert2/short-motion2/run-motion1";
+pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer3/insert2/short-motion4/run-motion1";
 
 /// Votes a bucket needs before it is verified: an offset with fewer matching sample pairs cannot
 /// reach the three matched samples the partial parameters require.
@@ -499,34 +499,65 @@ fn competing_offsets(a: &LearnedSequence, b: &LearnedSequence) -> bool {
     false
 }
 
+// A frame anchor can identify a low-motion copy even when its changes disagree.
+// Otherwise count visual votes and distinct source samples supporting them.
+fn unanchored_votes(source: &LearnedSequence, clip: &LearnedSequence) -> Option<(usize, usize)> {
+    let mut votes = 0;
+    let mut covered = 0;
+    for (i, &p) in source.sample_phashes().iter().enumerate() {
+        let before = votes;
+        for (j, &q) in clip.sample_phashes().iter().enumerate() {
+            if !is_uninformative_phash(p)
+                && !is_uninformative_phash(q)
+                && source.cosine(i, clip, j) >= SAMPLE_THRESHOLD
+            {
+                if hamming_distance(p, q) <= STATIC_MAX_PHASH_DISTANCE {
+                    return None;
+                }
+                votes += 1;
+            }
+        }
+        covered += usize::from(votes > before);
+    }
+    Some((votes, covered))
+}
+
 // Short talking-head excerpts may have continuously changing hashes but
 // unrelated motion. Look for three changes agreeing at one time shift.
 fn unrelated_short_motion(a: &LearnedSequence, b: &LearnedSequence, matched: usize) -> bool {
     if !(4..=45).contains(&a.len())
-        || a.len() != b.len()
+        || !(4..=45).contains(&b.len())
         || !a.has_phashes()
         || !b.has_phashes()
         || a.sample_phashes() == b.sample_phashes()
     {
         return false;
     }
-    let required = if a.len() < 10 && !competing_offsets(a, b) {
+    let required = if a.len() != b.len() {
+        // A real excerpt can repeat within a small part of the source.
+        // Require ambiguity across most of the source as well as enough
+        // visual votes to seed alignment at the average shift.
+        let (clip, source) = if a.len() < b.len() { (a, b) } else { (b, a) };
+        if clip.len() < 10 {
+            return false;
+        }
+        let Some((votes, covered)) = unanchored_votes(source, clip) else {
+            return false;
+        };
+        let shifts = a.len() + b.len() - 1;
+        if covered * 2 <= source.len() || votes < shifts * MIN_BUCKET_VOTES {
+            return false;
+        }
+        MIN_BUCKET_VOTES
+    } else if a.len() < 10 && !competing_offsets(a, b) {
         // At most half the clip and only the minimum three matches: a shared
         // background can explain all three. Preserve a near-identical frame
         // anchor, otherwise require the two transitions of a three-frame copy.
         if matched != MIN_BUCKET_VOTES || matched * 2 > a.len() {
             return false;
         }
-        for (i, &p) in a.sample_phashes().iter().enumerate() {
-            for (j, &q) in b.sample_phashes().iter().enumerate() {
-                if !is_uninformative_phash(p)
-                    && !is_uninformative_phash(q)
-                    && hamming_distance(p, q) <= STATIC_MAX_PHASH_DISTANCE
-                    && a.cosine(i, b, j) >= SAMPLE_THRESHOLD
-                {
-                    return false;
-                }
-            }
+        if unanchored_votes(a, b).is_none() {
+            return false;
         }
         MIN_BUCKET_VOTES - 1
     } else {
@@ -1651,6 +1682,43 @@ mod tests {
         }
         assert!(decide_pair(FileId(1), &a, FileId(2), &copy, Some(0), false, None).accepted());
         assert!(decide_pair(FileId(1), &a, FileId(2), &b, Some(0), true, None).accepted());
+    }
+
+    #[test]
+    fn ambiguous_excerpt_needs_motion_or_a_frame_anchor() {
+        let (left, right) = static_pair(30);
+        let hashes: Vec<_> = (1..=40u64)
+            .map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            .collect();
+        let clip = seq(&left[4..20], Some(hashes[4..20].to_vec()));
+        let other: Vec<_> = hashes.iter().map(|h| !h).collect();
+        let unrelated = seq(&right, Some(other.clone()));
+        let copy = seq(&left, Some(other));
+        let jitter = seq(&right, Some(hashes));
+        for (a, b) in [(&clip, &unrelated), (&unrelated, &clip)] {
+            let result = decide_pair(FileId(1), a, FileId(2), b, None, false, None);
+            assert!(result.matched.is_some());
+            assert_eq!(result.failure, Some(VerifyFailure::ShortMotion));
+        }
+        for source in [&copy, &jitter] {
+            let result = decide_pair(FileId(1), &clip, FileId(2), source, None, false, None);
+            assert!(result.accepted());
+        }
+        // Repeated content localized to an excerpt can generate many votes
+        // without making the rest of the source ambiguous.
+        let mut localized = unit_rows(70, 40);
+        localized[4..20].clone_from_slice(&right[4..20]);
+        let excerpt = seq(&localized, Some(vec![0xABCD; 40]));
+        assert!(!unrelated_short_motion(&clip, &excerpt, 16));
+        // Only one scene changes. The matching frames are too sparse to
+        // support the average shift, so missing motion must not veto it.
+        let mut sparse = unit_rows(80, 40);
+        let stills = unit_rows(90, 2);
+        sparse[4..12].fill(stills[0].clone());
+        sparse[12..20].fill(stills[1].clone());
+        let clip = seq(&sparse[4..20], Some(vec![0x1234; 16]));
+        let source = seq(&sparse, Some(vec![0xABCD; 40]));
+        assert!(!unrelated_short_motion(&clip, &source, 16));
     }
 
     #[test]

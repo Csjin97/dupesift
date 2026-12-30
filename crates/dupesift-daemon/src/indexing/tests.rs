@@ -133,7 +133,7 @@ fn concurrent_hdd_decode_slots_release_the_permit_after_hashing() {
         storage_key,
         crate::storage::StorageClass::Hdd,
     )];
-    handler.set_hdd_decode_slots(crate::storage::DEFAULT_HDD_DECODE_SLOTS);
+    handler.set_hdd_decode_slots(crate::storage::default_hdd_decode_slot_cap(16));
     handler.set_decode_budget(2);
     let first = dir.path().join("first.mp4");
     let second = dir.path().join("second.mp4");
@@ -156,7 +156,7 @@ fn concurrent_hdd_decode_slots_release_the_permit_after_hashing() {
     assert!(second_prepared.volume_read.is_none());
     assert_eq!(
         handler.base_decode_gate.snapshot().1,
-        crate::storage::DEFAULT_HDD_DECODE_SLOTS,
+        crate::storage::default_hdd_decode_slot_cap(16),
         "the decode gate admits all configured HDD slots"
     );
 
