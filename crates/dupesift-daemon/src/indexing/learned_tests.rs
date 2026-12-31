@@ -71,7 +71,7 @@ fn deterministic_manifest(dims: usize) -> ModelManifest {
 #[test]
 #[ignore = "manual profile of basic indexing followed by precise extraction"]
 fn profile_precise_after_basic() {
-    check_precise_after_basic("testsrc2=size=1280x720:rate=25:duration=12", 3);
+    check_precise_after_basic("testsrc2=size=1280x720:rate=25:duration=12", 3, false);
 }
 
 #[test]
@@ -80,10 +80,16 @@ fn precise_after_basic_preserves_current_fingerprints() {
         assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
         return;
     }
-    check_precise_after_basic("testsrc2=size=320x192:rate=25:duration=6", 1);
+    for missing_signals in [false, true] {
+        check_precise_after_basic(
+            "testsrc2=size=320x192:rate=25:duration=6",
+            1,
+            missing_signals,
+        );
+    }
 }
 
-fn check_precise_after_basic(filter: &str, rounds: usize) {
+fn check_precise_after_basic(filter: &str, rounds: usize, missing_signals: bool) {
     let bins = super::find_test_ffmpeg_binaries().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let video = dir.path().join("transition.mp4");
@@ -126,8 +132,19 @@ fn check_precise_after_basic(filter: &str, rounds: usize) {
                 .id;
             let fp = FingerprintsRepo::new(conn).get(id).unwrap().unwrap();
             if precise {
-                assert_eq!(fp.created_at, 123, "base fingerprint was rewritten");
+                assert_eq!(fp.created_at == 123, !missing_signals);
+                assert!(
+                    dupesift_db::repo::FingerprintSignalsRepo::new(conn)
+                        .get(id)
+                        .unwrap()
+                        .is_some()
+                );
             } else {
+                if missing_signals {
+                    dupesift_db::repo::FingerprintSignalsRepo::new(conn)
+                        .delete(id)
+                        .unwrap();
+                }
                 conn.execute(
                     "UPDATE fingerprints SET created_at = 123 WHERE file_id = ?1",
                     [id.0],

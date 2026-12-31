@@ -61,12 +61,23 @@ pub(crate) enum LearnedBranchOutcome {
 /// Combined outcome of one `split-noref` decode run.
 pub(crate) struct SplitDecodeOutput {
     pub(crate) gray_frames: usize,
+    rgb_frames: usize,
     pub(crate) learned: LearnedBranchOutcome,
     pub(crate) audio_fingerprint: Option<Vec<u8>>,
     /// This attempt decoded in hardware and FFmpeg exited non-zero after gray frames had reached
     /// `on_gray` (for example VAAPI `Failed to sync surface` partway through), so they cover only
     /// part of the file. [`decode_split_noref_streaming`] then continues the file in software.
     pub(crate) hardware_failed: bool,
+}
+
+impl SplitDecodeOutput {
+    fn missing_output(&self, rgb_only: bool) -> bool {
+        if rgb_only {
+            self.rgb_frames == 0
+        } else {
+            self.gray_frames == 0
+        }
+    }
 }
 
 struct TempFileGuard(PathBuf);
@@ -262,6 +273,7 @@ where
     if budget == Some(0) || width == 0 || height == 0 || duration_ms == 0 {
         return Ok(SplitDecodeOutput {
             gray_frames: 0,
+            rgb_frames: 0,
             learned: LearnedBranchOutcome::Done {
                 model_id: manifest.model_id.clone(),
                 sample_count: 0,
@@ -380,13 +392,13 @@ where
     // `hwdownload` fixes the surface format before the first frame, so a 10-bit (P010) file fails
     // the NV12 download. Retry once without the surface: FFmpeg then downloads in its own format.
     let surface = use_hw && matches!(hw_decode_args(display_transform), Some((_, true)));
-    if surface
-        && !resume.borrow().delivered_any()
-        && matches!(
-            &first,
-            Ok(SplitDecodeOutput { gray_frames: 0, .. }) | Err(AttemptError::PreFrame { .. })
-        )
-    {
+    let missing_output =
+        |attempt: &std::result::Result<SplitDecodeOutput, AttemptError>| match attempt {
+            Ok(out) => out.missing_output(budget.is_none()),
+            Err(AttemptError::PreFrame { .. }) => true,
+            Err(AttemptError::Fatal(_)) => false,
+        };
+    if surface && !resume.borrow().delivered_any() && missing_output(&first) {
         tracing::info!(
             "split-noref hardware frame download failed before the first gray frame; retrying with FFmpeg's own download"
         );
@@ -413,12 +425,8 @@ where
 
     // A hardware decode that fails before any gray frame, or partway through, is redone in
     // software; the learned branch of the redo sees the whole file.
-    let retry_sw = use_hw
-        && match &first {
-            Ok(out) => out.gray_frames == 0 || out.hardware_failed,
-            Err(AttemptError::PreFrame { .. }) => true,
-            Err(AttemptError::Fatal(_)) => false,
-        };
+    let retry_sw =
+        use_hw && (missing_output(&first) || first.as_ref().is_ok_and(|out| out.hardware_failed));
     let final_result = if retry_sw {
         if resume.borrow().delivered_any() {
             tracing::warn!(
@@ -733,6 +741,7 @@ where
     if gray_len == 0 || rgb_len == 0 {
         return Ok(SplitDecodeOutput {
             gray_frames: 0,
+            rgb_frames: 0,
             learned: LearnedBranchOutcome::Done {
                 model_id: manifest.model_id.clone(),
                 sample_count: 0,
@@ -1657,6 +1666,7 @@ where
 
         Ok(SplitDecodeOutput {
             gray_frames: emitted_gray,
+            rgb_frames: emitted_rgb,
             learned,
             audio_fingerprint,
             hardware_failed: hwaccel && !exit_ok && emitted_gray > 0,
@@ -1887,6 +1897,36 @@ mod tests {
             assert_eq!(split_art.edge_hash, std_art.edge_hash);
             assert_eq!(split_art.center_crop_phash, std_art.center_crop_phash);
 
+            let rgb = decode_split_noref_streaming(
+                &bins,
+                &path,
+                duration_ms,
+                meta.resolution.width,
+                meta.resolution.height,
+                None,
+                Cancel::default(),
+                false,
+                meta.display_rotation_degrees.is_some(),
+                &manifest,
+                &pool,
+                None,
+                Some(dir.path()),
+                &mut |_| panic!("RGB-only mode delivered gray pixels"),
+            )
+            .unwrap();
+            assert_eq!(rgb.gray_frames, 0);
+            assert!(!rgb.missing_output(true));
+            assert!(rgb.missing_output(false));
+            assert!(!out.missing_output(false));
+            assert_eq!(rgb.audio_fingerprint, out.audio_fingerprint);
+            let LearnedBranchOutcome::Done {
+                blob: rgb_blob,
+                phashes: rgb_hashes,
+                ..
+            } = rgb.learned
+            else {
+                panic!("RGB-only inference failed for {ext}");
+            };
             match out.learned {
                 LearnedBranchOutcome::Done {
                     sample_count,
@@ -1899,6 +1939,8 @@ mod tests {
                         sample_count >= 5,
                         "expected >=5 1fps samples, got {sample_count}"
                     );
+                    assert_eq!(blob, rgb_blob);
+                    assert_eq!(phashes, rgb_hashes);
                     assert_eq!(dims, 16);
                     assert_eq!(blob.len(), sample_count as usize * 16);
                     assert_eq!(phashes.len(), sample_count as usize);
