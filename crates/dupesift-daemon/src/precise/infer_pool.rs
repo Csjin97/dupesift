@@ -816,15 +816,21 @@ impl Default for LearnedInferencePool {
 
 impl LearnedInferencePool {
     /// Smaller batches reduce the working set when CPU sessions run concurrently.
-    /// Keep the original batch for single sessions, GPU and unmeasured models.
+    /// The DML experiment never changes CPU or custom-model batches.
     pub(crate) fn batch_size(&self, manifest: &model::ModelManifest) -> usize {
+        self.batch_size_for_trial(
+            manifest,
+            cfg!(windows) && std::env::var_os("DUPESIFT_TRIAL_BATCH2").is_some(),
+        )
+    }
+
+    fn batch_size_for_trial(&self, manifest: &model::ModelManifest, small: bool) -> usize {
         let (sessions, _, gpu) = self
             .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .session_shape;
-        if sessions > 1
-            && !gpu
+        if ((sessions > 1 && !gpu) || (gpu && small))
             && manifest
                 .onnx_sha256
                 .eq_ignore_ascii_case(model::MODEL_SHA256)
@@ -2464,6 +2470,24 @@ impl Drop for CustomSlotGuard<'_> {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn dml_small_batch_trial_preserves_cpu_and_custom_model_policy() {
+        let pool = LearnedInferencePool::default();
+        let mut manifest = model::ModelManifest::default_contract();
+        for (shape, expected) in [
+            ((1, 2, true), 2),
+            ((3, 2, true), 2),
+            ((1, 2, false), BATCH_SIZE),
+            ((3, 2, false), 2),
+        ] {
+            pool.state.lock().unwrap().session_shape = shape;
+            assert_eq!(pool.batch_size_for_trial(&manifest, true), expected);
+        }
+        manifest.onnx_sha256 = "a".repeat(64);
+        pool.state.lock().unwrap().session_shape = (1, 2, true);
+        assert_eq!(pool.batch_size_for_trial(&manifest, true), BATCH_SIZE);
+    }
 
     #[test]
     fn small_batches_only_for_parallel_product_cpu_sessions() {

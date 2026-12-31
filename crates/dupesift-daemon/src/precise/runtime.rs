@@ -344,6 +344,7 @@ fn validate_io_contract(
 }
 
 pub struct ModelSession {
+    bindings: Option<Box<std::collections::HashMap<usize, ort::session::IoBinding>>>,
     session: Session,
     pub provider: Provider,
     input_name: String,
@@ -455,7 +456,14 @@ impl ModelSession {
             .map(|outlet| (outlet.name(), outlet.dtype()))
             .collect();
         validate_io_contract(&inputs, &outputs, manifest)?;
+        let bind = cfg!(windows)
+            && *provider == Provider::BuiltinGpu
+            && std::env::var_os("DUPESIFT_TRIAL_BIND").is_some();
+        if bind {
+            tracing::info!("DirectML output reuse trial enabled");
+        }
         Ok(Self {
+            bindings: bind.then(Box::default),
             session,
             provider: provider.clone(),
             input_name: manifest.input.name.clone(),
@@ -495,6 +503,43 @@ impl ModelSession {
         };
         let input = TensorRef::from_array_view((shape, batch)).map_err(ort_err("input tensor"))?;
         let inference_err = |e: ort::Error| Error::Decode(format!("precise inference: {e}"));
+        if let Some(cache) = &mut self.bindings
+            && (1..=super::BATCH_SIZE).contains(&n)
+        {
+            let binding = match cache.entry(n) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let mut io = self.session.create_binding().map_err(inference_err)?;
+                    let out = ort::value::Tensor::<f32>::new(
+                        &ort::memory::Allocator::default(),
+                        [n, self.output_dims],
+                    )
+                    .map_err(inference_err)?;
+                    io.bind_output(&self.output_name, out)
+                        .map_err(inference_err)?;
+                    entry.insert(io)
+                }
+            };
+            // Bind fresh input for every call. Only the CPU output survives between runs.
+            let result = (|| {
+                binding
+                    .bind_input(&self.input_name, &input)
+                    .map_err(inference_err)?;
+                binding.synchronize_inputs().map_err(inference_err)?;
+                let outputs = match run_options {
+                    Some(opts) => self.session.run_binding_with_options(binding, opts),
+                    None => self.session.run_binding(binding),
+                }
+                .map_err(inference_err)?;
+                binding.synchronize_outputs().map_err(inference_err)?;
+                Self::read_output(&outputs, &self.output_name, n, self.output_dims)
+            })();
+            binding.clear_inputs();
+            if result.is_err() {
+                cache.remove(&n);
+            }
+            return result;
+        }
         let outputs = match run_options {
             Some(opts) => self
                 .session
@@ -504,22 +549,28 @@ impl ModelSession {
                 .run(ort::inputs![self.input_name.as_str() => input]),
         }
         .map_err(inference_err)?;
-        let output = outputs.get(self.output_name.as_str()).ok_or_else(|| {
-            Error::Unsupported(format!(
-                "precise model output '{}' not found",
-                self.output_name
-            ))
+        Self::read_output(&outputs, &self.output_name, n, self.output_dims)
+    }
+
+    fn read_output(
+        outputs: &ort::session::SessionOutputs<'_>,
+        output_name: &str,
+        n: usize,
+        output_dims: usize,
+    ) -> Result<Vec<f32>> {
+        let output = outputs.get(output_name).ok_or_else(|| {
+            Error::Unsupported(format!("precise model output '{}' not found", output_name))
         })?;
         // GPU providers may return the output in host-accessible device memory (the OpenVINO
         // plugin's `OpenVINO_shared_GPU`); reading it needs ort's `api-23` (Cargo.toml).
         let (_, values) = output
             .try_extract_tensor::<f32>()
             .map_err(|e| Error::Unsupported(format!("precise output: {e}")))?;
-        if values.len() != n * self.output_dims {
+        if values.len() != n * output_dims {
             return Err(Error::Unsupported(format!(
                 "precise output has {} values for {n} frames (expected {})",
                 values.len(),
-                n * self.output_dims
+                n * output_dims
             )));
         }
         Ok(values.to_vec())
@@ -539,6 +590,34 @@ fn builtin_gpu_provider() -> ort::ep::ExecutionProviderDispatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a staged product model and a working DirectML adapter"]
+    fn dml_reused_output_tracks_changed_inputs_and_partial_batches() {
+        let model = super::super::model::model_path().unwrap();
+        let manifest = ModelManifest::default_contract();
+        let mut s = ModelSession::new_with_contract(&model, &manifest, 2, true).unwrap();
+        assert_eq!(s.provider, Provider::BuiltinGpu);
+        let opts = ort::session::RunOptions::new().unwrap();
+        let mut bindings = Box::default();
+        for (i, n) in [2, 2, 1, 16, 2, 16].into_iter().enumerate() {
+            let x: Vec<_> = (0..n * manifest.input.tensor_floats())
+                .map(|k| f32::from(u8::try_from((k + i * 31) % 241).unwrap()) / 241.0 - 0.5)
+                .collect();
+            s.bindings = None;
+            let expected = s.infer(&x, n).unwrap();
+            s.bindings = Some(bindings);
+            let actual = s.infer_with_options(&x, n, Some(&opts)).unwrap();
+            assert!(
+                actual
+                    .iter()
+                    .zip(&expected)
+                    .all(|(a, b)| a.to_bits() == b.to_bits())
+            );
+            bindings = s.bindings.take().unwrap();
+        }
+        assert_eq!(bindings.len(), 3);
+    }
 
     /// On a machine with a GPU provider, the GPU output must be readable (the `OpenVINO` plugin
     /// returns host-accessible device memory, which api-22 rejected as "not CPU accessible") and
