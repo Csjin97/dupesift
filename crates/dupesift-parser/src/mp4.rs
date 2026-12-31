@@ -27,7 +27,7 @@ fn read_mp4_tolerant_cancellable(
 pub(crate) fn read_mp4_tolerant_cancellable_with_len(
     path: &Path,
     cancel: Cancel<'_>,
-) -> Result<(mp4parse::MediaContext, u64, bool)> {
+) -> Result<(mp4parse::MediaContext, u64, bool, bool)> {
     let file = File::open(path)?;
     let file_size_bytes = file.metadata()?.len();
     read_mp4_tolerant_from(path, file, file_size_bytes, cancel)
@@ -41,13 +41,16 @@ fn read_mp4_tolerant_from<R: Read + Seek>(
     mut file: R,
     file_size_bytes: u64,
     cancel: Cancel<'_>,
-) -> Result<(mp4parse::MediaContext, u64, bool)> {
+) -> Result<(mp4parse::MediaContext, u64, bool, bool)> {
     // 해시가 필요 없는 파싱은 mdat을 읽지 않는다. 헤더를 모으지 못한 작은 파일만 아래 전체 읽기로 간다.
     if cancel.fired() {
         return Err(Error::Cancelled);
     }
     match parse_mp4_headers_only(&mut file, file_size_bytes) {
-        Ok(HeaderParse::Parsed(context, color)) => return Ok((*context, file_size_bytes, color)),
+        Ok(HeaderParse::Parsed(context, color)) => {
+            let single_track = context.tracks.len() == 1 && context.mvex.is_none();
+            return Ok((*context, file_size_bytes, color, single_track));
+        }
         // 헤더 box를 다 읽었는데 mp4parse가 거부했다. 전체 읽기도 같은 box를 파싱해 같은 오류가 나므로
         // 수 GB를 읽지 않고 바로 실패해 ffprobe로 넘긴다(NAS에서 이 전체 읽기가 한 파일에 2분 넘게 걸렸다).
         Ok(HeaderParse::Rejected(err)) => return Err(Error::Parse(format!("mp4parse: {err}"))),
@@ -68,7 +71,7 @@ fn read_mp4_tolerant_from<R: Read + Seek>(
         crate::bounded::READ_BUF_CAPACITY,
         CancelRead::new(file, cancel),
     )) {
-        Ok(context) => return Ok((context, file_size_bytes, false)),
+        Ok(context) => return Ok((context, file_size_bytes, false, false)),
         Err(e) => e,
     };
     if cancel.fired() {
@@ -81,7 +84,7 @@ fn read_mp4_tolerant_from<R: Read + Seek>(
         )
         .take(boundary);
         if let Ok(context) = mp4parse::read_mp4(&mut capped) {
-            return Ok((context, file_size_bytes, false));
+            return Ok((context, file_size_bytes, false, false));
         }
         if cancel.fired() {
             return Err(Error::Cancelled);
@@ -256,7 +259,16 @@ pub fn probe_mp4_cancellable(
     container: ContainerKind,
     cancel: Cancel<'_>,
 ) -> Result<VideoMetadata> {
-    let (context, file_size_bytes, color) = read_mp4_tolerant_cancellable_with_len(path, cancel)?;
+    probe_mp4_with_audio_hint(path, container, cancel).map(|(metadata, _)| metadata)
+}
+
+pub(crate) fn probe_mp4_with_audio_hint(
+    path: &Path,
+    container: ContainerKind,
+    cancel: Cancel<'_>,
+) -> Result<(VideoMetadata, bool)> {
+    let (context, file_size_bytes, color, single_track) =
+        read_mp4_tolerant_cancellable_with_len(path, cancel)?;
     let video = context
         .tracks
         .iter()
@@ -281,7 +293,8 @@ pub fn probe_mp4_cancellable(
     let fps_x1000 = compute_fps_x1000(duration_ms, frame_count);
     let bitrate_bps = compute_bitrate_bps(duration_ms, file_size_bytes);
 
-    Ok(VideoMetadata {
+    let video_only = single_track && matches!(container, ContainerKind::Mp4);
+    let metadata = VideoMetadata {
         container,
         codec,
         resolution,
@@ -291,7 +304,8 @@ pub fn probe_mp4_cancellable(
         bitrate_bps,
         encoder_tags: color.then(|| "colr:explicit".to_owned()),
         display_rotation_degrees: None,
-    })
+    };
+    Ok((metadata, video_only))
 }
 
 fn display_matrix_is_identity(matrix: mp4parse::Matrix) -> bool {

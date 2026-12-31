@@ -91,7 +91,7 @@ pub(super) fn probe_decode_fingerprint_with_learned(
         learned_pool,
         throttle,
         audio_temp_parent,
-        dupesift_parser::decode::probe_for_decode,
+        dupesift_parser::decode::probe_for_decode_with_audio_hint,
         probe_decode_fingerprint_streaming_full,
     )
 }
@@ -115,7 +115,7 @@ fn probe_decode_fingerprint_with_learned_with<P, S>(
     std_fallback: S,
 ) -> Result<LearnedDecodeOutput>
 where
-    P: FnOnce(&FfmpegBinaries, &std::path::Path, Cancel<'_>) -> Result<VideoMetadata>,
+    P: FnOnce(&FfmpegBinaries, &std::path::Path, Cancel<'_>) -> Result<(VideoMetadata, bool)>,
     S: FnOnce(
         &FfmpegBinaries,
         &std::path::Path,
@@ -159,7 +159,7 @@ where
                 return Err(Error::Cancelled);
             }
             let probe_started = profiling.then(std::time::Instant::now);
-            let metadata = match probe_fn(bins, &path_buf, cancel) {
+            let (metadata, video_only) = match probe_fn(bins, &path_buf, cancel) {
                 Ok(metadata) => metadata,
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(error)
@@ -219,6 +219,11 @@ where
             let mut captured_thumb: Option<CapturedThumbFrame> = None;
             let mut captured_thumb_done = false;
 
+            let skip_audio = video_only
+                && audio_temp_parent.is_some()
+                && crate::precise::audio::mergeable(duration_ms)
+                && std::env::var_os("DUPESIFT_TRIAL_KEEP_AUDIO_RETRY").is_none()
+                && learned_pool.audio_available(bins, throttle.map(Arc::as_ref));
             let split_res = {
                 let permit_started = profiling.then(std::time::Instant::now);
                 let session = conc.new_session();
@@ -241,7 +246,7 @@ where
                     &manifest,
                     learned_pool,
                     throttle,
-                    audio_temp_parent,
+                    if skip_audio { None } else { audio_temp_parent },
                     &mut |f: &dupesift_parser::sparse::GrayscaleFrame| {
                         if cancel.fired() {
                             return Err(Error::Cancelled);
@@ -364,7 +369,11 @@ where
                             artifacts,
                             captured_thumb,
                             learned,
-                            audio_fingerprint: split_out.audio_fingerprint,
+                            audio_fingerprint: if skip_audio {
+                                Some(crate::precise::audio::unavailable())
+                            } else {
+                                split_out.audio_fingerprint
+                            },
                         }),
                         None,
                     ))
@@ -952,7 +961,7 @@ mod tests {
                 &pool,
                 None,
                 None,
-                |_, _, _| probe_result,
+                |_, _, _| probe_result.map(|metadata| (metadata, false)),
                 |_, _, _, _, _, _| {
                     std_called.store(true, Ordering::Release);
                     Ok((
