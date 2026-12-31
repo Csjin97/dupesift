@@ -165,34 +165,61 @@ fn split_noref_args(
     } else {
         String::new()
     };
-    let filter_complex = format!(
-        "[0:V:0]setpts=PTS-STARTPTS,split=2[grayin][rgbin];\
+    let rgb_only = timestamps.is_empty();
+    let filter_complex = if rgb_only {
+        format!(
+            "[0:V:0]setpts=PTS-STARTPTS,fps=1,{download}{RESET_COLOR_TAGS},scale={rgb_size}:{rgb_size}[rgbout]"
+        )
+    } else {
+        format!(
+            "[0:V:0]setpts=PTS-STARTPTS,split=2[grayin][rgbin];\
          [grayin]select='{selected}',{download}{RESET_COLOR_TAGS},format=gray[grayout];\
          [rgbin]fps=1,{download}{RESET_COLOR_TAGS},scale={rgb_size}:{rgb_size}[rgbout]"
-    );
+        )
+    };
     args.push("-filter_complex".into());
     args.push(filter_complex.into());
     args.push("-filter_complex_threads".into());
     args.push("1".into());
     args.push("-filter_threads".into());
     args.push("1".into());
+    append_video_outputs(&mut args, rgb_only);
+    if let Some(audio_path) = audio_out {
+        args.extend(audio::OUTPUT_ARGS.map(OsString::from));
+        args.push(audio_path.as_os_str().to_owned());
+    }
+    args
+}
+
+fn append_video_outputs(args: &mut Vec<OsString>, rgb_only: bool) {
+    if !rgb_only {
+        args.extend(
+            [
+                "-map",
+                "[grayout]",
+                "-c:v:0",
+                "rawvideo",
+                "-pix_fmt:v:0",
+                "gray",
+                "-fps_mode:v:0",
+                "passthrough",
+            ]
+            .map(OsString::from),
+        );
+    }
     for flag in [
-        "-map",
-        "[grayout]",
         "-map",
         "[rgbout]",
         "-an",
         "-sn",
         "-dn",
-        "-c:v:0",
+        if rgb_only { "-c:v:0" } else { "-c:v:1" },
         "rawvideo",
-        "-pix_fmt:v:0",
-        "gray",
-        "-fps_mode:v:0",
-        "passthrough",
-        "-c:v:1",
-        "rawvideo",
-        "-pix_fmt:v:1",
+        if rgb_only {
+            "-pix_fmt:v:0"
+        } else {
+            "-pix_fmt:v:1"
+        },
         "rgb24",
         "-threads:v",
         "1",
@@ -202,11 +229,6 @@ fn split_noref_args(
     ] {
         args.push(flag.into());
     }
-    if let Some(audio_path) = audio_out {
-        args.extend(audio::OUTPUT_ARGS.map(OsString::from));
-        args.push(audio_path.as_os_str().to_owned());
-    }
-    args
 }
 
 /// Runs one `split-noref` decode + concurrent bounded-queue learned inference for a single file.
@@ -222,7 +244,7 @@ pub(crate) fn decode_split_noref_streaming<F>(
     duration_ms: u64,
     width: u32,
     height: u32,
-    budget: usize,
+    budget: impl Into<Option<usize>>,
     cancel: Cancel<'_>,
     hwaccel: bool,
     display_transform: bool,
@@ -235,7 +257,9 @@ pub(crate) fn decode_split_noref_streaming<F>(
 where
     F: FnMut(&GrayscaleFrame) -> Result<()>,
 {
-    if budget == 0 || width == 0 || height == 0 || duration_ms == 0 {
+    // None requests RGB-only backfill. Some(0) remains a no-op.
+    let budget = budget.into();
+    if budget == Some(0) || width == 0 || height == 0 || duration_ms == 0 {
         return Ok(SplitDecodeOutput {
             gray_frames: 0,
             learned: LearnedBranchOutcome::Done {
@@ -252,7 +276,7 @@ where
         });
     }
     let _extracting_guard = throttle.map(|ctrl| ctrl.enter_precise_extracting());
-    let timestamps = plan_uniform_timestamps(duration_ms, budget);
+    let timestamps = budget.map_or_else(Vec::new, |cap| plan_uniform_timestamps(duration_ms, cap));
     let use_hw = hwaccel && hw_decode_args(display_transform).is_some();
     if hwaccel {
         // Also when no device was found: that case logs once why decoding stays in software.
@@ -438,7 +462,7 @@ where
 
     match final_result {
         Ok(mut out) => {
-            if out.gray_frames > 0 {
+            if out.gray_frames > 0 || budget.is_none() {
                 pacer.finish(&|| cancel.fired());
             }
             if out.audio_fingerprint.is_none() {
@@ -705,7 +729,8 @@ where
 {
     let gray_len = width as usize * height as usize;
     let rgb_len = manifest.input.rgb_frame_bytes();
-    if gray_len == 0 || rgb_len == 0 || timestamps.is_empty() {
+    let rgb_only = timestamps.is_empty();
+    if gray_len == 0 || rgb_len == 0 {
         return Ok(SplitDecodeOutput {
             gray_frames: 0,
             learned: LearnedBranchOutcome::Done {
@@ -1204,7 +1229,7 @@ where
         let mut emitted_gray = 0usize;
         let mut emitted_rgb = 0usize;
         let mut rgb_discard = false;
-        let mut gray_buf = Vec::with_capacity(gray_len);
+        let mut gray_buf = Vec::with_capacity(if rgb_only { 0 } else { gray_len });
         let mut rgb_buf = Vec::with_capacity(rgb_len);
         let mut other_buf = Vec::new();
         let mut demux_next_frame_ns = 0u64;
@@ -1213,8 +1238,11 @@ where
         let demux_outcome: Result<()> = (|| {
             loop {
                 let next_started = profiling.then(Instant::now);
-                let next_header =
-                    demux.next_frame_routed(&mut gray_buf, &mut rgb_buf, &mut other_buf)?;
+                let next_header = if rgb_only {
+                    demux.next_frame_routed(&mut rgb_buf, &mut other_buf, &mut gray_buf)?
+                } else {
+                    demux.next_frame_routed(&mut gray_buf, &mut rgb_buf, &mut other_buf)?
+                };
                 if let Some(s) = next_started {
                     demux_next_frame_ns =
                         demux_next_frame_ns.saturating_add(duration_ns(s.elapsed()));
@@ -1223,7 +1251,25 @@ where
                     break;
                 };
                 *last_progress.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
-                match header.stream_id {
+                let stream_id = if rgb_only {
+                    if header.stream_id != 0 {
+                        return Err(Error::Decode(
+                            "unexpected additional RGB-only stream".into(),
+                        ));
+                    }
+                    RGB_STREAM_ID
+                } else {
+                    header.stream_id
+                };
+                if rgb_only || (stream_id == GRAY_STREAM_ID && emitted_gray < timestamps.len()) {
+                    let pacing = Instant::now();
+                    *pacing_since.lock().unwrap_or_else(PoisonError::into_inner) = Some(pacing);
+                    pacer.advance(header.pts_ms.min(duration_ms), &|| cancel.fired());
+                    paced_ns.fetch_add(duration_ns(pacing.elapsed()), Ordering::Relaxed);
+                    *pacing_since.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                    *last_progress.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+                }
+                match stream_id {
                     GRAY_STREAM_ID => {
                         if gray_buf.len() != gray_len {
                             return Err(Error::Decode(format!(
@@ -1238,16 +1284,6 @@ where
                             continue;
                         }
                         let timestamp_ms = header.pts_ms;
-                        let pacing = Instant::now();
-                        *pacing_since.lock().unwrap_or_else(PoisonError::into_inner) = Some(pacing);
-                        pacer.advance(timestamp_ms.min(duration_ms), &|| cancel.fired());
-                        paced_ns.fetch_add(
-                            u64::try_from(pacing.elapsed().as_nanos()).unwrap_or(u64::MAX),
-                            Ordering::Relaxed,
-                        );
-                        *pacing_since.lock().unwrap_or_else(PoisonError::into_inner) = None;
-                        *last_progress.lock().unwrap_or_else(PoisonError::into_inner) =
-                            Instant::now();
                         let gray_frame = GrayscaleFrame {
                             width,
                             height,

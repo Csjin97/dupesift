@@ -482,6 +482,7 @@ fn visual_reindex_refreshes_evidence_through_persist_record() {
     for bytes in [b"first".as_slice(), b"changed content".as_slice()] {
         std::fs::write(path.to_native_path(), bytes).unwrap();
         let analyzed = AnalyzedIndex {
+            backfill: None,
             requirements: w.analysis_requirements,
             meta: std::fs::metadata(path.to_native_path()).unwrap(),
             path: path.clone(),
