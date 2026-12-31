@@ -30,6 +30,7 @@ pub use events::{
     DecodeFallback, DecodeFallbackCounts, record_decode_attempt, record_decode_fallback,
 };
 pub(crate) use probe::MAX_PROBE_DIMENSION;
+pub(crate) use probe::probe_fallback_with_audio_hint;
 pub use probe::{probe_fallback, probe_fallback_cancellable};
 pub use timeout::{
     BudgetCharge, FileBudgetClock, RENDER_TIMEOUT_SECS, TIMEOUT_TOKEN, file_execution_budget,

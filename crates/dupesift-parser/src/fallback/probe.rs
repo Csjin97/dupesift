@@ -22,6 +22,14 @@ pub fn probe_fallback_cancellable(
     path: &Path,
     cancel: Cancel<'_>,
 ) -> Result<VideoMetadata> {
+    probe_fallback_with_audio_hint(bins, path, cancel).map(|(metadata, _)| metadata)
+}
+
+pub(crate) fn probe_fallback_with_audio_hint(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    cancel: Cancel<'_>,
+) -> Result<(VideoMetadata, bool)> {
     let output = run_with_timeout_cancellable(
         Command::new(bins.ffprobe())
             .args(FFPROBE_ARGS)
@@ -41,7 +49,8 @@ pub fn probe_fallback_cancellable(
         )));
     }
     let json = String::from_utf8_lossy(&output.stdout);
-    parse_ffprobe_metadata(&json, container_kind_from_path(path))
+    let (metadata, video_only) = parse_with_audio_hint(&json, container_kind_from_path(path))?;
+    Ok((metadata, video_only && output.stderr.is_empty()))
 }
 
 const FFPROBE_ARGS: [&str; 7] = [
@@ -54,7 +63,12 @@ const FFPROBE_ARGS: [&str; 7] = [
     "json",
 ];
 
+#[cfg(test)]
 fn parse_ffprobe_metadata(json: &str, container: ContainerKind) -> Result<VideoMetadata> {
+    parse_with_audio_hint(json, container).map(|(metadata, _)| metadata)
+}
+
+fn parse_with_audio_hint(json: &str, container: ContainerKind) -> Result<(VideoMetadata, bool)> {
     let root: Value =
         serde_json::from_str(json).map_err(|e| Error::Parse(format!("ffprobe json: {e}")))?;
 
@@ -128,7 +142,14 @@ fn parse_ffprobe_metadata(json: &str, container: ContainerKind) -> Result<VideoM
         Some(tags.join(";"))
     };
 
-    Ok(VideoMetadata {
+    // Only trust a declared stream table. Transport streams can add audio later.
+    let video_only = streams.len() == 1
+        && root["format"]["nb_streams"].as_u64() == Some(1)
+        && matches!(
+            root["format"]["format_name"].as_str(),
+            Some("avi" | "asf" | "mxf")
+        );
+    let metadata = VideoMetadata {
         container,
         codec,
         resolution,
@@ -138,7 +159,8 @@ fn parse_ffprobe_metadata(json: &str, container: ContainerKind) -> Result<VideoM
         bitrate_bps,
         encoder_tags,
         display_rotation_degrees,
-    })
+    };
+    Ok((metadata, video_only))
 }
 
 fn display_rotation_degrees(video: &Value) -> Option<i16> {
@@ -230,6 +252,30 @@ fn as_u64(value: Option<&Value>) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_hint_requires_a_complete_fixed_stream_table() {
+        let mut value: Value = serde_json::from_str(AV1_JSON).unwrap();
+        let hint = |v: &Value| {
+            parse_with_audio_hint(&v.to_string(), ContainerKind::Mp4)
+                .unwrap()
+                .1
+        };
+        value["format"]["format_name"] = "avi".into();
+        assert!(!hint(&value));
+        value["format"]["nb_streams"] = 1.into();
+        assert!(hint(&value));
+        value["format"]["format_name"] = "mpegts".into();
+        assert!(!hint(&value));
+        value["format"]["format_name"] = "avi".into();
+        value["format"]["nb_streams"] = 2.into();
+        assert!(!hint(&value));
+        value["streams"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"codec_type":"audio"}));
+        assert!(!hint(&value));
+    }
 
     const AV1_JSON: &str = r#"{
       "streams": [{
