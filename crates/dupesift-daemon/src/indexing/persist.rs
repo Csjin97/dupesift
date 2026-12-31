@@ -188,6 +188,37 @@ impl IndexingWorker {
         if AnalysisStateRepo::new(conn).generation()? != analyzed.requirements.generation {
             return Err(Error::Cancelled);
         }
+        if let Some(id) = analyzed.backfill {
+            let files = FilesRepo::new(conn);
+            let Some(file) = files.find_by_path(&analyzed.path)? else {
+                return Err(Error::Cancelled);
+            };
+            if file.id != id
+                || file.deleted_at.is_some()
+                || file.mtime_ns != mtime_nanos(&analyzed.meta)
+                || file.size_bytes != i64::try_from(analyzed.meta.len()).unwrap_or(i64::MAX)
+                || file.quick_hash != analyzed.quick_hash
+                || file.quick_hash_version != Some(dupesift_fingerprint::QUICK_HASH_VERSION)
+                || file.content_hash != analyzed.content_hash
+                || !TaskQueueRepo::new(conn).exists(task_id)?
+                || !AnalysisStateRepo::new(conn).has_current_evidence(id)?
+            {
+                return Err(Error::Cancelled);
+            }
+            let signals = FingerprintSignalsRepo::new(conn);
+            if let Some(audio) = &analyzed.audio_fingerprint {
+                let Some(mut current) = signals.get(id)? else {
+                    return Err(Error::Cancelled);
+                };
+                if current.audio_fingerprint.is_none() {
+                    current.audio_fingerprint = Some(audio.clone());
+                    signals.upsert(&current)?;
+                }
+            }
+            files.touch_last_seen(id, &analyzed.path, now)?;
+            Self::store_learned(conn, id, analyzed, now)?;
+            return Ok(id);
+        }
         let Some(VisualAnalysis {
             metadata,
             artifacts,
@@ -202,7 +233,6 @@ impl IndexingWorker {
             content_hash,
             quick_hash,
             audio_fingerprint,
-            learned,
             ..
         } = analyzed;
         let FingerprintArtifacts {
@@ -266,12 +296,27 @@ impl IndexingWorker {
             center_crop_phash: *center_crop_phash,
             audio_fingerprint: audio_fingerprint.clone(),
         })?;
+        Self::store_learned(conn, file_id, analyzed, created_at)?;
+        RegroupQueueRepo::new(conn).mark(file_id, created_at)?;
+        ReviewDecisionsRepo::new(conn).restore_staging_for_path(path, created_at)?;
+        Ok(file_id)
+    }
+
+    fn store_learned(
+        conn: &rusqlite::Connection,
+        file_id: FileId,
+        analyzed: &AnalyzedIndex,
+        created_at: i64,
+    ) -> Result<()> {
         let source = SourceVersion {
-            size_bytes: new_file.size_bytes,
-            mtime_ns: new_file.mtime_ns,
+            size_bytes: i64::try_from(analyzed.meta.len()).unwrap_or(i64::MAX),
+            mtime_ns: mtime_nanos(&analyzed.meta),
         };
-        let hash_bytes = content_hash.as_ref().map(|h| h.as_bytes().to_vec());
-        match learned {
+        let hash_bytes = analyzed
+            .content_hash
+            .as_ref()
+            .map(|h| h.as_bytes().to_vec());
+        match &analyzed.learned {
             Some(LearnedIndexOutcome::Done {
                 model_id,
                 sample_count,
@@ -309,9 +354,7 @@ impl IndexingWorker {
             }
             Some(LearnedIndexOutcome::Retry) | None => {}
         }
-        RegroupQueueRepo::new(conn).mark(file_id, created_at)?;
-        ReviewDecisionsRepo::new(conn).restore_staging_for_path(path, created_at)?;
-        Ok(file_id)
+        Ok(())
     }
 
     pub(super) fn persist_hash_only(

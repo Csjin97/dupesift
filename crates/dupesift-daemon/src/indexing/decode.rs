@@ -12,6 +12,134 @@ use super::{
 use crate::precise::infer_pool::{LearnedInferencePool, LearnedPrep};
 use crate::throttle::ThrottleControl;
 
+fn skip_missing_audio(
+    bins: &FfmpegBinaries,
+    video_only: bool,
+    audio_parent: Option<&std::path::Path>,
+    duration_ms: u64,
+    pool: &LearnedInferencePool,
+    throttle: Option<&Arc<ThrottleControl>>,
+) -> bool {
+    video_only
+        && audio_parent.is_some()
+        && crate::precise::audio::mergeable(duration_ms)
+        && std::env::var_os("DUPESIFT_TRIAL_KEEP_AUDIO_RETRY").is_none()
+        && pool.audio_available(bins, throttle.map(Arc::as_ref))
+}
+
+fn learned_result(outcome: LearnedBranchOutcome) -> LearnedIndexOutcome {
+    match outcome {
+        LearnedBranchOutcome::Done {
+            model_id,
+            sample_count,
+            dims,
+            scale,
+            blob,
+            reused,
+            phashes,
+        } => LearnedIndexOutcome::Done {
+            model_id,
+            sample_count,
+            dims,
+            scale,
+            blob,
+            reused,
+            phashes,
+        },
+        LearnedBranchOutcome::ModelUnavailable | LearnedBranchOutcome::Stalled => {
+            LearnedIndexOutcome::Retry
+        }
+        LearnedBranchOutcome::FileFailed { model_id, error } => {
+            LearnedIndexOutcome::Failed { model_id, error }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn try_precise_backfill(
+    bins: &FfmpegBinaries,
+    path: &std::path::Path,
+    file: &super::FileRecord,
+    conc: &DecodeConcurrency,
+    cancel: Cancel<'_>,
+    pool: &Arc<LearnedInferencePool>,
+    throttle: Option<&Arc<ThrottleControl>>,
+    audio_parent: Option<&std::path::Path>,
+) -> Result<Option<(LearnedIndexOutcome, Option<Vec<u8>>)>> {
+    let LearnedPrep::Ready(manifest) = pool.prepare(throttle.map(Arc::as_ref)) else {
+        return Ok(None);
+    };
+    let (meta, video_only) =
+        dupesift_parser::decode::probe_for_decode_with_audio_hint(bins, path, cancel)?;
+    if file.duration != meta.duration
+        || file.resolution != Some(meta.resolution)
+        || file.codec.as_ref() != Some(&meta.codec)
+        || meta.resolution.is_empty()
+    {
+        return Ok(None);
+    }
+    let duration_ms = meta.duration.unwrap_or(VideoDuration::ZERO).as_millis();
+    let skip_audio =
+        skip_missing_audio(bins, video_only, audio_parent, duration_ms, pool, throttle);
+    let session = conc.new_session();
+    let Some(_permit) = conc.acquire_fair_cancellable(&session, cancel) else {
+        return Err(Error::Cancelled);
+    };
+    let result = decode_split_noref_streaming(
+        bins,
+        path,
+        duration_ms,
+        meta.resolution.width,
+        meta.resolution.height,
+        None,
+        cancel,
+        crate::thumbnails::hwaccel_enabled(),
+        meta.display_rotation_degrees.is_some(),
+        &manifest,
+        pool,
+        throttle,
+        audio_parent.filter(|_| !skip_audio),
+        &mut |_| {
+            Err(Error::Decode(
+                "unexpected gray frame during backfill".into(),
+            ))
+        },
+    );
+    match result {
+        Ok(out)
+            if matches!(
+                out.learned,
+                LearnedBranchOutcome::Done {
+                    sample_count: 0,
+                    ..
+                }
+            ) =>
+        {
+            Ok(None)
+        }
+        Ok(out) => Ok(Some((
+            learned_result(out.learned),
+            if skip_audio {
+                Some(crate::precise::audio::unavailable())
+            } else {
+                out.audio_fingerprint
+            },
+        ))),
+        Err(Error::Cancelled) => Err(Error::Cancelled),
+        Err(err)
+            if err
+                .to_string()
+                .contains(dupesift_parser::fallback::TIMEOUT_TOKEN) =>
+        {
+            Err(err)
+        }
+        Err(_) => {
+            tracing::warn!("RGB-only extraction failed; retrying the standard split path");
+            Ok(None)
+        }
+    }
+}
+
 pub(super) fn probe_decode_fingerprint_streaming(
     bins: &FfmpegBinaries,
     path: &std::path::Path,
@@ -219,11 +347,14 @@ where
             let mut captured_thumb: Option<CapturedThumbFrame> = None;
             let mut captured_thumb_done = false;
 
-            let skip_audio = video_only
-                && audio_temp_parent.is_some()
-                && crate::precise::audio::mergeable(duration_ms)
-                && std::env::var_os("DUPESIFT_TRIAL_KEEP_AUDIO_RETRY").is_none()
-                && learned_pool.audio_available(bins, throttle.map(Arc::as_ref));
+            let skip_audio = skip_missing_audio(
+                bins,
+                video_only,
+                audio_temp_parent,
+                duration_ms,
+                learned_pool,
+                throttle,
+            );
             let split_res = {
                 let permit_started = profiling.then(std::time::Instant::now);
                 let session = conc.new_session();
@@ -337,31 +468,7 @@ where
                             "split-noref fingerprint pipeline profile"
                         );
                     }
-                    let learned = match split_out.learned {
-                        LearnedBranchOutcome::Done {
-                            model_id,
-                            sample_count,
-                            dims,
-                            scale,
-                            blob,
-                            reused,
-                            phashes,
-                        } => Some(LearnedIndexOutcome::Done {
-                            model_id,
-                            sample_count,
-                            dims,
-                            scale,
-                            blob,
-                            reused,
-                            phashes,
-                        }),
-                        LearnedBranchOutcome::ModelUnavailable | LearnedBranchOutcome::Stalled => {
-                            Some(LearnedIndexOutcome::Retry)
-                        }
-                        LearnedBranchOutcome::FileFailed { model_id, error } => {
-                            Some(LearnedIndexOutcome::Failed { model_id, error })
-                        }
-                    };
+                    let learned = Some(learned_result(split_out.learned));
                     Ok((
                         Some(LearnedDecodeOutput {
                             metadata,

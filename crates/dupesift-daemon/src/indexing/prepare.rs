@@ -130,6 +130,7 @@ impl IndexingWorker {
         // 저장 배치·배타 매칭이 commit 잠금을 잡고 있으면 잠시 기다린다. 기다리지 않고 건너뛰면
         // 변경 없는 파일을 전체 재해시·재디코드하게 되어 대기보다 훨씬 비싸다. 잠금 보유자는
         // 읽기 준비를 기다리지 않으므로 교착이 없다.
+        let mut backfill = None;
         let commit = (!force).then(|| flight.commit.lock().unwrap_or_else(PoisonError::into_inner));
         if let Some(_commit) = commit
             && let Some(existing) = FilesRepo::new(self.db.conn()).find_by_path(path)?
@@ -158,15 +159,22 @@ impl IndexingWorker {
             // 일반 경로로 보내 peer 해시를 확정한다(같은 내용이면 쌍둥이 재사용으로 디코드하지 않는다).
             let restore_needs_peer_check = existing.deleted_at.is_some()
                 && FilesRepo::new(self.db.conn()).has_active_size_peer(size_bytes, path)?;
-            if !force
+            let unchanged = !force
                 && meta_match
                 && existing.quick_hash_version == Some(dupesift_fingerprint::QUICK_HASH_VERSION)
                 && existing.quick_hash == quick_hash
                 && has_fingerprint
-                && !learned_missing
                 && !restore_needs_peer_check
-                && (!review_needs_hash || existing.content_hash.is_some())
+                && (!review_needs_hash || existing.content_hash.is_some());
+            if unchanged
+                && learned_missing
+                && existing.deleted_at.is_none()
+                && quick_hash.is_some()
+                && content_hash.is_none_or(|hash| existing.content_hash == Some(hash))
             {
+                backfill = Some(existing.id);
+            }
+            if unchanged && !learned_missing {
                 let now = (self.now)();
                 if existing.deleted_at.is_some() {
                     let new_file = NewFile {
@@ -224,6 +232,7 @@ impl IndexingWorker {
             None
         };
         Ok(Some(PreparedIndex {
+            backfill,
             path: path.clone(),
             content_hash,
             quick_hash,

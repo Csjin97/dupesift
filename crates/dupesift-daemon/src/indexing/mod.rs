@@ -290,6 +290,7 @@ pub(crate) fn classify_reindex_failure(last_error: &str, attempts: i32) -> Reind
 }
 
 pub(crate) struct PreparedIndex {
+    backfill: Option<FileId>,
     pub(crate) path: NormalizedPath,
     /// 같은 크기 파일이 없으면 `None`이다(해시용 읽기를 하지 않는다).
     pub(crate) content_hash: Option<Blake3Hash>,
@@ -329,6 +330,7 @@ pub(crate) enum LearnedIndexOutcome {
 }
 
 pub(crate) struct AnalyzedIndex {
+    backfill: Option<FileId>,
     requirements: crate::AnalysisRequirements,
     path: NormalizedPath,
     meta: std::fs::Metadata,
@@ -548,6 +550,7 @@ impl IndexingWorker {
             return Err(Error::Cancelled);
         }
         let PreparedIndex {
+            backfill,
             path,
             content_hash,
             quick_hash,
@@ -602,6 +605,7 @@ impl IndexingWorker {
                 return Err(Error::Cancelled);
             }
             return Ok(Some(AnalyzedIndex {
+                backfill: None,
                 requirements: self.analysis_requirements,
                 path: path.clone(),
                 meta,
@@ -653,6 +657,11 @@ impl IndexingWorker {
                 .map(|()| None);
         }
 
+        let reusable = if let Some(id) = backfill.filter(|_| learned_enabled) {
+            self.reusable_base(id, path, size_bytes, mtime_ns, quick_hash, content_hash)?
+        } else {
+            None
+        };
         drop(commit);
         let base_gate_arc = Arc::clone(&self.base_decode_gate);
         let gate_wait_start = std::time::Instant::now();
@@ -673,6 +682,37 @@ impl IndexingWorker {
                 .path()
                 .and_then(|p| p.parent())
                 .filter(|dir| !dir.as_os_str().is_empty());
+            if let Some((file, need_audio)) = reusable
+                && let Some((learned, audio_fingerprint)) = decode::try_precise_backfill(
+                    &self.bins,
+                    fs_path,
+                    &file,
+                    &self.decode_conc,
+                    cancel,
+                    &self.learned_pool,
+                    self.cancel_source.as_ref(),
+                    audio_temp_parent.filter(|_| need_audio),
+                )?
+            {
+                drop(base_gate);
+                self.volume_read_gates
+                    .record_decode(&storage_key, elapsed_ms(decode_start), false);
+                ensure_file_unchanged(fs_path, &meta, cancel)?;
+                tracing::info!(target: "dupesift_profile", decode_ms = elapsed_ms(decode_start), "RGB-only precise backfill");
+                return Ok(Some(AnalyzedIndex {
+                    backfill: Some(file.id),
+                    requirements: self.analysis_requirements,
+                    path: path.clone(),
+                    meta,
+                    content_hash: file.content_hash,
+                    quick_hash,
+                    visual: None,
+                    captured_thumb: None,
+                    audio_fingerprint,
+                    learned: Some(learned),
+                    _flight: flight_guard,
+                }));
+            }
             probe_decode_fingerprint_with_learned(
                 &self.bins,
                 fs_path,
@@ -759,6 +799,7 @@ impl IndexingWorker {
 
         ensure_file_unchanged(fs_path, &meta, cancel)?;
         Ok(Some(AnalyzedIndex {
+            backfill: None,
             requirements: self.analysis_requirements,
             path: path.clone(),
             meta,
@@ -773,6 +814,55 @@ impl IndexingWorker {
             learned,
             _flight: flight_guard,
         }))
+    }
+
+    fn reusable_base(
+        &self,
+        id: FileId,
+        path: &NormalizedPath,
+        size: i64,
+        mtime: i64,
+        quick: Option<Blake3Hash>,
+        full: Option<Blake3Hash>,
+    ) -> Result<Option<(FileRecord, bool)>> {
+        let conn = self.db.conn();
+        let Some(file) = FilesRepo::new(conn).find_by_path(path)? else {
+            return Ok(None);
+        };
+        if file.id != id
+            || file.deleted_at.is_some()
+            || file.size_bytes != size
+            || file.mtime_ns != mtime
+            || file.quick_hash != quick
+            || full.is_some_and(|hash| file.content_hash != Some(hash))
+            || file.laplacian_variance.is_none()
+            || file.dct_energy.is_none()
+            || !AnalysisStateRepo::new(conn).has_current_evidence(id)?
+        {
+            return Ok(None);
+        }
+        let repo = FingerprintsRepo::new(conn);
+        let Some(fp) = repo.get(id)? else {
+            return Ok(None);
+        };
+        if fp.format_version != u32::from(FORMAT_VERSION)
+            || dupesift_fingerprint::format::decode_tier1(&fp.tier1_global).is_err()
+            || fp
+                .tier2_temporal
+                .as_deref()
+                .is_none_or(|blob| dupesift_fingerprint::format::decode_tier2(blob).is_err())
+            || (self.partial_clips_enabled
+                && repo.get_active_partial(id)?.as_deref().is_none_or(|blob| {
+                    dupesift_fingerprint::format::decode_tier2(blob).is_err()
+                        || dupesift_fingerprint::format::decode_motion(blob).is_err()
+                }))
+        {
+            return Ok(None);
+        }
+        let Some(signals) = FingerprintSignalsRepo::new(conn).get(id)? else {
+            return Ok(None);
+        };
+        Ok(Some((file, signals.audio_fingerprint.is_none())))
     }
 
     fn enqueue_partial_if_missing(&mut self, path: &NormalizedPath, file_id: FileId) -> Result<()> {

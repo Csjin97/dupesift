@@ -71,17 +71,30 @@ fn deterministic_manifest(dims: usize) -> ModelManifest {
 #[test]
 #[ignore = "manual profile of basic indexing followed by precise extraction"]
 fn profile_precise_after_basic() {
+    check_precise_after_basic("testsrc2=size=1280x720:rate=25:duration=12", 3);
+}
+
+#[test]
+fn precise_after_basic_preserves_current_fingerprints() {
+    if super::find_test_ffmpeg_binaries().is_none() {
+        assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
+        return;
+    }
+    check_precise_after_basic("testsrc2=size=320x192:rate=25:duration=6", 1);
+}
+
+fn check_precise_after_basic(filter: &str, rounds: usize) {
     let bins = super::find_test_ffmpeg_binaries().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let video = dir.path().join("transition.mp4");
-    generate_video(&bins, &video, "testsrc2=size=1280x720:rate=25:duration=12");
+    generate_video(&bins, &video, filter);
     let path = NormalizedPath::new(&video);
     let subscriber = tracing_subscriber::fmt()
         .with_env_filter("dupesift_profile=info")
         .with_ansi(false)
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
-    for _ in 0..3 {
+    for _ in 0..rounds {
         let ctrl = Arc::new(ThrottleControl::default());
         let manifest = deterministic_manifest(16);
         ctrl.set_precise_model_id(manifest.model_id.clone());
@@ -112,6 +125,15 @@ fn profile_precise_after_basic() {
                 .unwrap()
                 .id;
             let fp = FingerprintsRepo::new(conn).get(id).unwrap().unwrap();
+            if precise {
+                assert_eq!(fp.created_at, 123, "base fingerprint was rewritten");
+            } else {
+                conn.execute(
+                    "UPDATE fingerprints SET created_at = 123 WHERE file_id = ?1",
+                    [id.0],
+                )
+                .unwrap();
+            }
             let blobs = (fp.tier1_global, fp.tier2_temporal);
             if let Some(previous) = fingerprint.replace(blobs.clone()) {
                 assert_eq!(previous, blobs);

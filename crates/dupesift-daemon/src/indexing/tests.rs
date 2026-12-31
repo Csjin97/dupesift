@@ -5896,6 +5896,7 @@ fn persistence_returns_thumbnails_to_store_after_the_commit_lock() {
         .unwrap();
     let batch = vec![(
         AnalyzedIndex {
+            backfill: None,
             requirements: worker.analysis_requirements,
             meta: std::fs::metadata(&path).unwrap(),
             path: NormalizedPath::new(path),
@@ -5973,6 +5974,7 @@ fn persistence_batch_rolls_back_only_the_failed_file() {
             .unwrap();
         batch.push((
             AnalyzedIndex {
+                backfill: None,
                 requirements: worker.analysis_requirements,
                 meta: std::fs::metadata(&path).unwrap(),
                 path: NormalizedPath::new(path),
