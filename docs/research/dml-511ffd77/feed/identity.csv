@@ -1,0 +1,21 @@
+run,global,temporal,partial,learned_phash,scale,vector_files,different_bytes,max_code_delta,vector_ids
+feed-1-2-a,0,0,0,0,0,0,0,0,
+feed-1-2-b,0,0,0,0,0,0,0,0,
+feed-1-4-a,0,0,0,0,0,0,0,0,
+feed-1-4-b,0,0,0,0,0,0,0,0,
+feed-1-h-a,0,0,0,4,0,6,64169,11,orig03 orig04 orig08 orig09 orig13 orig14
+feed-1-h-b,0,0,0,4,0,6,64169,11,orig03 orig04 orig08 orig09 orig13 orig14
+feed-2-2-a,0,0,0,0,0,0,0,0,
+feed-2-2-b,0,0,0,0,0,0,0,0,
+feed-2-4-a,0,0,0,0,0,0,0,0,
+feed-2-4-b,0,0,0,0,0,0,0,0,
+feed-2-h-a,0,0,0,4,0,6,49735,5,orig03 orig04 orig08 orig09 orig13 orig14
+feed-2-h-b,0,0,0,4,0,6,49735,5,orig03 orig04 orig08 orig09 orig13 orig14
+stdfeed-1-2-a,0,0,0,0,0,0,0,0,
+stdfeed-1-2-b,0,0,0,0,0,1,1,1,edit12
+stdfeed-1-4-a,0,0,0,0,0,1,1,1,edit12
+stdfeed-1-4-b,0,0,0,0,0,0,0,0,
+stdfeed-2-2-a,0,0,0,0,0,0,0,0,
+stdfeed-2-2-b,0,0,0,0,0,0,0,0,
+stdfeed-2-4-a,0,0,0,0,0,0,0,0,
+stdfeed-2-4-b,0,0,0,0,0,0,0,0,
