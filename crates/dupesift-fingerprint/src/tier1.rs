@@ -744,28 +744,13 @@ pub fn laplacian_variance(f: &GrayFrame<'_>) -> f64 {
     laplacian_variance_from_sums(sum, squares, (w - 2) * (h - 2))
 }
 
-#[inline]
-fn load_u8x8_to_i16x8(slice: &[u8]) -> wide::i16x8 {
-    wide::i16x8::new([
-        i16::from(slice[0]),
-        i16::from(slice[1]),
-        i16::from(slice[2]),
-        i16::from(slice[3]),
-        i16::from(slice[4]),
-        i16::from(slice[5]),
-        i16::from(slice[6]),
-        i16::from(slice[7]),
-    ])
-}
-
 fn laplacian_variance_sums(pixels: &[u8], w: usize, h: usize) -> (i64, i64) {
-    use wide::i32x8;
+    use wide::{i16x8, i32x4, u8x16};
 
     let mut sum = 0_i64;
     let mut squares = 0_i64;
     let n = w - 2;
-    let simd_chunks = n / 8;
-    let simd_len = simd_chunks * 8;
+    let simd_len = n / 16 * 16;
 
     for y in 1..h - 1 {
         let prev = &pixels[(y - 1) * w + 1..y * w - 1];
@@ -779,34 +764,30 @@ fn laplacian_variance_sums(pixels: &[u8], w: usize, h: usize) -> (i64, i64) {
         // 누적 폭 및 오버플로 방지 근거:
         // 1. 화소 p in [0, 255]이므로 3x3 4방향 라플라시안 v = L + R + U + D - 4C의 범위는 [-1020, 1020].
         //    이는 i16 ([-32768, 32767])에 안전하게 들어가므로 i16x8로 오버플로 없이 연산된다.
-        // 2. v^2은 최대 1020^2 = 1,040,400이며 mul_widen으로 i32x8에 누적된다.
-        // 3. i32::MAX (2,147,483,647) / 1,040,400 = 2064.09회이므로, 512청크(4,096화소)마다
-        //    i64로 플러시하면 최대 레인 누적이 512 * 1,040,400 = 532,684,800 (< 0.25 * i32::MAX)이 되어
-        //    i32 오버플로가 일어날 수 없다.
+        // 2. 16화소마다 각 레인에 네 화소의 제곱을 더한다. 256청크마다 i64로 옮기므로
+        //    제곱합은 레인당 최대 256 * 4 * 1020² = 1,065,369,600이다.
         let mut chunk_count = 0usize;
-        let mut row_sum_vec = i32x8::new([0; 8]);
-        let mut row_sq_vec = i32x8::new([0; 8]);
+        let mut row_sum_vec = i32x4::ZERO;
+        let mut row_sq_vec = i32x4::ZERO;
 
-        for c in 0..simd_chunks {
-            let offset = c * 8;
-            let up = load_u8x8_to_i16x8(&prev[offset..]);
-            let down = load_u8x8_to_i16x8(&next[offset..]);
-            let left = load_u8x8_to_i16x8(&curr_left[offset..]);
-            let right = load_u8x8_to_i16x8(&curr_right[offset..]);
-            let center = load_u8x8_to_i16x8(&curr_center[offset..]);
-
-            let v = (up + down + left + right) - center * 4_i16;
-            row_sum_vec += i32x8::from_i16x8(v);
-            row_sq_vec += v.mul_widen(v);
+        let [up, down, left, right, center] =
+            [prev, next, curr_left, curr_right, curr_center].map(|row| row.as_chunks::<16>().0);
+        for c in 0..simd_len / 16 {
+            let [u, d, l, r, m] = [up[c], down[c], left[c], right[c], center[c]].map(u8x16::new);
+            for widen in [i16x8::from_u8x16_low, i16x8::from_u8x16_high] {
+                let v = (widen(u) + widen(d) + widen(l) + widen(r)) - widen(m) * 4_i16;
+                row_sum_vec += v.dot(i16x8::splat(1));
+                row_sq_vec += v.dot(v);
+            }
 
             chunk_count += 1;
-            if chunk_count == 512 {
+            if chunk_count == 256 {
                 for (&s, &sq) in row_sum_vec.to_array().iter().zip(&row_sq_vec.to_array()) {
                     sum += i64::from(s);
                     squares += i64::from(sq);
                 }
-                row_sum_vec = i32x8::new([0; 8]);
-                row_sq_vec = i32x8::new([0; 8]);
+                row_sum_vec = i32x4::ZERO;
+                row_sq_vec = i32x4::ZERO;
                 chunk_count = 0;
             }
         }
@@ -818,7 +799,7 @@ fn laplacian_variance_sums(pixels: &[u8], w: usize, h: usize) -> (i64, i64) {
             }
         }
 
-        // 8개 미만으로 남은 자투리 화소는 기존 스칼라 연산으로 정확히 누적한다.
+        // 16개 미만으로 남은 자투리 화소는 기존 스칼라 연산으로 정확히 누적한다.
         for i in simd_len..n {
             let v = i64::from(curr_left[i])
                 + i64::from(curr_right[i])
@@ -1569,6 +1550,17 @@ mod tests {
         }
         let var = laplacian_variance_from_sums(sum, squares, (w - 2) * (h - 2));
         (sum, squares, var)
+    }
+
+    #[test]
+    fn laplacian_accumulator_boundaries_match_scalar_extremes() {
+        for w in [4097, 4098, 4099, 8194, 8201] {
+            let pixels: Vec<u8> = (0..w * 5)
+                .map(|k| if (k / w + k % w) % 2 == 0 { 255 } else { 0 })
+                .collect();
+            let (sum, squares, _) = laplacian_variance_complete_scalar(&pixels, w, 5);
+            assert_eq!(laplacian_variance_sums(&pixels, w, 5), (sum, squares));
+        }
     }
 
     #[test]
