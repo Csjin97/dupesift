@@ -1767,6 +1767,13 @@ mod tests {
             make_test_video(&bins, &path, with_audio, false);
 
             let conc = dupesift_parser::fallback::DecodeConcurrency::serial();
+            let (_, video_only) = dupesift_parser::decode::probe_for_decode_with_audio_hint(
+                &bins,
+                &path,
+                Cancel::default(),
+            )
+            .unwrap();
+            assert_eq!(video_only, !with_audio);
             let (_, std_frames, std_art, _) =
                 crate::indexing::decode::probe_decode_fingerprint_streaming_full(
                     &bins,
@@ -1872,6 +1879,20 @@ mod tests {
                 let aud_blob = out
                     .audio_fingerprint
                     .expect("audio blob must be present (either valid or unavailable marker)");
+                let indexed = crate::indexing::decode::probe_decode_fingerprint_with_learned(
+                    &bins,
+                    &path,
+                    crate::DEFAULT_FALLBACK_DECODE_BUDGET,
+                    &conc,
+                    Cancel::default(),
+                    true,
+                    &pool,
+                    None,
+                    Some(dir.path()),
+                )
+                .unwrap();
+                assert_eq!(indexed.audio_fingerprint.as_ref(), Some(&aud_blob));
+                assert_eq!(indexed.artifacts.tier1_blob, split_art.tier1_blob);
                 let decoded = AudioSidecar::decode(&aud_blob).expect("valid AUD3 blob");
                 if with_audio {
                     assert!(

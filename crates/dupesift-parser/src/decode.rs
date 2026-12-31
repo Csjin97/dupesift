@@ -56,13 +56,22 @@ pub fn probe_for_decode(
     path: &Path,
     cancel: Cancel<'_>,
 ) -> Result<VideoMetadata> {
-    let native = match crate::probe::probe_cancellable(path, cancel) {
-        Ok(metadata) => {
+    probe_for_decode_with_audio_hint(bins, path, cancel).map(|(metadata, _)| metadata)
+}
+
+/// True indicates a single video track in a complete MP4 header. False is unknown.
+pub fn probe_for_decode_with_audio_hint(
+    bins: &FfmpegBinaries,
+    path: &Path,
+    cancel: Cancel<'_>,
+) -> Result<(VideoMetadata, bool)> {
+    let native = match crate::probe::probe_cancellable_with_audio_hint(path, cancel) {
+        Ok((metadata, video_only)) => {
             if !metadata.resolution.is_empty()
                 && within_dimension_cap(&metadata)
                 && usable_duration_ms(&metadata).is_some()
             {
-                return Ok(metadata);
+                return Ok((metadata, video_only));
             }
             // A header size past the cap is not trusted: frame buffers are sized from it, so ask
             // ffprobe (which applies the same cap) instead.
@@ -76,6 +85,7 @@ pub fn probe_for_decode(
         native,
         fallback::probe_fallback_cancellable(bins, path, cancel),
     )
+    .map(|metadata| (metadata, false))
 }
 
 fn merge_fallback_probe(

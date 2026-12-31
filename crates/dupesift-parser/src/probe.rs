@@ -65,13 +65,21 @@ pub fn probe<P: AsRef<Path>>(path: P) -> Result<VideoMetadata> {
 }
 
 pub fn probe_cancellable<P: AsRef<Path>>(path: P, cancel: Cancel<'_>) -> Result<VideoMetadata> {
-    let path = path.as_ref();
+    probe_cancellable_with_audio_hint(path.as_ref(), cancel).map(|(metadata, _)| metadata)
+}
+
+pub(crate) fn probe_cancellable_with_audio_hint(
+    path: &Path,
+    cancel: Cancel<'_>,
+) -> Result<(VideoMetadata, bool)> {
     let kind = container_kind_from_path(path);
     match kind {
         ContainerKind::Mp4 | ContainerKind::Mov | ContainerKind::ThreeGp => {
-            crate::mp4::probe_mp4_cancellable(path, kind, cancel)
+            crate::mp4::probe_mp4_with_audio_hint(path, kind, cancel)
         }
-        ContainerKind::Mkv | ContainerKind::WebM => crate::mkv::probe_mkv(path, kind),
+        ContainerKind::Mkv | ContainerKind::WebM => {
+            crate::mkv::probe_mkv(path, kind).map(|metadata| (metadata, false))
+        }
         ContainerKind::UnsupportedFastPath(ext) => Err(Error::Unsupported(format!(
             "no fast-path parser for extension `{ext}`"
         ))),
