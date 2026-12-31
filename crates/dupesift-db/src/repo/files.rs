@@ -596,6 +596,7 @@ impl<'a> FilesRepo<'a> {
         hash: &Blake3Hash,
         exclude: &NormalizedPath,
         format_version: u32,
+        required_model: Option<&str>,
     ) -> Result<Option<FileRecord>> {
         let blob: &[u8] = hash.as_bytes();
         self.conn
@@ -608,11 +609,13 @@ impl<'a> FilesRepo<'a> {
                  WHERE content_hash = ?1 AND path_key <> ?2 \
                    AND EXISTS (SELECT 1 FROM fingerprints \
                      WHERE fingerprints.file_id = files.id AND format_version = ?3) \
+                   AND (?4 IS NULL OR EXISTS (SELECT 1 FROM learned_embeddings e \
+                     WHERE e.file_id = files.id AND e.model_id = ?4 AND e.status = 'DONE')) \
                  ORDER BY id ASC LIMIT 1",
             )
             .map_err(map_err)?
             .query_row(
-                params![blob, exclude.compare_key(), i64::from(format_version)],
+                params![blob, exclude.compare_key(), i64::from(format_version), required_model],
                 row_to_record,
             )
             .optional()

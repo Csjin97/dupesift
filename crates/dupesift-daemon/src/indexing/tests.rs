@@ -1479,7 +1479,7 @@ fn twin_copy_stamps_marker_atomically_with_fingerprint_copy() {
             &twin_fp,
             (55_000, 222),
             (hash, None),
-            false,
+            None,
         )
         .expect("index_as_twin_copy succeeds");
 
