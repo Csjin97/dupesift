@@ -772,10 +772,18 @@ fn laplacian_variance_sums(pixels: &[u8], w: usize, h: usize) -> (i64, i64) {
 
         let [up, down, left, right, center] =
             [prev, next, curr_left, curr_right, curr_center].map(|row| row.as_chunks::<16>().0);
-        for c in 0..simd_len / 16 {
-            let [u, d, l, r, m] = [up[c], down[c], left[c], right[c], center[c]].map(u8x16::new);
+        for block in 0..simd_len / 16 {
+            let [above, below, west, east, middle] = [
+                up[block],
+                down[block],
+                left[block],
+                right[block],
+                center[block],
+            ]
+            .map(u8x16::new);
             for widen in [i16x8::from_u8x16_low, i16x8::from_u8x16_high] {
-                let v = (widen(u) + widen(d) + widen(l) + widen(r)) - widen(m) * 4_i16;
+                let v = (widen(above) + widen(below) + widen(west) + widen(east))
+                    - widen(middle) * 4_i16;
                 row_sum_vec += v.dot(i16x8::splat(1));
                 row_sq_vec += v.dot(v);
             }
