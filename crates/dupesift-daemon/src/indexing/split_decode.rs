@@ -1758,12 +1758,11 @@ mod tests {
             return;
         };
         let dir = tempfile::tempdir().unwrap();
-        for with_audio in [false, true] {
-            let path = dir.path().join(if with_audio {
-                "with_audio.mp4"
-            } else {
-                "video_only.mp4"
-            });
+        for (ext, with_audio) in ["mp4", "m4v", "mov", "3gp", "mkv", "avi"]
+            .into_iter()
+            .flat_map(|ext| [(ext, false), (ext, true)])
+        {
+            let path = dir.path().join(format!("audio-{with_audio}.{ext}"));
             make_test_video(&bins, &path, with_audio, false);
 
             let conc = dupesift_parser::fallback::DecodeConcurrency::serial();
@@ -1773,7 +1772,7 @@ mod tests {
                 Cancel::default(),
             )
             .unwrap();
-            assert_eq!(video_only, !with_audio);
+            assert_eq!(video_only, !with_audio, "{ext}");
             let (_, std_frames, std_art, _) =
                 crate::indexing::decode::probe_decode_fingerprint_streaming_full(
                     &bins,

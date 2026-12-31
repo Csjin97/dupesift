@@ -59,7 +59,7 @@ pub fn probe_for_decode(
     probe_for_decode_with_audio_hint(bins, path, cancel).map(|(metadata, _)| metadata)
 }
 
-/// True indicates a single video track in a complete MP4 header. False is unknown.
+/// True indicates a single video track in a supported container. False is unknown.
 pub fn probe_for_decode_with_audio_hint(
     bins: &FfmpegBinaries,
     path: &Path,
@@ -81,11 +81,10 @@ pub fn probe_for_decode_with_audio_hint(
         Err(err) => return Err(err),
     };
 
-    merge_fallback_probe(
-        native,
-        fallback::probe_fallback_cancellable(bins, path, cancel),
-    )
-    .map(|metadata| (metadata, false))
+    let probed = fallback::probe_fallback_with_audio_hint(bins, path, cancel);
+    let video_only = matches!(&probed, Ok((_, true)));
+    merge_fallback_probe(native, probed.map(|(metadata, _)| metadata))
+        .map(|metadata| (metadata, video_only))
 }
 
 fn merge_fallback_probe(

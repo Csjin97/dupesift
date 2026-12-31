@@ -78,7 +78,7 @@ pub(crate) fn probe_cancellable_with_audio_hint(
             crate::mp4::probe_mp4_with_audio_hint(path, kind, cancel)
         }
         ContainerKind::Mkv | ContainerKind::WebM => {
-            crate::mkv::probe_mkv(path, kind).map(|metadata| (metadata, false))
+            crate::mkv::probe_mkv_with_audio_hint(path, kind)
         }
         ContainerKind::UnsupportedFastPath(ext) => Err(Error::Unsupported(format!(
             "no fast-path parser for extension `{ext}`"

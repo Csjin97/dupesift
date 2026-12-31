@@ -293,7 +293,6 @@ pub(crate) fn probe_mp4_with_audio_hint(
     let fps_x1000 = compute_fps_x1000(duration_ms, frame_count);
     let bitrate_bps = compute_bitrate_bps(duration_ms, file_size_bytes);
 
-    let video_only = single_track && matches!(container, ContainerKind::Mp4);
     let metadata = VideoMetadata {
         container,
         codec,
@@ -305,7 +304,7 @@ pub(crate) fn probe_mp4_with_audio_hint(
         encoder_tags: color.then(|| "colr:explicit".to_owned()),
         display_rotation_degrees: None,
     };
-    Ok((metadata, video_only))
+    Ok((metadata, single_track))
 }
 
 fn display_matrix_is_identity(matrix: mp4parse::Matrix) -> bool {

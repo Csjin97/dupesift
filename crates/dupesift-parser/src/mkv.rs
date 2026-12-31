@@ -10,6 +10,13 @@ use dupesift_core::{Error, Result};
 use crate::probe::{ContainerKind, VideoMetadata, fps_to_x1000, no_video_track};
 
 pub fn probe_mkv(path: &Path, container: ContainerKind) -> Result<VideoMetadata> {
+    probe_mkv_with_audio_hint(path, container).map(|(metadata, _)| metadata)
+}
+
+pub(crate) fn probe_mkv_with_audio_hint(
+    path: &Path,
+    container: ContainerKind,
+) -> Result<(VideoMetadata, bool)> {
     let file = File::open(path)?;
     let file_size_bytes = file.metadata()?.len();
     let reader = BufReader::with_capacity(crate::bounded::READ_BUF_CAPACITY, file);
@@ -21,7 +28,7 @@ fn probe_mkv_reader<R: Read + Seek>(
     mut reader: R,
     container: ContainerKind,
     file_size_bytes: u64,
-) -> Result<VideoMetadata> {
+) -> Result<(VideoMetadata, bool)> {
     let mkv = matroska_demuxer::MatroskaFile::open(&mut reader)
         .map_err(|e| Error::Parse(format!("matroska: {e}")))?;
 
@@ -46,6 +53,7 @@ fn probe_mkv_reader<R: Read + Seek>(
         fps_to_x1000(1_000_000_000.0 / ns)
     });
     let bitrate_bps = compute_bitrate_bps(duration_ms, file_size_bytes);
+    let video_only = mkv.tracks().len() == 1;
     drop(mkv);
     if has_projection_roll(&mut reader, file_size_bytes, track_index)? {
         return Err(Error::Unsupported(
@@ -53,7 +61,7 @@ fn probe_mkv_reader<R: Read + Seek>(
         ));
     }
 
-    Ok(VideoMetadata {
+    let metadata = VideoMetadata {
         container,
         codec,
         resolution,
@@ -63,7 +71,8 @@ fn probe_mkv_reader<R: Read + Seek>(
         bitrate_bps,
         encoder_tags: None,
         display_rotation_degrees: None,
-    })
+    };
+    Ok((metadata, video_only))
 }
 
 // matroska-demuxer does not expose ProjectionPoseRoll. Visit only the first
