@@ -584,7 +584,7 @@ fn twin_reindex_refreshes_evidence() {
         .unwrap();
     let path = NormalizedPath::new("/synthetic/copy.mp4");
     for identity in [(10, 1), (20, 2)] {
-        w.index_as_twin_copy(&path, &twin, &fp, identity, (hash, None), false)
+        w.index_as_twin_copy(&path, &twin, &fp, identity, (hash, None), None)
             .unwrap();
         let copy = FilesRepo::new(w.db.conn())
             .find_by_path(&path)

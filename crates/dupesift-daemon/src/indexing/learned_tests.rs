@@ -69,7 +69,65 @@ fn deterministic_manifest(dims: usize) -> ModelManifest {
 }
 
 #[test]
-fn exact_copy_is_decoded_again_when_the_twin_analysis_did_not_finish() {
+#[ignore = "manual profile of basic indexing followed by precise extraction"]
+fn profile_precise_after_basic() {
+    let bins = super::find_test_ffmpeg_binaries().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("transition.mp4");
+    generate_video(&bins, &video, "testsrc2=size=1280x720:rate=25:duration=12");
+    let path = NormalizedPath::new(&video);
+    let subscriber = tracing_subscriber::fmt()
+        .with_env_filter("dupesift_profile=info")
+        .with_ansi(false)
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    for _ in 0..3 {
+        let ctrl = Arc::new(ThrottleControl::default());
+        let manifest = deterministic_manifest(16);
+        ctrl.set_precise_model_id(manifest.model_id.clone());
+        ctrl.set_precise_scan(false);
+        let pool = Arc::new(LearnedInferencePool::with_test_backend(
+            manifest,
+            FrameQueueLimits::default(),
+            Arc::new(|_, n| Ok(vec![0.5; n * 16])),
+        ));
+        let db_dir = tempfile::tempdir().unwrap();
+        let mut handler = IndexingHandler::new(
+            dupesift_db::open_file(&db_dir.path().join("transition.db")).unwrap(),
+            bins.clone(),
+            || 200,
+        )
+        .with_learned_pool(pool);
+        handler.link_cancel_source(Arc::clone(&ctrl));
+        let mut fingerprint = None;
+        for precise in [false, true] {
+            ctrl.set_precise_scan(precise);
+            let task = enqueue_upsert(&handler.worker.db, &path);
+            handler.handle(&task).unwrap();
+            let conn = handler.worker.db.conn();
+            TaskQueueRepo::new(conn).mark_done(task.id, 200).unwrap();
+            let id = FilesRepo::new(conn)
+                .find_by_path(&path)
+                .unwrap()
+                .unwrap()
+                .id;
+            let fp = FingerprintsRepo::new(conn).get(id).unwrap().unwrap();
+            let blobs = (fp.tier1_global, fp.tier2_temporal);
+            if let Some(previous) = fingerprint.replace(blobs.clone()) {
+                assert_eq!(previous, blobs);
+            }
+            assert_eq!(
+                LearnedEmbeddingsRepo::new(conn)
+                    .has_done(id, &ctrl.precise_model_id())
+                    .unwrap(),
+                precise
+            );
+        }
+    }
+}
+
+#[test]
+fn exact_copy_uses_a_complete_twin_only() {
     let Some(bins) = super::find_test_ffmpeg_binaries() else {
         assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
         return;
@@ -120,13 +178,56 @@ fn exact_copy_is_decoded_again_when_the_twin_analysis_did_not_finish() {
             [a.id.0],
         )
         .unwrap();
+    let partial = dupesift_fingerprint::tier1::Tier1Fingerprint {
+        duration_ms: 1000,
+        codec: dupesift_core::types::Codec::H264,
+        gop: dupesift_fingerprint::tier1::GopSignature::from_durations(&[]),
+        global_phash: 0,
+    };
+    handler
+        .worker
+        .db
+        .conn()
+        .execute(
+            "UPDATE fingerprints SET tier1_global = ?1 WHERE file_id = ?2",
+            (
+                dupesift_fingerprint::format::encode_tier1_with_crops(&partial, None).unwrap(),
+                a.id.0,
+            ),
+        )
+        .unwrap();
+    let fingerprint = |db: &dupesift_db::Database, path: &NormalizedPath| {
+        let id = FilesRepo::new(db.conn())
+            .find_by_path(path)
+            .unwrap()
+            .unwrap()
+            .id;
+        FingerprintsRepo::new(db.conn())
+            .get(id)
+            .unwrap()
+            .unwrap()
+            .tier1_global
+    };
+    let expected = fingerprint(&handler.worker.db, &paths[1]);
+    assert_ne!(expected, fingerprint(&handler.worker.db, &paths[0]));
     let before = infer_calls.load(Ordering::Relaxed);
     let task = enqueue_upsert(&handler.worker.db, &paths[2]);
     handler.handle(&task).unwrap();
-    assert!(
-        infer_calls.load(Ordering::Relaxed) > before,
-        "C must not take A's fingerprint with B's embedding; it is decoded itself"
-    );
+    assert_eq!(infer_calls.load(Ordering::Relaxed), before);
+    assert_eq!(fingerprint(&handler.worker.db, &paths[2]), expected);
+
+    // Without any complete donor, a fresh decode is still required.
+    handler
+        .worker
+        .db
+        .conn()
+        .execute("DELETE FROM learned_embeddings", [])
+        .unwrap();
+    let fourth = dir.path().join("d_copy.mp4");
+    std::fs::copy(&videos[0], &fourth).unwrap();
+    let task = enqueue_upsert(&handler.worker.db, &NormalizedPath::new(&fourth));
+    handler.handle(&task).unwrap();
+    assert!(infer_calls.load(Ordering::Relaxed) > before);
 }
 
 #[test]

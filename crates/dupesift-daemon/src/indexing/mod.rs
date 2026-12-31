@@ -618,42 +618,39 @@ impl IndexingWorker {
             .cancel_source
             .as_ref()
             .is_some_and(|ctrl| ctrl.precise_scan_enabled() && !ctrl.is_precise_paused());
+        // Select a complete donor before LIMIT 1. A failed lower-id twin may
+        // have only a partial fingerprint and must not hide a completed copy.
+        let twin_model = self
+            .cancel_source
+            .as_ref()
+            .filter(|_| learned_enabled && content_hash.is_some() && !force)
+            .map(|ctrl| ctrl.precise_model_id());
         if !force
             && let Some(hash) = content_hash
             && let Some(twin) = FilesRepo::new(self.db.conn()).find_twin_by_hash(
                 &hash,
                 path,
                 u32::from(FORMAT_VERSION),
+                twin_model
+                    .as_deref()
+                    .filter(|_| !self.learned_pool.is_unavailable()),
             )?
             && let Some(twin_fp) = FingerprintsRepo::new(self.db.conn()).get(twin.id)?
         {
-            let twin_can_reuse_learned =
-                !learned_enabled || self.learned_pool.is_unavailable() || {
-                    let model_id = self.cancel_source.as_ref().map_or_else(
-                        || crate::precise::model::MODEL_ID.to_owned(),
-                        |c| c.precise_model_id(),
-                    );
-                    // The twin's fingerprint is copied with the embedding, so both must come from a
-                    // file whose own analysis finished: a twin without a DONE row may hold a
-                    // fingerprint from a decode that failed partway.
-                    LearnedEmbeddingsRepo::new(self.db.conn()).has_done(twin.id, &model_id)?
-                };
-            if twin_can_reuse_learned {
-                ensure_file_unchanged(fs_path, &meta, cancel)?;
-                if !TaskQueueRepo::new(self.db.conn()).exists(task_id)? {
-                    return Err(Error::Cancelled);
-                }
-                return self
-                    .index_as_twin_copy(
-                        path,
-                        &twin,
-                        &twin_fp,
-                        (size_bytes, mtime_ns),
-                        (hash, quick_hash),
-                        learned_enabled,
-                    )
-                    .map(|()| None);
+            ensure_file_unchanged(fs_path, &meta, cancel)?;
+            if !TaskQueueRepo::new(self.db.conn()).exists(task_id)? {
+                return Err(Error::Cancelled);
             }
+            return self
+                .index_as_twin_copy(
+                    path,
+                    &twin,
+                    &twin_fp,
+                    (size_bytes, mtime_ns),
+                    (hash, quick_hash),
+                    twin_model.as_deref(),
+                )
+                .map(|()| None);
         }
 
         drop(commit);
@@ -1162,7 +1159,7 @@ impl IndexingWorker {
         twin_fp: &Fingerprint,
         (size_bytes, mtime_ns): (i64, i64),
         (content_hash, quick_hash): (Blake3Hash, Option<Blake3Hash>),
-        learned_enabled: bool,
+        twin_model: Option<&str>,
     ) -> Result<()> {
         let now = (self.now)();
         let mut new_file = NewFile {
@@ -1190,16 +1187,8 @@ impl IndexingWorker {
         let tier2_blob = twin_fp.tier2_temporal.clone();
         let format_version = twin_fp.format_version;
         let twin_signals = FingerprintSignalsRepo::new(self.db.conn()).get(twin.id)?;
-        let twin_embedding = if learned_enabled {
-            let model_id = self.cancel_source.as_ref().map_or_else(
-                || crate::precise::model::MODEL_ID.to_owned(),
-                |c| c.precise_model_id(),
-            );
-            let emb_repo = LearnedEmbeddingsRepo::new(self.db.conn());
-            match emb_repo.get(twin.id, &model_id)? {
-                Some(row) => Some(row),
-                None => emb_repo.find_done_by_content(&model_id, content_hash.as_bytes())?,
-            }
+        let twin_embedding = if let Some(model_id) = twin_model {
+            LearnedEmbeddingsRepo::new(self.db.conn()).get(twin.id, model_id)?
         } else {
             None
         };
