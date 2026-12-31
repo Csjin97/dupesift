@@ -65,7 +65,7 @@ pub const LEARNED_BRIDGED_MIN_BASE_DENSE_MS: u64 = 10_000;
 /// required when an alignment relies on gaps beyond `partial_clip_params().max_missed_scenes()`.
 pub const LEARNED_BRIDGED_MIN_DENSITY_X1000: u32 = 120;
 /// Version of the verification rule; part of the learned relation version.
-pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer3/insert2/short-motion4/run-motion1";
+pub const VERIFY_LAYOUT: &str = "align-partial-v1/theta0.70/miss20-d10-120/diff0.40-v3-e200/static2-800/blank0/recurrence1/speed1/sync1/order2/bidir1/peer3/insert2/short-motion5/run-motion1";
 
 /// Votes a bucket needs before it is verified: an offset with fewer matching sample pairs cannot
 /// reach the three matched samples the partial parameters require.
@@ -499,6 +499,9 @@ fn competing_offsets(a: &LearnedSequence, b: &LearnedSequence) -> bool {
     false
 }
 
+const SHORT_MOTION_LIMIT: usize = 45;
+const EXTENDED_MOTION_LIMIT: usize = 2 * SHORT_MOTION_LIMIT;
+
 // A frame anchor can identify a low-motion copy even when its changes disagree.
 // Otherwise count visual votes and distinct source samples supporting them.
 fn unanchored_votes(source: &LearnedSequence, clip: &LearnedSequence) -> Option<(usize, usize)> {
@@ -515,6 +518,10 @@ fn unanchored_votes(source: &LearnedSequence, clip: &LearnedSequence) -> Option<
                     return None;
                 }
                 votes += 1;
+            } else if source.len() > SHORT_MOTION_LIMIT {
+                // Longer clips must be ambiguous at every sample pairing.
+                // Stop on the first counterexample, including blank frames.
+                return None;
             }
         }
         covered += usize::from(votes > before);
@@ -525,15 +532,15 @@ fn unanchored_votes(source: &LearnedSequence, clip: &LearnedSequence) -> Option<
 // Short talking-head excerpts may have continuously changing hashes but
 // unrelated motion. Look for three changes agreeing at one time shift.
 fn unrelated_short_motion(a: &LearnedSequence, b: &LearnedSequence, matched: usize) -> bool {
-    if !(4..=45).contains(&a.len())
-        || !(4..=45).contains(&b.len())
+    if !(4..=EXTENDED_MOTION_LIMIT).contains(&a.len())
+        || !(4..=EXTENDED_MOTION_LIMIT).contains(&b.len())
         || !a.has_phashes()
         || !b.has_phashes()
         || a.sample_phashes() == b.sample_phashes()
     {
         return false;
     }
-    let required = if a.len() != b.len() {
+    let required = if a.len() != b.len() || a.len() > SHORT_MOTION_LIMIT {
         // A real excerpt can repeat within a small part of the source.
         // Require ambiguity across most of the source as well as enough
         // visual votes to seed alignment at the average shift.
@@ -564,7 +571,7 @@ fn unrelated_short_motion(a: &LearnedSequence, b: &LearnedSequence, matched: usi
         MIN_BUCKET_VOTES
     };
     let (x, y) = (a.differences(), b.differences());
-    let mut votes = [0u8; 90];
+    let mut votes = [0u8; 2 * EXTENDED_MOTION_LIMIT];
     for i in 0..x.len() {
         for j in 0..y.len() {
             if x.cosine(i, &y, j) >= 0.30 {
@@ -1682,6 +1689,42 @@ mod tests {
         }
         assert!(decide_pair(FileId(1), &a, FileId(2), &copy, Some(0), false, None).accepted());
         assert!(decide_pair(FileId(1), &a, FileId(2), &b, Some(0), true, None).accepted());
+    }
+
+    #[test]
+    fn longer_ambiguous_pairs_need_motion_but_keep_copies_and_localized_matches() {
+        let (left, right) = static_pair(30);
+        let rows = |v: &[Vec<f32>], n| v.iter().cycle().take(n).cloned().collect::<Vec<_>>();
+        let hashes: Vec<_> = (1..=91u64)
+            .map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            .collect();
+        let other: Vec<_> = hashes.iter().map(|h| !h).collect();
+        let clip = seq(&left[..12], Some(hashes[..12].to_vec()));
+        for n in [46, 90] {
+            let unrelated = seq(&rows(&right, n), Some(other[..n].to_vec()));
+            let full = seq(&rows(&left, n), Some(hashes[..n].to_vec()));
+            for (a, b) in [
+                (&clip, &unrelated),
+                (&unrelated, &clip),
+                (&full, &unrelated),
+            ] {
+                let result = decide_pair(FileId(1), a, FileId(2), b, None, false, None);
+                assert_eq!(result.failure, Some(VerifyFailure::ShortMotion));
+                assert!(decide_pair(FileId(1), a, FileId(2), b, None, true, None).accepted());
+            }
+            let moving_copy = seq(&rows(&left, n), Some(other[..n].to_vec()));
+            let anchored = seq(&rows(&right, n), Some(hashes[..n].to_vec()));
+            let mut local = unit_rows(70, n);
+            local[5..17].clone_from_slice(&right[..12]);
+            let localized = seq(&local, Some(other[..n].to_vec()));
+            for source in [&moving_copy, &anchored, &localized] {
+                assert!(
+                    decide_pair(FileId(1), &clip, FileId(2), source, None, false, None).accepted()
+                );
+            }
+        }
+        let longer = seq(&rows(&right, 91), Some(other));
+        assert!(!unrelated_short_motion(&clip, &longer, 12));
     }
 
     #[test]
