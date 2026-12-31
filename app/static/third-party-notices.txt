@@ -1,7 +1,7 @@
 dupesift — 제3자 라이선스 고지 (THIRD-PARTY NOTICES)
 ============================================================================
 
-Source-Lock-SHA256: Cargo.lock=7f49a2f27a3bb308efd8436ccc98a6cbbc97720d7f50638a317f1ea0b872a348
+Source-Lock-SHA256: Cargo.lock=962f8cb6266a4c24688afae96f75f144e8042332592611b236f8db1a0f114a0f
 Source-Lock-SHA256: app/package-lock.json(production)=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 Source-Manifest-SHA256: vendor/ffmpeg/MANIFEST.toml=d0b9f5b55fc2fdcd087ba13219d1e727c0f96c2affed09145f2ec071f1f47954
 Source-Manifest-SHA256: vendor/models/MANIFEST.toml=07695569aaf56e8e3e7ebbc02c287007b883ad198b8b7df9d47d63f37ade5291
@@ -106,7 +106,7 @@ ONNX Runtime (onnxruntime 공유 라이브러리) — MIT. Copyright (c) Microso
   [crate] kqueue 1.1.1 — MIT
   [crate] kqueue-sys 1.1.2 — MIT
   [crate] lazy_static 1.5.0 — MIT OR Apache-2.0
-  [crate] libc 0.2.191 — MIT OR Apache-2.0
+  [crate] libc 0.2.192 — MIT OR Apache-2.0
   [crate] libloading 0.9.1 — ISC
   [crate] libsqlite3-sys 0.41.0 — MIT
   [crate] linux-raw-sys 0.12.1 — Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
@@ -118,7 +118,7 @@ ONNX Runtime (onnxruntime 공유 라이브러리) — MIT. Copyright (c) Microso
   [crate] memchr 2.8.1 — Unlicense OR MIT
   [crate] mime 0.3.17 — MIT OR Apache-2.0
   [crate] mime_guess 2.0.5 — MIT
-  [crate] mio 1.2.1 — MIT
+  [crate] mio 1.2.6 — MIT
   [crate] moxcms 0.8.1 — BSD-3-Clause OR Apache-2.0
   [crate] mp4parse 0.17.0 — MPL-2.0
   [crate] ndarray 0.17.2 — MIT OR Apache-2.0
@@ -178,10 +178,10 @@ ONNX Runtime (onnxruntime 공유 라이브러리) — MIT. Copyright (c) Microso
   [crate] syn 3.0.10 — MIT OR Apache-2.0
   [crate] sync_wrapper 1.0.2 — Apache-2.0
   [crate] tempfile 3.27.0 — MIT OR Apache-2.0
-  [crate] thiserror 2.0.21 — MIT OR Apache-2.0
-  [crate] thiserror-impl 2.0.21 — MIT OR Apache-2.0
+  [crate] thiserror 2.0.27 — MIT OR Apache-2.0
+  [crate] thiserror-impl 2.0.27 — MIT OR Apache-2.0
   [crate] thread_local 1.1.9 — MIT OR Apache-2.0
-  [crate] tokio 1.54.2 — MIT
+  [crate] tokio 1.55.1 — MIT
   [crate] tokio-macros 2.7.0 — MIT
   [crate] tower 0.5.3 — MIT
   [crate] tower-layer 0.3.3 — MIT
@@ -505,8 +505,8 @@ limitations under the License.
 #   [crate] serde_path_to_error 0.1.20
 #   [crate] syn 2.0.117
 #   [crate] syn 3.0.10
-#   [crate] thiserror 2.0.21
-#   [crate] thiserror-impl 2.0.21
+#   [crate] thiserror 2.0.27
+#   [crate] thiserror-impl 2.0.27
 #   [crate] unicode-ident 1.0.24
 #   [crate] wasi 0.11.1+wasi-snapshot-preview1
 #   [crate] zmij 1.0.21
@@ -539,7 +539,7 @@ DEALINGS IN THE SOFTWARE.
 # 다음 17개 구성요소에 적용 (Apache-2.0):
 #   [crate] constant_time_eq 0.6.2
 #   [crate] itoa 1.0.18
-#   [crate] libc 0.2.191
+#   [crate] libc 0.2.192
 #   [crate] proc-macro2 1.0.106
 #   [crate] quote 1.0.45
 #   [crate] ryu 1.0.23
@@ -551,8 +551,8 @@ DEALINGS IN THE SOFTWARE.
 #   [crate] serde_urlencoded 0.7.1
 #   [crate] syn 2.0.117
 #   [crate] syn 3.0.10
-#   [crate] thiserror 2.0.21
-#   [crate] thiserror-impl 2.0.21
+#   [crate] thiserror 2.0.27
+#   [crate] thiserror-impl 2.0.27
 #   [crate] unicode-ident 1.0.24
 ############################################################################
 Apache License
@@ -6510,7 +6510,7 @@ DEALINGS IN THE SOFTWARE.
 
 ############################################################################
 # 다음 1개 구성요소에 적용 (MIT):
-#   [crate] libc 0.2.191
+#   [crate] libc 0.2.192
 ############################################################################
 Copyright (c) The Rust Project Developers
 
@@ -6702,7 +6702,7 @@ SOFTWARE.
 
 ############################################################################
 # 다음 1개 구성요소에 적용 (MIT):
-#   [crate] mio 1.2.1
+#   [crate] mio 1.2.6
 ############################################################################
 Copyright (c) 2014 Carl Lerche and other MIO contributors
 
@@ -7208,7 +7208,7 @@ DEALINGS IN THE SOFTWARE.
 
 ############################################################################
 # 다음 1개 구성요소에 적용 (MIT):
-#   [crate] tokio 1.54.2
+#   [crate] tokio 1.55.1
 ############################################################################
 MIT License
 
