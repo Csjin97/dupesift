@@ -344,6 +344,10 @@ fn validate_io_contract(
 }
 
 pub struct ModelSession {
+    #[expect(
+        clippy::box_collection,
+        reason = "keep the opt-in cache out of every session slot and its enclosing worker enum"
+    )]
     bindings: Option<Box<std::collections::HashMap<usize, ort::session::IoBinding>>>,
     session: Session,
     pub provider: Provider,
@@ -559,7 +563,7 @@ impl ModelSession {
         output_dims: usize,
     ) -> Result<Vec<f32>> {
         let output = outputs.get(output_name).ok_or_else(|| {
-            Error::Unsupported(format!("precise model output '{}' not found", output_name))
+            Error::Unsupported(format!("precise model output '{output_name}' not found"))
         })?;
         // GPU providers may return the output in host-accessible device memory (the OpenVINO
         // plugin's `OpenVINO_shared_GPU`); reading it needs ort's `api-23` (Cargo.toml).
@@ -617,6 +621,18 @@ mod tests {
             bindings = s.bindings.take().unwrap();
         }
         assert_eq!(bindings.len(), 3);
+        s.bindings = Some(bindings);
+        let inputs = [
+            vec![0.25; 2 * manifest.input.tensor_floats()],
+            vec![-0.5; 2 * manifest.input.tensor_floats()],
+        ];
+        let expected = inputs.each_ref().map(|x| s.infer(x, 2).unwrap());
+        assert_ne!(expected[0], expected[1]);
+        for i in 0..10_000 {
+            let k = i % 2;
+            let got = s.infer_with_options(&inputs[k], 2, Some(&opts)).unwrap();
+            assert_eq!(got, expected[k]);
+        }
     }
 
     /// On a machine with a GPU provider, the GPU output must be readable (the `OpenVINO` plugin
