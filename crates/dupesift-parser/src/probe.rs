@@ -41,6 +41,22 @@ pub struct VideoMetadata {
     pub encoder_tags: Option<String>,
     /// Display rotation from the Display Matrix side data (or the `rotate` tag), as ffprobe reports it, normalized to 0..=359 degrees.
     pub display_rotation_degrees: Option<i16>,
+    /// Positive evidence from HEVC SPS or an existing ffprobe stream description.
+    pub hevc_10bit_420: bool,
+}
+
+impl VideoMetadata {
+    #[must_use]
+    pub fn decode_surface(&self) -> crate::fallback::DecodeSurface {
+        use crate::fallback::DecodeSurface;
+        if self.display_rotation_degrees.is_some() {
+            DecodeSurface::Automatic
+        } else if cfg!(windows) && self.codec == Codec::H265 && self.hevc_10bit_420 {
+            DecodeSurface::P010
+        } else {
+            DecodeSurface::Nv12
+        }
+    }
 }
 
 #[must_use]

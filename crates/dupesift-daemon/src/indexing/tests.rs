@@ -5590,6 +5590,7 @@ fn streaming_fingerprint_is_byte_identical_to_batch_for_synthetic_frames() {
         has_b_frames: None,
         encoder_tags: None,
         display_rotation_degrees: None,
+        hevc_10bit_420: false,
     };
 
     let mut state = 0x000C_0FFE_E141_u64;

@@ -510,6 +510,7 @@ fn visual_reindex_refreshes_evidence_through_persist_record() {
                     bitrate_bps: None,
                     encoder_tags: None,
                     display_rotation_degrees: None,
+                    hevc_10bit_420: false,
                 },
                 artifacts: FingerprintArtifacts {
                     partial_blob: None,

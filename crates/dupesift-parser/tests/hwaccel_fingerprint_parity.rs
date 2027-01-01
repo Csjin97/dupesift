@@ -723,6 +723,15 @@ fn hwaccel_uniform_stream_matches_cpu_on_bframe_h264_hevc_and_stride() {
             });
             assert_no_software_retry(&events, &path);
 
+            #[cfg(windows)]
+            if label == "main10_hevc_6s" {
+                assert!(
+                    events
+                        .iter()
+                        .any(|line| line.contains("uniform P010 download")),
+                    "Main10 should select P010 before attempting a download"
+                );
+            }
             if let Some(expected_ts) = expected_ts {
                 let actual_ts: Vec<u64> = cpu.2.iter().map(|(ts, _)| *ts).collect();
                 assert_eq!(

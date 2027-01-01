@@ -679,7 +679,7 @@ pub fn decode_sparse_strided_with_streaming<F>(
     codec: &Codec,
     fps_x1000: Option<u32>,
     has_b_frames: Option<bool>,
-    display_rotation_degrees: Option<i16>,
+    output: impl Into<super::DecodeSurface>,
     conc: &DecodeConcurrency,
     cancel: Cancel<'_>,
     hwaccel: bool,
@@ -704,7 +704,7 @@ where
             cap,
             cancel,
             hwaccel,
-            display_rotation_degrees.is_some(),
+            output,
             &clock,
             &mut on_frame,
         )

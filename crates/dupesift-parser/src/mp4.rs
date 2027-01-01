@@ -284,8 +284,8 @@ pub(crate) fn probe_mp4_with_audio_hint(
         ));
     }
 
-    let (codec, resolution) = match extract_codec_and_resolution(video) {
-        Ok(cr) => cr,
+    let (codec, resolution, hevc_10bit_420) = match extract_codec_and_resolution(video) {
+        Ok((codec, resolution)) => (codec, resolution, false),
         Err(original) => hevc_codec_and_resolution(path).map_err(|_| original)?,
     };
     let (duration_ms, frame_count) = extract_track_duration_and_samples(video);
@@ -303,6 +303,7 @@ pub(crate) fn probe_mp4_with_audio_hint(
         bitrate_bps,
         encoder_tags: color.then(|| "colr:explicit".to_owned()),
         display_rotation_degrees: None,
+        hevc_10bit_420,
     };
     Ok((metadata, single_track))
 }
@@ -351,11 +352,11 @@ fn extract_hvcc(path: &Path) -> Result<Vec<u8>> {
     ))
 }
 
-fn hevc_codec_and_resolution(path: &Path) -> Result<(Codec, Resolution)> {
+fn hevc_codec_and_resolution(path: &Path) -> Result<(Codec, Resolution, bool)> {
     let hvcc = extract_hvcc(path)?;
     let config = crate::hevc::parse_hvcc(&hvcc)?;
     let resolution = Resolution::new(config.sps.cropped_width(), config.sps.cropped_height());
-    Ok((Codec::H265, resolution))
+    Ok((Codec::H265, resolution, config.sps.is_10bit_420))
 }
 
 fn read_moov_body(path: &Path) -> Result<Vec<u8>> {

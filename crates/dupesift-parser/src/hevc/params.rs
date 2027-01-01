@@ -4,6 +4,7 @@ use crate::hevc_bitstream::{BitReader, rbsp_from_ebsp};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sps {
+    pub is_10bit_420: bool,
     pub chroma_format_idc: u32,
     pub pic_width: u32,
     pub pic_height: u32,
@@ -132,8 +133,8 @@ pub fn parse_sps(r: &mut BitReader) -> Result<Sps> {
         (0, 0, 0, 0)
     };
 
-    let _bit_depth_luma = r.ue()? + 8;
-    let _bit_depth_chroma = r.ue()? + 8;
+    let luma_minus_eight = r.ue()?;
+    let chroma_minus_eight = r.ue()?;
     let log2_max_poc_lsb = r.ue()? + 4;
 
     let sub_layer_ordering_present = r.read_flag()?;
@@ -228,6 +229,7 @@ pub fn parse_sps(r: &mut BitReader) -> Result<Sps> {
     let _strong_intra_smoothing_enabled = r.read_flag()?;
 
     Ok(Sps {
+        is_10bit_420: chroma_format_idc == 1 && luma_minus_eight == 2 && chroma_minus_eight == 2,
         chroma_format_idc,
         pic_width,
         pic_height,

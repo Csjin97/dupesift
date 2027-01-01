@@ -239,7 +239,7 @@ fn retry_partial_via_pure_ffmpeg_fallback(
         &meta.codec,
         meta.fps_x1000,
         meta.has_b_frames,
-        meta.display_rotation_degrees,
+        meta.decode_surface(),
         conc,
         cancel,
         crate::thumbnails::hwaccel_enabled(),
