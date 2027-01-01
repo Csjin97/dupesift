@@ -47,9 +47,8 @@ fn read_mp4_tolerant_from<R: Read + Seek>(
         return Err(Error::Cancelled);
     }
     match parse_mp4_headers_only(&mut file, file_size_bytes) {
-        Ok(HeaderParse::Parsed(context, color)) => {
-            let single_track = context.tracks.len() == 1 && context.mvex.is_none();
-            return Ok((*context, file_size_bytes, color, single_track));
+        Ok(HeaderParse::Parsed(context, color, silent)) => {
+            return Ok((*context, file_size_bytes, color, silent));
         }
         // 헤더 box를 다 읽었는데 mp4parse가 거부했다. 전체 읽기도 같은 box를 파싱해 같은 오류가 나므로
         // 수 GB를 읽지 않고 바로 실패해 ffprobe로 넘긴다(NAS에서 이 전체 읽기가 한 파일에 2분 넘게 걸렸다).
@@ -190,7 +189,7 @@ pub(crate) fn collect_mp4_headers<R: Read + Seek>(
 const FULL_READ_FALLBACK_MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 enum HeaderParse {
-    Parsed(Box<mp4parse::MediaContext>, bool),
+    Parsed(Box<mp4parse::MediaContext>, bool, bool),
     /// 헤더 box는 다 모았지만 mp4parse가 거부했다.
     Rejected(mp4parse::Error),
     /// 같은 결과를 보장하며 헤더만 모을 수 없다.
@@ -204,10 +203,40 @@ fn parse_mp4_headers_only<R: Read + Seek>(reader: &mut R, file_size: u64) -> Res
     };
     Ok(
         match mp4parse::read_mp4(&mut std::io::Cursor::new(&headers)) {
-            Ok(context) => HeaderParse::Parsed(Box::new(context), has_video_color(&headers)),
+            Ok(context) => {
+                let silent = context.mvex.is_none()
+                    && (context.tracks.len() == 1
+                        || (!context
+                            .tracks
+                            .iter()
+                            .any(|t| matches!(t.track_type, mp4parse::TrackType::Audio))
+                            && only_video_and_subtitles(&headers, context.tracks.len())));
+                HeaderParse::Parsed(Box::new(context), has_video_color(&headers), silent)
+            }
             Err(err) => HeaderParse::Rejected(err),
         },
     )
+}
+
+// mp4parse reports subtitle tracks as Unknown. Require a known handler for every track.
+fn only_video_and_subtitles(headers: &[u8], expected: usize) -> bool {
+    let Some(moov) = find_box(headers, *b"moov") else {
+        return false;
+    };
+    let mut count = 0;
+    for (kind, track) in iso_boxes(moov) {
+        if kind != *b"trak" {
+            continue;
+        }
+        let handler = find_box(track, *b"mdia")
+            .and_then(|media| find_box(media, *b"hdlr"))
+            .and_then(|h| h.get(8..12));
+        if !matches!(handler, Some(b"vide" | b"sbtl" | b"subt" | b"text")) {
+            return false;
+        }
+        count += 1;
+    }
+    count == expected && count > 0
 }
 
 // Read the first video sample description from already collected headers.
@@ -267,7 +296,7 @@ pub(crate) fn probe_mp4_with_audio_hint(
     container: ContainerKind,
     cancel: Cancel<'_>,
 ) -> Result<(VideoMetadata, bool)> {
-    let (context, file_size_bytes, color, single_track) =
+    let (context, file_size_bytes, color, silent) =
         read_mp4_tolerant_cancellable_with_len(path, cancel)?;
     let video = context
         .tracks
@@ -305,7 +334,7 @@ pub(crate) fn probe_mp4_with_audio_hint(
         display_rotation_degrees: None,
         hevc_10bit_420,
     };
-    Ok((metadata, single_track))
+    Ok((metadata, silent))
 }
 
 fn display_matrix_is_identity(matrix: mp4parse::Matrix) -> bool {
