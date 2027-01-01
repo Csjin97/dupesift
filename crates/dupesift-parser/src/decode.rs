@@ -415,7 +415,7 @@ where
         &metadata.codec,
         metadata.fps_x1000,
         metadata.has_b_frames,
-        metadata.display_rotation_degrees,
+        metadata.decode_surface(),
         conc,
         cancel,
         hwaccel,
@@ -444,11 +444,34 @@ mod tests {
             bitrate_bps: None,
             encoder_tags: None,
             display_rotation_degrees: None,
+            hevc_10bit_420: false,
         }
     }
 
     /// A timed-out or cancelled ffprobe used to be replaced by the weak native metadata, which
     /// sent the file through the fallback and retry chain that runs ffprobe again.
+    #[test]
+    fn surface_selection_requires_positive_format_evidence_and_no_rotation() {
+        use crate::fallback::DecodeSurface;
+        let mut meta = weak_native();
+        meta.codec = dupesift_core::types::Codec::H265;
+        assert_eq!(meta.decode_surface(), DecodeSurface::Nv12);
+        meta.hevc_10bit_420 = true;
+        assert_eq!(
+            meta.decode_surface(),
+            if cfg!(windows) {
+                DecodeSurface::P010
+            } else {
+                DecodeSurface::Nv12
+            }
+        );
+        meta.display_rotation_degrees = Some(90);
+        assert_eq!(meta.decode_surface(), DecodeSurface::Automatic);
+        meta.display_rotation_degrees = None;
+        meta.codec = dupesift_core::types::Codec::H264;
+        assert_eq!(meta.decode_surface(), DecodeSurface::Nv12);
+    }
+
     #[test]
     fn final_ffprobe_errors_are_not_replaced_by_weak_native_metadata() {
         let timeout = Error::Decode(format!("ffprobe {} 60s", fallback::TIMEOUT_TOKEN));

@@ -71,6 +71,7 @@ fn probe_mkv_reader<R: Read + Seek>(
         bitrate_bps,
         encoder_tags: None,
         display_rotation_degrees: None,
+        hevc_10bit_420: false,
     };
     Ok((metadata, video_only))
 }

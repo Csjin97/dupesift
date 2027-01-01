@@ -94,7 +94,7 @@ pub(super) fn try_precise_backfill(
         None,
         cancel,
         crate::thumbnails::hwaccel_enabled(),
-        meta.display_rotation_degrees.is_some(),
+        meta.decode_surface(),
         &manifest,
         pool,
         throttle,
@@ -373,7 +373,7 @@ where
                     fallback_budget,
                     cancel,
                     crate::thumbnails::hwaccel_enabled(),
-                    metadata.display_rotation_degrees.is_some(),
+                    metadata.decode_surface(),
                     &manifest,
                     learned_pool,
                     throttle,
@@ -783,7 +783,7 @@ pub(super) fn retry_via_pure_ffmpeg_fallback(
             &metadata.codec,
             metadata.fps_x1000,
             metadata.has_b_frames,
-            metadata.display_rotation_degrees,
+            metadata.decode_surface(),
             conc,
             cancel,
             crate::thumbnails::hwaccel_enabled(),
@@ -1010,6 +1010,7 @@ mod tests {
             has_b_frames: Some(false),
             encoder_tags: None,
             display_rotation_degrees: None,
+            hevc_10bit_420: false,
         }
     }
 

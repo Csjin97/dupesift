@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use dupesift_core::{Error, Result};
 use dupesift_parser::cancel::{Cancel, ReadPacer};
 use dupesift_parser::fallback::{
-    BudgetCharge, DecodeFallback, FFMPEG_VIDEO_DECODE_THREADS, FfmpegBinaries, FileBudgetClock,
-    HW_DOWNLOAD_FILTER, RESET_COLOR_TAGS, ReservedMatrix, StderrTail, file_execution_budget,
+    BudgetCharge, DecodeFallback, DecodeSurface, FFMPEG_VIDEO_DECODE_THREADS, FfmpegBinaries,
+    FileBudgetClock, RESET_COLOR_TAGS, ReservedMatrix, StderrTail, file_execution_budget,
     format_seconds, hw_decode_args, log_hardware_decode_device_once, record_decode_fallback,
     wait_child_without_holding_lock,
 };
@@ -122,7 +122,7 @@ fn split_noref_args(
     rgb_size: u32,
     decode_threads: usize,
     hwaccel: bool,
-    display_transform: bool,
+    output: impl Into<DecodeSurface>,
     audio_out: Option<&Path>,
 ) -> Vec<OsString> {
     let mut args: Vec<OsString> = if audio_out.is_some() {
@@ -148,8 +148,9 @@ fn split_noref_args(
     for flag in ["-skip_frame", "noref"] {
         args.push(flag.into());
     }
+    let output = output.into();
     let hw = if hwaccel {
-        hw_decode_args(display_transform)
+        hw_decode_args(output == DecodeSurface::Automatic)
     } else {
         None
     };
@@ -172,7 +173,7 @@ fn split_noref_args(
     let interval = format_seconds(interval_ms.max(1));
     let selected = format!("isnan(prev_selected_t)+gte(t,prev_selected_t+{interval})");
     let download = if matches!(hw, Some((_, true))) {
-        format!("{HW_DOWNLOAD_FILTER},")
+        output.download_prefix()
     } else {
         String::new()
     };
@@ -258,7 +259,7 @@ pub(crate) fn decode_split_noref_streaming<F>(
     budget: impl Into<Option<usize>>,
     cancel: Cancel<'_>,
     hwaccel: bool,
-    display_transform: bool,
+    output: impl Into<DecodeSurface>,
     manifest: &ModelManifest,
     pool: &Arc<LearnedInferencePool>,
     throttle: Option<&Arc<ThrottleControl>>,
@@ -270,6 +271,8 @@ where
 {
     // None requests RGB-only backfill. Some(0) remains a no-op.
     let budget = budget.into();
+    let output = output.into();
+    let display_transform = output == DecodeSurface::Automatic;
     if budget == Some(0) || width == 0 || height == 0 || duration_ms == 0 {
         return Ok(SplitDecodeOutput {
             gray_frames: 0,
@@ -336,7 +339,7 @@ where
         &timestamps,
         cancel,
         use_hw,
-        display_transform,
+        output,
         audio_dir
             .as_ref()
             .map(crate::precise::SessionAudioDir::path),
@@ -378,7 +381,7 @@ where
             &timestamps,
             cancel,
             use_hw,
-            display_transform,
+            output,
             None,
             manifest,
             pool,
@@ -389,9 +392,8 @@ where
         );
     }
 
-    // `hwdownload` fixes the surface format before the first frame, so a 10-bit (P010) file fails
-    // the NV12 download. Retry once without the surface: FFmpeg then downloads in its own format.
-    let surface = use_hw && matches!(hw_decode_args(display_transform), Some((_, true)));
+    // The driver can reject the selected format. Retry with FFmpeg's automatic download.
+    let surface = use_hw && !display_transform;
     let missing_output =
         |attempt: &std::result::Result<SplitDecodeOutput, AttemptError>| match attempt {
             Ok(out) => out.missing_output(budget.is_none()),
@@ -455,7 +457,7 @@ where
             &timestamps,
             cancel,
             false,
-            display_transform,
+            output,
             None,
             manifest,
             pool,
@@ -659,7 +661,7 @@ fn run_attempt<F>(
     timestamps: &[u64],
     cancel: Cancel<'_>,
     hwaccel: bool,
-    display_transform: bool,
+    output: impl Into<DecodeSurface> + Copy,
     audio_dir: Option<&Path>,
     manifest: &ModelManifest,
     pool: &Arc<LearnedInferencePool>,
@@ -683,7 +685,7 @@ where
             timestamps,
             cancel,
             hwaccel,
-            display_transform,
+            output,
             audio_dir,
             manifest,
             pool,
@@ -720,7 +722,7 @@ fn run_attempt_with_timeouts<F>(
     timestamps: &[u64],
     cancel: Cancel<'_>,
     hwaccel: bool,
-    display_transform: bool,
+    output: impl Into<DecodeSurface>,
     audio_dir: Option<&Path>,
     manifest: &ModelManifest,
     pool: &Arc<LearnedInferencePool>,
@@ -771,7 +773,7 @@ where
         manifest.input.size,
         decode_threads,
         hwaccel,
-        display_transform,
+        output,
         audio_out.as_deref(),
     );
     if let Some(fix) = fix {
@@ -2130,7 +2132,25 @@ mod tests {
             .find(|w| w[0] == "-filter_complex")
             .map(|w| w[1].as_str())
             .expect("-filter_complex");
-        assert!(plain_fc.contains(&format!("{HW_DOWNLOAD_FILTER},")));
+        assert!(plain_fc.contains(&DecodeSurface::Nv12.download_prefix()));
+        for grid in [&[0_u64, 1_000][..], &[][..]] {
+            let args = split_noref_args(
+                Path::new("/synthetic/main10.mp4"),
+                grid,
+                256,
+                FFMPEG_VIDEO_DECODE_THREADS,
+                true,
+                DecodeSurface::P010,
+                None,
+            );
+            let graph =
+                args.windows(2).find(|w| w[0] == "-filter_complex").unwrap()[1].to_string_lossy();
+            assert_eq!(
+                graph.matches("hwdownload,format=p010le,").count(),
+                if grid.is_empty() { 1 } else { 2 }
+            );
+            assert!(!graph.contains("nv12"));
+        }
 
         let rotated: Vec<String> = split_noref_args(
             Path::new("/synthetic/rot90.mp4"),

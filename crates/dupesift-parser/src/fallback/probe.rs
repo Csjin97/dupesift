@@ -150,6 +150,8 @@ fn parse_with_audio_hint(json: &str, container: ContainerKind) -> Result<(VideoM
             Some("avi" | "asf" | "mxf")
         );
     let metadata = VideoMetadata {
+        hevc_10bit_420: codec == Codec::H265
+            && matches!(video["pix_fmt"].as_str(), Some("yuv420p10le" | "p010le")),
         container,
         codec,
         resolution,

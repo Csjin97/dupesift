@@ -928,14 +928,15 @@ pub(crate) fn uniform_stream_args(
     path: &Path,
     timestamps: &[u64],
     hwaccel: bool,
-    display_transform: bool,
+    output: impl Into<DecodeSurface>,
 ) -> Vec<OsString> {
+    let output = output.into();
     let mut args: Vec<OsString> = ["-v", "info", "-hide_banner", "-nostdin"]
         .into_iter()
         .map(OsString::from)
         .collect();
     let hw = if hwaccel {
-        hw_decode_args(display_transform)
+        hw_decode_args(output == DecodeSurface::Automatic)
     } else {
         None
     };
@@ -963,7 +964,11 @@ pub(crate) fn uniform_stream_args(
     let prefix = format!(
         "setpts=PTS-STARTPTS,select='isnan(prev_selected_t)+gte(t,prev_selected_t+{interval})'"
     );
-    args.push(canonical_gray_filter(&prefix, matches!(hw, Some((_, true)))).into());
+    let download = matches!(hw, Some((_, true))).then_some(output);
+    if download == Some(DecodeSurface::P010) {
+        tracing::debug!("uniform P010 download");
+    }
+    args.push(canonical_gray_filter(&prefix, download).into());
     append_canonical_raw_gray_output_args(&mut args);
     args
 }
@@ -998,12 +1003,46 @@ fn append_canonical_input_args(
 /// surface, where FFmpeg downloads each frame in its own format, before falling back to software.
 pub const HW_DOWNLOAD_FILTER: &str = "hwdownload,format=nv12";
 
-fn canonical_gray_filter(prefix: &str, hw_download: bool) -> String {
-    let download = if hw_download {
-        format!("{HW_DOWNLOAD_FILTER},")
-    } else {
-        String::new()
-    };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecodeSurface {
+    Automatic,
+    Nv12,
+    P010,
+}
+
+impl From<bool> for DecodeSurface {
+    fn from(display_transform: bool) -> Self {
+        if display_transform {
+            Self::Automatic
+        } else {
+            Self::Nv12
+        }
+    }
+}
+
+impl From<Option<i16>> for DecodeSurface {
+    fn from(rotation: Option<i16>) -> Self {
+        Self::from(rotation.is_some())
+    }
+}
+
+impl DecodeSurface {
+    fn for_attempt(self, no_surface: bool) -> Self {
+        if no_surface { Self::Automatic } else { self }
+    }
+
+    #[must_use]
+    pub fn download_prefix(self) -> String {
+        match self {
+            Self::Automatic => String::new(),
+            Self::P010 => "hwdownload,format=p010le,".into(),
+            Self::Nv12 => format!("{HW_DOWNLOAD_FILTER},"),
+        }
+    }
+}
+
+fn canonical_gray_filter(prefix: &str, hw_download: Option<DecodeSurface>) -> String {
+    let download = hw_download.map_or_else(String::new, DecodeSurface::download_prefix);
     format!("{prefix},{download}showinfo,{}", super::decode::GRAY_FILTER)
 }
 
@@ -1089,7 +1128,7 @@ pub(crate) fn decode_uniform_streaming<F>(
     budget: usize,
     cancel: Cancel<'_>,
     hwaccel: bool,
-    display_transform: bool,
+    output: impl Into<DecodeSurface>,
     clock: &FileBudgetClock,
     on_frame: &mut F,
 ) -> Result<usize>
@@ -1100,7 +1139,8 @@ where
         return Ok(0);
     }
     let timestamps = crate::fallback::decode::plan_fallback_timestamps_strided(duration_ms, budget);
-    let use_hw = hwaccel && hw_decode_args(display_transform).is_some();
+    let output = output.into();
+    let use_hw = hwaccel && hw_decode_args(output == DecodeSurface::Automatic).is_some();
     if hwaccel {
         // Also when no device was found: that case logs once why decoding stays in software.
         super::decode::log_hardware_decode_device_once(bins);
@@ -1110,11 +1150,11 @@ where
     let mut pacer = ReadPacer::new(cancel.read_throttle, size_bytes, duration_ms);
     let mut resume = MidstreamResume::default();
     // Without the GPU surface FFmpeg downloads each frame in the format the surface offers.
-    let surface = use_hw && matches!(hw_decode_args(display_transform), Some((_, true)));
+    let surface = use_hw && output != DecodeSurface::Automatic;
     let mut run =
         |hw, no_surface: bool, fix: Option<ReservedMatrix>, resume: &mut MidstreamResume| {
-            let mut args =
-                uniform_stream_args(path, &timestamps, hw, display_transform || no_surface);
+            let mode = output.for_attempt(no_surface);
+            let mut args = uniform_stream_args(path, &timestamps, hw, mode);
             if let Some(fix) = fix {
                 fix.apply(&mut args);
             }
