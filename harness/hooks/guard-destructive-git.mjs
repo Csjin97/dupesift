@@ -5,13 +5,13 @@ import { stripLiterals } from "./shell-literals.mjs";
 
 // 되돌리기 어려운 git 작업을 막는다(AGENTS.md: 사용자의 변경을 보존한다). Bash와 PowerShell 모두 본다.
 // `git -C <경로>`·`-c 키=값`·`--git-dir=...` 같은 전역 옵션을 앞에 붙여도 같은 하위 명령으로 본다.
-const GIT = String.raw`\bgit(?:\s+(?:-C|-c)\s+\S+|\s+--[\w-]+(?:=\S+)?)*\s+`;
+const GIT = String.raw`\bgit(?:\.exe)?(?:\s+(?:-C|-c)\s+\S+|\s+--[\w-]+(?:=\S+)?)*\s+`;
 const ARGS = String.raw`\b[^\n;|&]*`;
 const git = (body) => new RegExp(GIT + body);
 
 const DANGEROUS_PATTERNS = [
   {
-    re: git(String.raw`push${ARGS}(?:--force(?:-with-lease)?\b|--mirror\b|(?:^|\s)-[a-zA-Z]*f\b|\s\+\S)`),
+    re: git(String.raw`push${ARGS}(?:--force(?:-with-lease)?\b|--mirror\b|\s-[a-zA-Z]*f[a-zA-Z]*\b|\s\+\S)`),
     why: "강제 push",
   },
   { re: git(String.raw`push${ARGS}(?:--delete\b|(?:^|\s)-d\b|\s:\S)`), why: "원격 브랜치 삭제" },

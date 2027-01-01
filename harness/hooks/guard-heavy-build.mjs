@@ -42,17 +42,24 @@ export const BENCH_BINARIES = [
 const BENCH_NAMES = `(?:${BENCH_BINARIES.join("|")})`;
 // 평가·측정·릴리스 스크립트는 명령 위치에서 직접 부르거나 `powershell -File`로 넘길 때만 실행이다. 예전에는 이름이 어디에
 // 있든 막아 `Get-Content scripts/eval-index.ps1`처럼 읽기만 하는 명령과 그 이름을 담은 메시지까지 거부했다.
-const HEAVY_SCRIPTS = String.raw`["']?(?:[^\s"';&|]*[\\/])?(?:eval-index|eval-real-index|eval-priority|measure_g1_grid|measure-decode-throughput|make-release)\.ps1["']?(?=[\s;&|)]|$)`;
+const HEAVY_SCRIPTS = String.raw`["']?(?:[^\s"';&|]*[\\/])?(?:eval-index|eval-real-index|eval-priority|measure_g1_grid|measure-decode-throughput|run_training_pc|make-release)\.ps1["']?(?=[\s;&|)]|$)`;
 // dev-env.ps1은 doctor/prepare 같은 가벼운 조회·준비는 허용하고 실제 build·test·eval만 막는다.
 const DEV_ENV_SCRIPT = String.raw`["']?(?:[^\s"';&|]*[\\/])?dev-env\.ps1["']?(?:\s+-\w+(?:\s+[^\s\-;&|]\S*)?)*\s+(?:build|test|eval)\b`;
 // test-run.ps1은 -Audit이나 -LoadFunctionsOnly만 주는 가벼운 조회/함수 로드는 허용하고 실제 테스트 단계 실행만 막는다.
 const TEST_RUN_SCRIPT = String.raw`["']?(?:[^\s"';&|]*[\\/])?test-run\.ps1["']?(?=(?:[\s;&|)]|$))(?![^\n;|&]*\s-(?:Audit|LoadFunctionsOnly)\b)`;
-const DOCKER_BUILD_RE = new RegExp(String.raw`${COMMAND_START}\s*docker(?:\.exe)?\s+(?:buildx\s+)?build\b`, "im");
+// Keep spaces inside quoted paths only. Later arguments must not become part of the executable.
+const program = (name) => String.raw`(?:["'](?:[^"'\n]*[\\/])?${name}["']|(?:[^\s"';&|]*[\\/])?${name})`;
+const DOCKER_BUILD_RE = new RegExp(
+  String.raw`${COMMAND_START}\s*${program(/docker(?:\.exe)?/.source)}\s+(?:buildx\s+)?build\b`, "im",
+);
+const TRAIN_RE = new RegExp(
+  String.raw`${COMMAND_START}\s*${program(/python3?(?:\.exe)?/.source)}\s+${program(/train\.py/.source)}(?=[\s;&|)]|$)`, "im",
+);
 // Vite·Vitest·Playwright 실행도 AGENTS.md 규칙상 다른 무거운 빌드와 겹치지 않게 막는다.
 const NPM_OPTS = String.raw`(?:\s+(?:(?:--prefix|-C|-w|--workspace)\s+\S+|-{1,2}[A-Za-z][\w-]*(?:=\S+)?))*`;
 const WEB_BUILD_RE = new RegExp(
-  String.raw`${COMMAND_START}\s*["']?(?:[^\s"';&|]*[\\/])?npm(?:\.cmd|\.exe)?["']?${NPM_OPTS}\s+(?:run\s+(?:build|e2e)\b|test\b)` +
-    String.raw`|${COMMAND_START}\s*(?:["']?(?:[^\s"';&|]*[\\/])?npx(?:\.cmd|\.exe)?["']?(?:\s+-[A-Za-z][\w-]*)*\s+)?["']?(?:[^\s"';&|]*[\\/])?(?:vite(?:\.cmd)?\s+build|vitest(?:\.cmd)?\s+run|playwright(?:\.cmd)?\s+test)\b`,
+  String.raw`${COMMAND_START}\s*["']?(?:[^\s"';&|]*[\\/])?npm(?:\.cmd|\.exe)?["']?${NPM_OPTS}\s+(?:run\s+(?:build|dev|e2e)\b|test\b)` +
+    String.raw`|${COMMAND_START}\s*(?:["']?(?:[^\s"';&|]*[\\/])?npx(?:\.cmd|\.exe)?["']?(?:\s+-[A-Za-z][\w-]*)*\s+)?["']?(?:[^\s"';&|]*[\\/])?(?:vite(?:\.cmd)?\s+(?:build|dev)|vitest(?:\.cmd)?\s+run|playwright(?:\.cmd)?\s+test)\b`,
   "im",
 );
 const BENCH_CALL_RE = new RegExp(
@@ -69,9 +76,13 @@ const BENCH_CALL_RE = new RegExp(
 // like a command separator.
 const QUOTED_RE = /(^|[;&|({]\s*|(?:-File|-FilePath)\s+)?(?:(-Command|-c|\/c)\s+)?('[^'\n]*'|"(?:[^"\\\n]|\\.)*")/gim;
 function executableText(code) {
-  return code.replace(QUOTED_RE, (match, pre, shellFlag, literal) => {
+  // Start-Process passes the quoted argument after '-Command' to PowerShell.
+  const normalized = code.replace(/(\bStart-Process\b[^;]*?-ArgumentList\s+(?:'[^']*',\s*)*)'-Command',\s*('[^']*')/gi,
+    "$1 -Command $2");
+  return normalized.replace(QUOTED_RE, (match, pre, shellFlag, literal) => {
     if (shellFlag) return `${pre ?? ""}${shellFlag} ; ${literal.slice(1, -1)} ;`;
     if (pre !== undefined) return match;
+    if (/(?:^["']|[\\/])train\.py["']$/i.test(literal)) return "'train.py'";
     return "''";
   });
 }
@@ -84,6 +95,7 @@ export function isHeavyBuildCommand(command) {
     CARGO_CALL_RE.test(exec) ||
     START_PROCESS_RE.test(code) ||
     BENCH_CALL_RE.test(exec) ||
+    TRAIN_RE.test(exec) ||
     DOCKER_BUILD_RE.test(exec) ||
     WEB_BUILD_RE.test(exec)
   );
@@ -117,7 +129,10 @@ const SCRIPT_CALL_RE = new RegExp(
 export function heavyScriptsIn(commandLines) {
   const found = new Set();
   for (const line of commandLines) {
-    const m = SCRIPT_CALL_RE.exec(executableText(line));
+    const exec = executableText(line);
+    if (DOCKER_BUILD_RE.test(exec)) found.add("docker");
+    if (TRAIN_RE.test(exec)) found.add("train.py");
+    const m = SCRIPT_CALL_RE.exec(exec);
     if (m) found.add(/[\w-]+\.ps1/i.exec(m[0])?.[0] ?? "script");
   }
   return [...found];
@@ -126,7 +141,7 @@ export function heavyScriptsIn(commandLines) {
 function shellCommandLines() {
   try {
     const out = execSync(
-      'powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process -Filter \\"Name=\'powershell.exe\' or Name=\'pwsh.exe\'\\" | ForEach-Object { $_.CommandLine }"',
+      'powershell -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process -Filter \\"Name=\'powershell.exe\' or Name=\'pwsh.exe\' or Name=\'docker.exe\' or Name=\'python.exe\'\\" | ForEach-Object { $_.CommandLine }"',
       { encoding: "utf8", timeout: 8000, windowsHide: true },
     );
     return out.split(/\r?\n/).filter(Boolean);
@@ -145,7 +160,7 @@ export function runningHeavyProcesses(extra = []) {
   }
   const lower = out.toLowerCase();
   const found = [...WATCHED_PROCESSES, ...extra].filter((name) => lower.includes(name.toLowerCase()));
-  if (lower.includes("powershell.exe") || lower.includes("pwsh.exe")) found.push(...heavyScriptsIn(shellCommandLines()));
+  if (/(?:powershell|pwsh|docker|python)\.exe/.test(lower)) found.push(...heavyScriptsIn(shellCommandLines()));
   return found;
 }
 

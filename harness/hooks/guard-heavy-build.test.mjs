@@ -1,13 +1,19 @@
 // 실행: node --test harness/hooks/guard-heavy-build.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { BENCH_BINARIES, heavyScriptsIn, isHeavyBuildCommand } from "./guard-heavy-build.mjs";
 
-// measure-decode-throughput.ps1 runs only FFmpeg, so while it runs the guard must find it from the
-// shell command line; reading or grepping the script in another shell must not count.
+test("the documented test launcher counts as a heavy command", () => {
+  const skill = readFileSync(new URL("../skills/project/test-stages/SKILL.md", import.meta.url), "utf8");
+  const launcher = skill.split("```powershell")[1].split("```")[0].replace(/<[^>]+>/, "t1-db");
+  assert.ok(isHeavyBuildCommand(launcher));
+  assert.equal(isHeavyBuildCommand(launcher.replace("test -Stage t1-db", "doctor")), false);
+});
+
 test("running heavy scripts are found from shell command lines", () => {
+  assert.deepEqual(heavyScriptsIn(["docker.exe build .", "python.exe scripts/distill/train.py"]), ["docker", "train.py"]);
   assert.deepEqual(
     heavyScriptsIn([
       '"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -File scripts/measure-decode-throughput.ps1 -Parallel 4',
@@ -74,6 +80,11 @@ test("real cargo build invocations are heavy", () => {
     'powershell -Command "cargo test"',
     "bash -c 'cargo build --release'",
     "npm run build",
+    "npm run dev",
+    "vite dev",
+    "python scripts/distill/train.py",
+    '& "D:/tool kit/python.exe" "D:/sample repo/scripts/distill/train.py"',
+    "./scripts/distill/run_training_pc.ps1",
     "Set-Location app; npm --prefix app run build",
     "npm test",
     "npm run e2e",
@@ -116,6 +127,12 @@ test("light cargo commands and words in scripts are not heavy", () => {
     "rg 'x; cargo build' crates",
     'git commit -m "docs: run cargo test; then cargo build"',
     "npm run check",
+    "Get-Content scripts/distill/run_training_pc.ps1",
+    "docker ps",
+    "rg foo ./docker build",
+    "python tools/report.py scripts/distill/train.py",
+    "python -m pytest scripts/distill/tests",
+    "rg 'docker build|npm run dev' docs",
     "npm run verify:notices",
     "npm --version",
     "npx playwright --version",

@@ -16,6 +16,8 @@ import {
 
 test("destructive git commands are flagged", () => {
   for (const cmd of [
+    "git push -fu origin main",
+    "git.exe push -uf origin main",
     "git push --force origin main",
     "git push -f",
     "git push --force-with-lease",

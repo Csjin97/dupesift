@@ -14,7 +14,7 @@ dupesift의 남은 작업만 둔다(2026-12-22 정리). 끝난 일과 수치는 
 
 - 판정: 전 합성 코퍼스의 진짜 오탐 0(footage60 포함), Dup·Clip recall 손실 0. 실영상(학습 ON) VCSL 145/151, FIVR ND 7/7·DS 9/34, 오탐 0.
 - 처음 검사 매칭·DB는 활성 시간의 몇 %뿐이고 나머지는 디코드와 학습 추론이다. 큰 라이브러리 증분 패스는 2026-12-22 최적화(공유 오프닝 병렬·재사용, 역방향 탐색 스트리밍, AVX2 내적)까지 반영됐다.
-- 이 PC: Ryzen 5 5600G(비-VNNI), NVIDIA GT 640. NAS·Unraid·2만 파일 실제 라이브러리·학습 GPU·VCDB는 없다.
+- 기존 측정 장비는 Ryzen 5 5600G(비-VNNI)·GT 640이다. 실행 전 `machine-check`로 현재 장비와 코퍼스를 확인한다.
 
 ## 남은 작업
 
@@ -45,32 +45,23 @@ dupesift의 남은 작업만 둔다(2026-12-22 정리). 끝난 일과 수치는 
 
 ### 3. 소형 학생 모델 증류
 
-1~3단계 승인(2026-12-21), 1단계 완료.
+제품 Medium 256을 유지하고 새 본학습은 보류한다. Small 224와 Medium 224·256 EMA 실험은 [기각 기록](rejected-attempts.md)과 [재검토](superpowers/plans/2026-12-27-student-rethink.md)를 참조한다.
 
-Small 224 pilot 완료(2026-12-25, RTX 5070 Ti, `scripts/distill/run_training_pc.ps1`, 결과는 origin 브랜치 `pilot-small-224-20261225`):
-- 발산·메모리 문제 없음. batch 256까지 들어가고, 5 epoch 학습에 636초 걸렸다.
-- DISC21 교사 코사인 평균 0.460. 제품 Medium 256(30 epoch)은 0.613이다.
-- pilot 모델은 제품 평가에 쓰지 않는다.
-- Small 224 본 학습(125k장·30 epoch, 2026-12-25)은 기각: 오탐 증가·같은 오탐에서 recall 손실([rejected-attempts](rejected-attempts.md)). 다음은 Medium 256 본 학습(`-Preset full -Backbone medium -InputSize 256`).
-- Medium 224 Cosine LR + EMA(2026-12-26)도 기각: hard 오탐 0 → 12, 같은 오탐에서 VCSL recall 손실. 1.5~1.9배 빠름. 다음은 같은 레시피(cosine·warmup·EMA 0.999)로 Medium 256 본 학습.
-- Medium 256 Cosine LR + EMA(2026-12-27)도 기각: 오탐 normal 0 → 3, hard 0 → 1, 같은 오탐에서 VCSL recall 139 → 130. DISC21 교사 코사인 +0.048이 제품 판정으로 이어지지 않으므로, 새 학습 전에 DISC21 대신 제품 판정과 맞는 학습 지표(예: VCSL·hard 쌍 판정)부터 정한다.
-
-- 1단계 CPU 실측(모델만, ms/frame): 제품 Medium 256 10.87, Medium 224 8.36, Small 256 2.69, **Small 224 1.92(5.66배)**. 처음 검사 절감 상한(추정): Small 224 8.9~19.7%.
-- 다음: Small 224 pilot(50k, 5 epoch)으로 발산·메모리 확인 → `train.py --preset full --max-images 125000 --epochs 30 --device cuda --batch-size 64 --seed 20261124 --backbone <후보> --input-size <후보>`와 Medium 256 대조군. 학습 데이터·교사 캐시·누출 필터는 [scripts/distill/README.md](../scripts/distill/README.md).
+- 다음 작업은 [학습 PC 인계 기준](superpowers/plans/2026-12-27-training-pc-handoff.md)에 따라 겹치는 원본·채널·시리즈를 제외한 독립 검증 세트를 고정하고 기존 모델의 시간 정렬·검출 손실을 측정하는 것이다.
 - 게이트: VCSL·FIVR·VCDB·합성 전 유형을 처음부터 검사해 새 진짜 오탐 0(상계 금지), 유형별 recall 기준선 이상, 임계값 재조정으로 손실을 가리지 않는다. 통과 후보만 처음 검사 시간을 교대로 반복 측정한다.
 - 제품 반영(별도 승인): 모델·SHA·매니페스트·골든 테스트 갱신과 `FORMAT_VERSION` 상향, rebuild 게이트·취소·디스크 부족·복구 테스트.
 - 이미 기각: PTQ·SSCD 교사 QAT·제품 교사 QAT INT8, 같은 배경 hard-negative 미세조정([rejected-attempts](rejected-attempts.md)).
 
 ### 4. 실제 라이브러리 재분석
 
-이 PC 실제 라이브러리를 현재 형식으로 다시 분석한다. 경로가 든 DB 사본은 저장소에 넣지 않고 집계만 남긴다.
+분석이 허가된 실제 라이브러리를 현재 형식으로 다시 분석한다. 경로가 든 DB 사본은 저장소에 넣지 않고 집계만 남긴다.
 
 - 확인: rebuild 승인 흐름, 리뷰 판단·삭제 이력·설정·등록 폴더 보존, 실제 규모의 처음 검사 시간(학습 ON 포함).
 - 리뷰 라벨: `review_decisions`(not_duplicate·keep_both)를 경로 없이 추출해 사용자 오탐 회귀 세트로 쓴다. 같은 배경·같은 인물 쌍을 낮은 등급("비슷한 영상")으로 보일지, 공유 오프닝 stop-list(`partial/opening.rs`)와 공통 오프닝 거부(`open3-80-65`) 시작값을 다시 잴지 이 라벨로 정한다.
 
 ### 5. 장비가 필요한 측정
 
-모두 이 PC에서 결론을 낼 수 없다. 속도는 Amdahl 상한 5% 미만이면 착수하지 않고, 지문 동일성은 `t9-parser-hwaccel`·`t9-daemon-gpu`·golden-check로 확인한다.
+대상 장비에서 직접 측정한다. 속도는 Amdahl 상한 5% 미만이면 착수하지 않고, 지문 동일성은 `t9-parser-hwaccel`·`t9-daemon-gpu`·golden-check로 확인한다.
 
 | 항목 | 장비 | 내용과 통과 기준 |
 | --- | --- | --- |
@@ -99,4 +90,4 @@ Small 224 pilot 완료(2026-12-25, RTX 5070 Ti, `scripts/distill/run_training_pc
 
 ## 실행 순서
 
-무거운 작업(cargo·FFmpeg 인코딩·인덱싱·평가·학습)은 PC 전체에서 하나만 돈다. 빌드 없는 일(계획·리뷰·라벨 추출 SQL)은 병렬로 한다. 순서: 1 → 2(2026-12-27 이후 Codex) → 3(학습 PC가 생기면) → 4·5(장비·데이터가 생기면).
+무거운 작업(cargo·FFmpeg 인코딩·인덱싱·평가·학습)은 PC 전체에서 하나만 돈다. 빌드 없는 일(계획·리뷰·라벨 추출 SQL)은 병렬로 한다.

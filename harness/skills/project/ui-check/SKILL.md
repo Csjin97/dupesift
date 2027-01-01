@@ -5,6 +5,8 @@ description: dupesift 웹 UI(app/src) 변경 후 타입·단위 테스트, DESIG
 
 기준 문서는 저장소 루트의 `DESIGN.md`와 `docs/conventions.md`의 "TypeScript·Svelte·UI" 절이다.
 
+로컬 Svelte MCP가 연결되어 있으면 변경한 컴포넌트에 svelte-autofixer를 사용해 제안을 검토한다. Playwright CLI가 있으면 합성 데이터로 로컬 UI 재현에 사용하고 세션을 닫은 뒤 자동 테스트를 실행한다. 두 도구 모두 아래 필수 검증을 대체하지 않는다.
+
 ## 1. 정적 체크리스트 (`DESIGN.md` 대조)
 
 바뀐 `.svelte`·`.css`·`.ts` 파일에서 다음을 먼저 확인한다:

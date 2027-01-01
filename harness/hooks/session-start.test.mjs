@@ -4,7 +4,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findVault, vaultSummary } from "./session-start.mjs";
+import { findVault, vaultSummary, machineSummary } from "./session-start.mjs";
+
+test("machine summary reports adapters without assuming acceleration or a role", () => {
+  assert.match(machineSummary(() => "GPU A\nGPU B"), /GPU A, GPU B/);
+  assert.match(machineSummary(() => null), /GPU 미확인/);
+});
 
 function fixtureVault() {
   const dir = mkdtempSync(join(tmpdir(), "vault-"));
