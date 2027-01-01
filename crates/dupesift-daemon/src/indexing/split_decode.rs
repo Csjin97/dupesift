@@ -357,6 +357,7 @@ where
         && let Err(AttemptError::PreFrame {
             error,
             audio_no_stream,
+            surface_rejected: false,
         }) = &first
     {
         if *audio_no_stream {
@@ -401,6 +402,13 @@ where
             Err(AttemptError::Fatal(_)) => false,
         };
     if surface && !resume.borrow().delivered_any() && missing_output(&first) {
+        let keep_audio = matches!(
+            &first,
+            Err(AttemptError::PreFrame {
+                surface_rejected: true,
+                ..
+            })
+        );
         tracing::info!(
             "split-noref hardware frame download failed before the first gray frame; retrying with FFmpeg's own download"
         );
@@ -415,7 +423,10 @@ where
             cancel,
             true,
             true,
-            None,
+            audio_dir
+                .as_ref()
+                .filter(|_| keep_audio)
+                .map(crate::precise::SessionAudioDir::path),
             manifest,
             pool,
             throttle,
@@ -486,7 +497,11 @@ where
 
 enum AttemptError {
     /// Failed before any gray frame was delivered to the caller; safe to retry.
-    PreFrame { error: Error, audio_no_stream: bool },
+    PreFrame {
+        error: Error,
+        audio_no_stream: bool,
+        surface_rejected: bool,
+    },
     /// Cancelled, timed out, or failed after delivering >=1 gray frame; do not retry.
     Fatal(Error),
 }
@@ -702,7 +717,8 @@ where
         &first,
         Err(AttemptError::PreFrame {
             error: Error::Decode(_),
-            audio_no_stream: false
+            audio_no_stream: false,
+            surface_rejected: false,
         })
     ) && let Some(fix) =
         ReservedMatrix::probe(bins, path, cancel).map_err(AttemptError::Fatal)?
@@ -767,6 +783,7 @@ where
     let decode_threads = crate::precise::eval::EvalOverrides::from_env()
         .split_decode_threads
         .unwrap_or(FFMPEG_VIDEO_DECODE_THREADS);
+    let output = output.into();
     let mut args = split_noref_args(
         path,
         timestamps,
@@ -792,6 +809,7 @@ where
         AttemptError::PreFrame {
             error: Error::Io(e),
             audio_no_stream: false,
+            surface_rejected: false,
         }
     })?;
     let spawn_ns = if profiling {
@@ -848,12 +866,14 @@ where
 
         // 1. Stderr reader: collects audio metadata lines and error tail.
         let stderr_handle = scope.spawn(|| {
+            let mut rejected = false;
             for raw_line in BufReader::new(stderr)
                 .split(b'\n')
                 .map_while(std::io::Result::ok)
             {
                 let line = String::from_utf8_lossy(&raw_line);
                 let line = line.trim_end_matches('\r');
+                rejected |= rejected_download(line);
                 if merged_audio && audio::is_audio_stderr_line(line) {
                     let mut aud = audio_stderr.lock().unwrap_or_else(PoisonError::into_inner);
                     aud.push_str(line);
@@ -874,6 +894,7 @@ where
                         .push(line.to_owned());
                 }
             }
+            rejected
         });
 
         // 2. Watchdog: enforces cancel, FFmpeg execution budget (excluding disk pacing and
@@ -1385,7 +1406,8 @@ where
         );
         let child_wait_ms =
             u64::try_from(child_wait_started.elapsed().as_millis()).unwrap_or(u64::MAX);
-        let _ = stderr_handle.join();
+        let surface_rejected =
+            stderr_handle.join().unwrap_or(false) && hwaccel && output != DecodeSurface::Automatic;
 
         let terminate_grace = timeouts.learned_stall.min(Duration::from_millis(50));
         let post_eof_infer_started = profiling.then(Instant::now);
@@ -1484,6 +1506,7 @@ where
                 AttemptError::PreFrame {
                     error,
                     audio_no_stream: no_stream,
+                    surface_rejected: surface_rejected && !no_stream,
                 }
             });
         }
@@ -1503,6 +1526,7 @@ where
             return Err(AttemptError::PreFrame {
                 error: Error::Decode(format!("split-noref decode failed: {tail_text}")),
                 audio_no_stream: no_stream,
+                surface_rejected: surface_rejected && !no_stream,
             });
         }
 
@@ -1676,12 +1700,68 @@ where
     })
 }
 
+fn rejected_download(line: &str) -> bool {
+    line.contains("hwdownload")
+        && (line.contains("Invalid output format nv12 for hwframe download")
+            || line.contains("Invalid output format p010le for hwframe download"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::precise::infer_pool::FrameQueueLimits;
     use std::sync::Arc;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn only_explicit_surface_failures_skip_the_audio_retry() {
+        for fmt in ["nv12", "p010le"] {
+            assert!(rejected_download(&format!(
+                "[hwdownload @ 0] [error] Invalid output format {fmt} for hwframe download."
+            )));
+        }
+        assert!(!rejected_download("Stream map '0:a' matches no streams"));
+        assert!(!rejected_download(
+            "Failed to configure output pad on Parsed_hwdownload_0"
+        ));
+    }
+
+    #[test]
+    fn subtitle_tracks_do_not_require_audio_retry() {
+        let Some(bins) = crate::indexing::find_test_ffmpeg_binaries() else {
+            assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("text.srt");
+        std::fs::write(&sub, "1\n00:00:00,000 --> 00:00:01,000\ntext\n").unwrap();
+        for with_audio in [false, true] {
+            let src = dir.path().join("source.mp4");
+            make_test_video(&bins, &src, with_audio, false);
+            for (ext, codec) in [("mkv", "srt"), ("mp4", "mov_text")] {
+                let path = dir.path().join(format!("sub.{ext}"));
+                assert!(
+                    Command::new(bins.ffmpeg())
+                        .args(["-v", "error", "-y", "-i"])
+                        .arg(&src)
+                        .arg("-i")
+                        .arg(&sub)
+                        .args(["-map", "0", "-map", "1", "-c", "copy", "-c:s", codec])
+                        .arg(&path)
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+                let (_, silent) = dupesift_parser::decode::probe_for_decode_with_audio_hint(
+                    &bins,
+                    &path,
+                    Cancel::default(),
+                )
+                .unwrap();
+                assert_eq!(silent, !with_audio, "{ext}");
+            }
+        }
+    }
 
     #[test]
     fn small_batches_are_full_at_the_selected_width() {

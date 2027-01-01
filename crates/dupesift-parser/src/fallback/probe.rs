@@ -143,8 +143,10 @@ fn parse_with_audio_hint(json: &str, container: ContainerKind) -> Result<(VideoM
     };
 
     // Only trust a declared stream table. Transport streams can add audio later.
-    let video_only = streams.len() == 1
-        && root["format"]["nb_streams"].as_u64() == Some(1)
+    let video_only = root["format"]["nb_streams"].as_u64() == Some(streams.len() as u64)
+        && streams
+            .iter()
+            .all(|s| matches!(s["codec_type"].as_str(), Some("video" | "subtitle")))
         && matches!(
             root["format"]["format_name"].as_str(),
             Some("avi" | "asf" | "mxf")
@@ -276,6 +278,10 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(serde_json::json!({"codec_type":"audio"}));
+        assert!(!hint(&value));
+        value["streams"][1]["codec_type"] = "subtitle".into();
+        assert!(hint(&value));
+        value["streams"][1]["codec_type"] = "unknown".into();
         assert!(!hint(&value));
     }
 

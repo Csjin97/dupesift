@@ -665,6 +665,18 @@ fn hwaccel_uniform_stream_matches_cpu_on_bframe_h264_hevc_and_stride() {
 
     let main10_path = dir.path().join("main10_hevc_6s.mp4");
     if try_encode_main10_hevc(&bins, &main10_path, 6, 25) {
+        let mkv = dir.path().join("main10_hevc_6s.mkv");
+        assert!(
+            Command::new(bins.ffmpeg())
+                .args(["-nostdin", "-v", "error", "-i"])
+                .arg(&main10_path)
+                .args(["-c", "copy"])
+                .arg(&mkv)
+                .status()
+                .unwrap()
+                .success()
+        );
+        cases.push(("main10_mkv_6s", mkv, 10_000, None));
         cases.push(("main10_hevc_6s", main10_path, 10_000, None));
     } else {
         eprintln!("SKIP {NAME} (main10_hevc_6s): no 10-bit HEVC encoder available");
@@ -724,7 +736,7 @@ fn hwaccel_uniform_stream_matches_cpu_on_bframe_h264_hevc_and_stride() {
             assert_no_software_retry(&events, &path);
 
             #[cfg(windows)]
-            if label == "main10_hevc_6s" {
+            if label.starts_with("main10_") {
                 assert!(
                     events
                         .iter()

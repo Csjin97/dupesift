@@ -53,7 +53,17 @@ fn probe_mkv_reader<R: Read + Seek>(
         fps_to_x1000(1_000_000_000.0 / ns)
     });
     let bitrate_bps = compute_bitrate_bps(duration_ms, file_size_bytes);
-    let video_only = mkv.tracks().len() == 1;
+    let video_only = mkv.tracks().iter().all(|track| {
+        matches!(
+            track.track_type(),
+            matroska_demuxer::TrackType::Video | matroska_demuxer::TrackType::Subtitle
+        )
+    });
+    let hevc_10bit_420 = codec == Codec::H265
+        && video
+            .codec_private()
+            .and_then(|bytes| crate::hevc::parse_hvcc(bytes).ok())
+            .is_some_and(|config| config.sps.is_10bit_420);
     drop(mkv);
     if has_projection_roll(&mut reader, file_size_bytes, track_index)? {
         return Err(Error::Unsupported(
@@ -71,7 +81,7 @@ fn probe_mkv_reader<R: Read + Seek>(
         bitrate_bps,
         encoder_tags: None,
         display_rotation_degrees: None,
-        hevc_10bit_420: false,
+        hevc_10bit_420,
     };
     Ok((metadata, video_only))
 }
