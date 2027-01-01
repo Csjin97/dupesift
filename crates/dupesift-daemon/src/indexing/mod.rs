@@ -629,16 +629,19 @@ impl IndexingWorker {
             .as_ref()
             .filter(|_| learned_enabled && content_hash.is_some() && !force)
             .map(|ctrl| ctrl.precise_model_id());
+        let find_twin = |hash: &Blake3Hash| {
+            let files = FilesRepo::new(self.db.conn());
+            let lookup =
+                |model| files.find_twin_by_hash(hash, path, u32::from(FORMAT_VERSION), model);
+            // Copying a completed embedding needs no live inference session.
+            match lookup(twin_model.as_deref())? {
+                None if twin_model.is_some() && self.learned_pool.is_unavailable() => lookup(None),
+                twin => Ok(twin),
+            }
+        };
         if !force
             && let Some(hash) = content_hash
-            && let Some(twin) = FilesRepo::new(self.db.conn()).find_twin_by_hash(
-                &hash,
-                path,
-                u32::from(FORMAT_VERSION),
-                twin_model
-                    .as_deref()
-                    .filter(|_| !self.learned_pool.is_unavailable()),
-            )?
+            && let Some(twin) = find_twin(&hash)?
             && let Some(twin_fp) = FingerprintsRepo::new(self.db.conn()).get(twin.id)?
         {
             ensure_file_unchanged(fs_path, &meta, cancel)?;

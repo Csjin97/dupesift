@@ -167,6 +167,15 @@ fn check_precise_after_basic(filter: &str, rounds: usize, missing_signals: bool)
 
 #[test]
 fn exact_copy_uses_a_complete_twin_only() {
+    check_complete_twin(false);
+}
+
+#[test]
+fn exact_copy_prefers_complete_twin_during_inference_cooldown() {
+    check_complete_twin(true);
+}
+
+fn check_complete_twin(cooldown: bool) {
     let Some(bins) = super::find_test_ffmpeg_binaries() else {
         assert!(std::env::var_os("DUPESIFT_REQUIRE_FFMPEG").is_none());
         return;
@@ -249,13 +258,31 @@ fn exact_copy_uses_a_complete_twin_only() {
     };
     let expected = fingerprint(&handler.worker.db, &paths[1]);
     assert_ne!(expected, fingerprint(&handler.worker.db, &paths[0]));
+    if cooldown {
+        handler.learned_pool.mark_unavailable(
+            &Error::Unsupported("synthetic runtime failure".into()),
+            None,
+            Some(&control),
+        );
+        assert!(handler.learned_pool.is_unavailable());
+    }
     let before = infer_calls.load(Ordering::Relaxed);
     let task = enqueue_upsert(&handler.worker.db, &paths[2]);
     handler.handle(&task).unwrap();
     assert_eq!(infer_calls.load(Ordering::Relaxed), before);
+    let conn = handler.worker.db.conn();
+    let copy = FilesRepo::new(conn)
+        .find_by_path(&paths[2])
+        .unwrap()
+        .unwrap();
+    assert!(
+        LearnedEmbeddingsRepo::new(conn)
+            .has_done(copy.id, &control.precise_model_id())
+            .unwrap(),
+        "the completed twin's embedding should be copied without inference"
+    );
     assert_eq!(fingerprint(&handler.worker.db, &paths[2]), expected);
-
-    // Without any complete donor, a fresh decode is still required.
+    // With no complete donor, retain the visual-only fallback during cooldown.
     handler
         .worker
         .db
@@ -264,9 +291,15 @@ fn exact_copy_uses_a_complete_twin_only() {
         .unwrap();
     let fourth = dir.path().join("d_copy.mp4");
     std::fs::copy(&videos[0], &fourth).unwrap();
-    let task = enqueue_upsert(&handler.worker.db, &NormalizedPath::new(&fourth));
+    let fourth = NormalizedPath::new(&fourth);
+    let task = enqueue_upsert(&handler.worker.db, &fourth);
     handler.handle(&task).unwrap();
-    assert!(infer_calls.load(Ordering::Relaxed) > before);
+    if cooldown {
+        assert_eq!(infer_calls.load(Ordering::Relaxed), before);
+        assert!(!fingerprint(&handler.worker.db, &fourth).is_empty());
+    } else {
+        assert!(infer_calls.load(Ordering::Relaxed) > before);
+    }
 }
 
 #[test]
